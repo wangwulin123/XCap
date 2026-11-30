@@ -196,11 +196,15 @@ void OverlayWindow::SetHoleRect(const Rect& holePhysical) {
     ::SetWindowRgn(hwnd_, nullptr, TRUE);
     return;
   }
-  // 把采集区内缩 1px：外轮廓线仍由本窗绘制，内部完全透明（露出实时内容）
+  // 挖洞比采集区各外扩 2px：把选区边线也让出去，抓到的帧里不会混进遮罩自己画的描边
   RECT hole{local.x - monitor_.physicalBounds.x, local.y - monitor_.physicalBounds.y,
             local.x - monitor_.physicalBounds.x + local.w,
             local.y - monitor_.physicalBounds.y + local.h};
-  ::InflateRect(&hole, -1, -1);
+  ::InflateRect(&hole, 2, 2);
+  hole.left = std::max<LONG>(hole.left, 0);
+  hole.top = std::max<LONG>(hole.top, 0);
+  hole.right = std::min<LONG>(hole.right, monitor_.physicalBounds.w);
+  hole.bottom = std::min<LONG>(hole.bottom, monitor_.physicalBounds.h);
   if (hole.right <= hole.left || hole.bottom <= hole.top) {
     ::SetWindowRgn(hwnd_, nullptr, TRUE);
     return;

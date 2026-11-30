@@ -8,7 +8,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <vector>
 
 #include "AppProcess.h"
 #include "PipeClient.h"
@@ -1082,6 +1085,102 @@ xcap::Rect ParseItemRect(const std::string& reply, const std::string& key) {
   return xcap::Rect{x, y, w, h};
 }
 
+// 从 "height=123" 形式的行里取整数
+int ParseIntValue(const std::string& reply, const std::string& key, int fallback = 0) {
+  const size_t at = reply.find(key + "=");
+  if (at == std::string::npos) {
+    return fallback;
+  }
+  return std::atoi(reply.c_str() + at + key.size() + 1);
+}
+
+// 长截图（T2.4/T2.6/T2.7）：真实目标窗口 → 滚轮转发 → 拼接 → 预览/决策条 → 复制长图
+void ScenarioLongShot() {
+  const std::wstring configPath = TempPathWithSuffix(L"longshot-config.json");
+  Check(WriteUtf8File(configPath,
+                      "{\"hotkey\":\"Ctrl+Shift+B\",\"autoStart\":false,\"format\":\"png\","
+                      "\"namePrefix\":\"e2e\",\"suffix\":\"seq\"}"),
+        "写入临时配置");
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", configPath.c_str());
+
+  // 目标窗口：条纹 + 网格，滚轮一格移动 40px
+  xcap::TargetWindow target;
+  xcap::TargetWindow::Options options;
+  options.width = 560;
+  options.height = 420;
+  options.contentHeight = 2400;
+  Check(target.Create(::GetModuleHandleW(nullptr), options, L"XCap LongShot Target"),
+        "长截图目标窗口创建成功");
+  ::SetWindowPos(target.hwnd(), HWND_TOPMOST, 300, 200, 560, 420, SWP_SHOWWINDOW);
+  PumpFor(350);
+
+  RECT clientRect{};
+  ::GetClientRect(target.hwnd(), &clientRect);
+  POINT origin{0, 0};
+  ::ClientToScreen(target.hwnd(), &origin);
+  const xcap::Rect area{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                        static_cast<int>(clientRect.right - clientRect.left),
+                        static_cast<int>(clientRect.bottom - clientRect.top)};
+  Check(!area.Empty(), "取到目标窗口客户区");
+
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath), "应用启动成功");
+  Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+
+  std::string reply = xcap_e2e::PipeClient::Send("activate");
+  Check(reply.find("state=Overlay") != std::string::npos ||
+            reply.find("state=HoverSelect") != std::string::npos,
+        "唤起进入抓取态");
+  reply = xcap_e2e::PipeClient::Send("drag=" + std::to_string(area.x) + "," +
+                                     std::to_string(area.y) + "," + std::to_string(area.w) + "," +
+                                     std::to_string(area.h));
+  Check(reply.find("state=Decision") != std::string::npos, "框选进入决策态");
+
+  reply = xcap_e2e::PipeClient::Send("longshot");
+  std::printf("    longshot: %s", reply.c_str());
+  Check(reply.find("active=1") != std::string::npos, "进入长截图");
+  Check(ParseIntValue(reply, "frames") == 1, "首帧已入缓冲");
+  const int firstHeight = ParseIntValue(reply, "height");
+  Check(firstHeight == area.h, "首帧高度＝采集区高");
+
+  reply = xcap_e2e::PipeClient::Send("longshot-state");
+  std::printf("    %s", reply.c_str());
+  Check(reply.find("preview=1") != std::string::npos, "预览条显示");
+  Check(reply.find("decision=1") != std::string::npos, "决策条（长截图变体）显示");
+
+  // 滚动 4 格（每格 40px）→ 每格之后强制抓帧：累计高度按步长增长、帧数递增
+  int height = firstHeight;
+  for (int i = 0; i < 4; ++i) {
+    const int offsetBefore = target.scrollOffset();
+    xcap_e2e::PipeClient::Send("longshot-scroll=-120");
+    PumpFor(250);  // 目标窗口要抽消息才会处理转发的滚轮并重绘
+    std::printf("    滚轮偏移 %d → %d\n", offsetBefore, target.scrollOffset());
+    Check(target.scrollOffset() == offsetBefore + target.scrollStep(), "滚轮被转发给目标窗口");
+    reply = xcap_e2e::PipeClient::Send("longshot-capture");
+    std::printf("    第 %d 次抓帧: %s", i + 1, reply.c_str());
+    const int next = ParseIntValue(reply, "height", height);
+    Check(next == height + target.scrollStep(),
+          ("累计高度按滚动步长增加（第 " + std::to_string(i + 1) + " 次）").c_str());
+    height = next;
+  }
+  Check(ParseIntValue(xcap_e2e::PipeClient::Send("longshot-state"), "frames") == 5,
+        "共拼接 5 帧");
+
+  // 复制长图：剪贴板尺寸＝采集区宽 × 累计高
+  xcap_e2e::PipeClient::Send("key=enter");
+  SleepMs(600);
+  const xcap_e2e::Bitmap clipboard = xcap_e2e::ReadClipboardDibV5();
+  std::printf("    剪贴板 %dx%d（期望 %dx%d）\n", clipboard.width, clipboard.height, area.w, height);
+  Check(clipboard.width == area.w && clipboard.height == height, "长图复制尺寸正确");
+
+  xcap_e2e::PipeClient::Send("quit");
+  const int exitCode = app.WaitForExit(4000);
+  Check(exitCode == 0, "收尾：进程正常退出");
+
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", nullptr);
+  ::DeleteFileW(configPath.c_str());
+}
+
 // 托盘菜单（T3.1d）：右键图标弹出、六项定位正确、点项能真的触发动作
 void ScenarioTrayMenu() {
   xcap_e2e::AppProcess app;
@@ -1130,7 +1229,7 @@ void ScenarioTrayMenu() {
   SleepMs(300);
   Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "Esc 后回到待机");
 
-  // 点第 2 项「长截图」→ 占位提示（采集在长截图阶段交付，C-35/C-40）
+  // 点第 2 项「长截图」→ 唤起遮罩等待选定采集区（Phase 3 起不再给占位提示）
   reply = xcap_e2e::PipeClient::Send("tray");
   const xcap::Rect longItem = ParseItemRect(reply, "item1");
   ::SetCursorPos(longItem.x + longItem.w / 2, longItem.y + longItem.h / 2);
@@ -1139,8 +1238,11 @@ void ScenarioTrayMenu() {
   SleepMs(50);
   ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
   SleepMs(400);
-  Check(!RectOfClass(app.pid(), L"XCap.Toast").Empty(), "点「长截图」给出占位提示");
-  Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "占位提示不进入长截图状态");
+  Check(xcap_e2e::PipeClient::Send("state") != "state=Idle\n", "点「长截图」进入抓取态待选采集区");
+  Check(RectOfClass(app.pid(), L"XCap.Toast").Empty(), "长截图入口不再弹占位提示");
+  xcap_e2e::PipeClient::Send("key=esc");
+  SleepMs(300);
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "Esc 退出长截图待选态");
 
   // 点第 6 项「退出」→ 进程结束
   reply = xcap_e2e::PipeClient::Send("tray");
@@ -1335,6 +1437,7 @@ const Scenario kScenarios[] = {
     {L"hotkey-conflict", ScenarioHotkeyConflict},
     {L"tray-menu", ScenarioTrayMenu},
     {L"settings", ScenarioSettings},
+    {L"longshot", ScenarioLongShot},
 };
 }  // namespace
 

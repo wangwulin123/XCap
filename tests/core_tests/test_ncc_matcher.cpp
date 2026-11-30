@@ -113,6 +113,39 @@ TEST(ncc_rejects_unrelated_frames) {
   EXPECT_TRUE(result.score < 0.92);
 }
 
+TEST(ncc_accepts_uniform_bands_with_shifting_grid_lines) {
+  // 大面积纯色 + 纵向网格线：网格线随滚动横移，NCC 方差很小，
+  // 但行剖面几乎逐行相同 → 必须靠「平均差兜底」判为匹配（真机验收发现）
+  const uint32_t bands[] = {0xFF3E3EE8u, 0xFF3394F0u, 0xFF3FD6F6u, 0xFF5CC45Eu, 0xFFA8B038u,
+                            0xFFB0B038u};
+  const int width = 800;
+  const int viewHeight = 400;
+  auto render = [&](int offset) {
+    xcap::Bitmap bitmap;
+    bitmap.width = width;
+    bitmap.height = viewHeight;
+    bitmap.pixels.resize(static_cast<size_t>(width) * viewHeight);
+    for (int y = 0; y < viewHeight; ++y) {
+      const int absolute = y + offset;
+      const uint32_t band = bands[(absolute / 80) % 6];
+      for (int x = 0; x < width; ++x) {
+        bitmap.pixels[static_cast<size_t>(y) * width + x] = band;
+      }
+      // 纵向网格线：与真实目标窗口一致，x 随偏移移动
+      const int firstLine = (offset / 100) * 100;
+      for (int lx = firstLine - offset; lx < width; lx += 100) {
+        if (lx >= 0) {
+          bitmap.pixels[static_cast<size_t>(y) * width + lx] = 0xFF202020u;
+        }
+      }
+    }
+    return bitmap;
+  };
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(render(0), render(40));
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(40, result.offset);
+}
+
 TEST(ncc_excludes_sticky_header_from_voting) {
   // 两帧顶部 64 行是固定的页头（内容相同），正文滚动 24px：
   // 不排除页头会被“页头完全重合”误导成 0 位移

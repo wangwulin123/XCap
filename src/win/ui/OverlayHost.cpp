@@ -550,6 +550,22 @@ const MonitorInfo& OverlayHost::PrimaryOrFirstMonitor() const {  for (const Moni
   return monitors_.front();
 }
 
+void OverlayHost::SetLongShot(bool longShot) {
+  longShot_ = longShot;
+  const Rect hole = longShot ? selection_ : Rect{};
+  for (auto& window : windows_) {
+    window->SetHoleRect(hole);
+  }
+  if (longShot) {
+    // 采集区要露出来给目标窗口滚轮/重绘，悬浮条挤在顶部只会挡路
+    if (floatBarReady_) {
+      floatBar_.Hide();
+    }
+    floatBarShown_ = false;
+  }
+  RepaintAll();
+}
+
 void OverlayHost::Hide() {
   EndDrag();
   moveCandidate_ = false;
@@ -557,6 +573,13 @@ void OverlayHost::Hide() {
   resizing_ = false;
   resizeZone_ = SelectionZone::Outside;
   dragPhase_ = DragPhase::None;
+  if (longShot_) {
+    // 挖洞是窗口区域，收起时必须撤销，否则下次唤起会留下一个透明洞
+    longShot_ = false;
+    for (auto& window : windows_) {
+      window->SetHoleRect(Rect{});
+    }
+  }
   if (floatBarReady_) {
     floatBar_.Hide();
   }

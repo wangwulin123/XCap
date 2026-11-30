@@ -233,9 +233,33 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
   if (verified.offset < 0) {
     return outcome;
   }
+  const int overlap = overlapAt(verified.offset);
   outcome.offset = verified.offset;
   outcome.score = verified.score;
-  outcome.matched = verified.score >= config.threshold;
+  // 用行剖面算平均差：纵向网格线/滚动条这类「横移」噪声会被列平均摊平，
+  // 纯色页面（NCC 方差小）也能靠「逐行几乎相同」判定为匹配
+  double profileDiff = 255.0;
+  {
+    double sum = 0.0;
+    int count = 0;
+    for (int y = 0; y < overlap; ++y) {
+      const int ay = verified.offset + sticky + y;
+      const int by = sticky + y;
+      if (ay < 0 || ay >= static_cast<int>(profilePrev.size()) || by < 0 ||
+          by >= static_cast<int>(profileNext.size())) {
+        break;
+      }
+      sum += std::abs(profilePrev[static_cast<size_t>(ay)] - profileNext[static_cast<size_t>(by)]);
+      ++count;
+    }
+    if (count > 0) {
+      profileDiff = sum / count;
+    }
+  }
+  outcome.meanAbsDiff = profileDiff;
+  // 纯色/大面积空白页：NCC 方差极小，但逐行几乎完全相同 → 接受
+  outcome.matched =
+      verified.score >= config.threshold || outcome.meanAbsDiff <= config.maxMeanAbsDiff;
   return outcome;
 }
 

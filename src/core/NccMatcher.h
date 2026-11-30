@@ -34,6 +34,8 @@ struct MatchConfig {
   int fineRowStep = 2;
   int fineColumnStep = 4;
   double threshold = 0.92;   // NCC 接受阈值（技术方案 §7.2）
+  // 平均灰度绝对差兜底阈值：纯色页面 NCC 方差太小，逐像素几乎相同也应当接受
+  double maxMeanAbsDiff = 6.0;
   int stickyHeaderPx = 64;   // 新帧顶部不参与位移投票的粘性区
   int maxSearchPermille = 900;  // 搜索范围上限＝上一帧高度的 90%
   int minOverlapRows = 32;      // 重叠区不足 32 行不做匹配
@@ -43,6 +45,9 @@ struct MatchOutcome {
   bool matched = false;
   int offset = 0;      // 垂直位移（原分辨率像素）；0＝整帧重合
   double score = 0.0;  // 最佳 NCC
+  // 对齐区域的平均灰度绝对差：大面积纯色（网页色块/空白）时 NCC 方差太小，
+  // 用「几乎逐像素相同」来兜底，避免把纯色页面误判成拼接失败
+  double meanAbsDiff = 255.0;
 };
 
 // 两帧同宽时求垂直位移；不可匹配（宽度不同/重叠不足/相关度低）返回 matched=false

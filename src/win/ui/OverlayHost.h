@@ -83,6 +83,11 @@ class OverlayHost {
   // 按当前光标位置重算悬停；取不到光标返回 false
   bool RefreshHoverFromCursor();
 
+  // 长截图态（T2.4/T2.7）：遮罩对采集区挖洞，露出目标窗口的实时内容，
+  // GDI 抓帧才能抓到滚动后的画面；退出时恢复整块遮罩。
+  void SetLongShot(bool longShot);
+  bool longShot() const { return longShot_; }
+
   DragPhase dragPhase() const { return dragPhase_; }
   // 决策态边框拉伸中（T1.15）
   bool resizing() const { return resizing_; }
@@ -137,6 +142,7 @@ class OverlayHost {
   long long lastHitTick_ = 0;
   int lastHitTestMs_ = 0;
   DragPhase dragPhase_ = DragPhase::None;
+  bool longShot_ = false;
   Point dragAnchor_{};
   Rect dragBounds_;
   // 决策态整体移动选区（验收问题 8）：按下候选 → 超过阈值才真正移动

@@ -39,4 +39,8 @@ WindowHit ResolveHit(const std::vector<WindowCandidate>& candidates, Point physi
 // 真实入口：枚举顶层窗口 → 收集候选 → 套用过滤规则（本进程自有窗口不参与命中）
 WindowHit HitTestAt(Point physicalPoint);
 
+// 长截图滚轮转发的目标窗口：屏幕上该点所属的顶层窗口（穿透本进程窗口）；
+// 命中桌面/任务栏时返回桌面窗口，调用方决定是否提示「不支持滚动」。
+HWND TargetWindowAt(Point physicalPoint);
+
 }  // namespace xcap

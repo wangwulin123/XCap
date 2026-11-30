@@ -130,4 +130,18 @@ WindowHit HitTestAt(Point physicalPoint) {
   return ResolveHit(candidates, physicalPoint, virtualDesktop);
 }
 
+HWND TargetWindowAt(Point physicalPoint) {
+  // 用候选规则找「点下方最上层的别人家窗口」：遮罩本身属于本进程，必须排除，
+  // 否则滚轮会被转发给自己。候选下标与 HWND 一一对应（CollectWindowCandidates 按序生成）。
+  std::vector<HWND> windows;
+  ::EnumWindows(CollectTopLevelWindowProc, reinterpret_cast<LPARAM>(&windows));
+  const std::vector<WindowCandidate> candidates =
+      CollectWindowCandidates(windows, ::GetCurrentProcessId());
+  const int index = PickWindowCandidate(candidates, physicalPoint);
+  if (index < 0 || index >= static_cast<int>(windows.size())) {
+    return ::GetDesktopWindow();
+  }
+  return windows[static_cast<size_t>(index)];
+}
+
 }  // namespace xcap

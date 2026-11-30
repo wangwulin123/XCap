@@ -3,12 +3,17 @@
 
 #include <windows.h>
 
+#include <filesystem>
+#include <memory>
 #include <string>
 
+#include "StitchEngine.h"
+#include "ScrollPolicy.h"
 #include "infra/ConfigStoreWin.h"
 #include "app/SingleInstance.h"
 #include "app/TestChannel.h"
 #include "capture/CaptureRouter.h"
+#include "capture/ScrollDriver.h"
 #include "SessionController.h"
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
@@ -17,7 +22,9 @@
 #include "shell/TrayService.h"
 #include "ui/ConflictDialog.h"
 #include "ui/DecisionBar.h"
+#include "ui/LongShotHud.h"
 #include "ui/OverlayHost.h"
+#include "ui/PreviewBar.h"
 #include "ui/SettingsWindow.h"
 #include "ui/Toast.h"
 
@@ -76,6 +83,25 @@ class AppController {
   // 设置改动即时落盘（PRD §7.7「所有修改即时生效并自动保存」）
   void PersistConfig();
 
+  // ---- 长截图（T2.4/T2.6/T2.7）：真滚轮、真拼接、长图输出 ----
+  // 进入：首帧取遮罩快照里的选区，遮罩挖洞露出目标窗口，装滚轮钩子
+  void EnterLongShot();
+  // 退出：keepCache=true 表示切回普通截图但保留已拼帧（同选区可续拼，T2.5）
+  void ExitLongShot(bool keepCache);
+  // 抓一帧并喂给拼接引擎，更新预览条/决策条/状态提示
+  void CaptureLongFrame();
+  void UpdateLongShotUi();
+  void OnLongShotWheel(int delta, Point screenPoint, bool inside);
+  void OnLongShotTimer();
+  void StopLongShotCapture();
+  void ShowLongShotPill(const std::wstring& text, PillKind kind);
+  // 已拼长图（BGRA）；没有可保存内容时返回 false
+  bool BuildLongShotBitmap(CapturedBitmap* out) const;
+  Point LongShotCenter() const;
+  std::wstring CurrentSizeText() const;
+
+  static constexpr UINT_PTR kLongShotTimerId = 2;
+
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
   EventLoop loop_;
@@ -98,11 +124,29 @@ class AppController {
   D2DRenderer conflictRenderer_;
   D2DRenderer menuRenderer_;
   D2DRenderer settingsRenderer_;
+  D2DRenderer previewRenderer_;
+  D2DRenderer guideRenderer_;
+  D2DRenderer pillRenderer_;
   DecisionBar decisionBar_;
   Toast toast_;
   ConflictDialog conflictDialog_;
   TrayMenuWindow trayMenu_;
   SettingsWindow settingsWindow_;
+  PreviewBar previewBar_;
+  GuideCard guideCard_;
+  StatePill statePill_;
+  ScrollDriver scrollDriver_;
+  ScrollGate scrollGate_;
+  std::unique_ptr<StitchEngine> stitch_;
+  std::filesystem::path stitchDir_;
+  Rect longShotSelection_;
+  bool longShotActive_ = false;
+  bool pendingLongShot_ = false;  // 从悬浮条/托盘进长截图：等用户选定采集区后直接开始
+  bool longShotPaused_ = false;   // 拼接中断后停止采帧，但长图仍可保存
+  bool longShotCached_ = false;   // 切回普通截图后保留的拼接待续
+  bool tooLongWarned_ = false;
+  bool guideShown_ = false;
+  bool capturing_ = false;
   Config config_;
   std::wstring configPath_;
   TestChannel testChannel_;
