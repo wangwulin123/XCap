@@ -834,6 +834,8 @@ void AppController::ExitLongShot(bool keepCache) {
   decisionBar_.SetLongMode(false);
   longShotActive_ = false;
   longShotPaused_ = false;
+  // CapLong/Scrolling → Decision：只切换视图，拼接数据按 keepCache 决定保留还是销毁
+  session_.Dispatch(SessionEvent::SwitchToNormalShot);
   if (keepCache) {
     longShotCached_ = stitch_ != nullptr;
   } else {

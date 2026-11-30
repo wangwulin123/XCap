@@ -1166,6 +1166,13 @@ void ScenarioLongShot() {
   Check(ParseIntValue(xcap_e2e::PipeClient::Send("longshot-state"), "frames") == 5,
         "共拼接 5 帧");
 
+  // 首键切回普通截图 → 已拼帧保留；同选区再进长截图可续拼（T2.5b）
+  Check(xcap_e2e::PipeClient::Send("longshot-exit").find("state=Decision") != std::string::npos,
+        "长截图切回普通截图");
+  reply = xcap_e2e::PipeClient::Send("longshot");
+  Check(ParseIntValue(reply, "frames") == 5 && ParseIntValue(reply, "height") == height,
+        "同选区续拼保留帧数与累计高度");
+
   // 复制长图：剪贴板尺寸＝采集区宽 × 累计高
   xcap_e2e::PipeClient::Send("key=enter");
   SleepMs(600);
