@@ -52,6 +52,19 @@ TEST(float_bar_visible_window_matches_layout) {
   EXPECT_FALSE(bar.IsVisible());
 }
 
+// 改了快捷键后悬浮条提示跟着换，并立刻按新文字宽重排（多一个键帽就变宽）
+TEST(float_bar_hotkey_text_updates_layout) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+  xcap::FloatBar bar;
+  ASSERT_TRUE(bar.Create(::GetModuleHandleW(nullptr), &renderer, L"Ctrl Shift A"));
+  const float before = bar.measuredWidthDip();
+
+  bar.SetHotkeyText(L"Ctrl Alt Shift F8");
+  EXPECT_TRUE(bar.hotkeyText() == L"Ctrl Alt Shift F8");
+  EXPECT_TRUE(bar.measuredWidthDip() > before);
+}
+
 TEST(float_bar_hit_test_maps_left_and_right_buttons) {
   xcap::D2DRenderer renderer;
   ASSERT_TRUE(renderer.Initialize());

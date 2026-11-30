@@ -105,8 +105,9 @@ class SettingsWindow {
   Rect ResetButtonRectForTest() const;
 
   void SetOnClose(std::function<void()> callback) { onClose_ = std::move(callback); }
-  // 录制成功：把新组合交给上层（落库/试注册在 T3.2e/T3.3 接线）
-  void SetOnHotkeyRecorded(std::function<void(const std::wstring&)> callback) {
+  // 录制成功：把新组合交给上层试注册并落库；返回 false 表示未采用（占用/非法），
+  // 此时窗口保持原键帽，红提示文案由上层用 ShowHotkeyTipError 指定
+  void SetOnHotkeyRecorded(std::function<bool(const std::wstring&)> callback) {
     onHotkeyRecorded_ = std::move(callback);
   }
   // 开关与分段控件：点击即改本窗状态并回调上层（落库在 T3.2e）
@@ -133,8 +134,12 @@ class SettingsWindow {
   void StartRecording();
   void CancelRecording();
   bool IsRecording() const { return recording_; }
-  bool HasRecordError() const { return tipState_ == TipState::NoModifier; }
+  bool HasRecordError() const { return tipState_ == TipState::Error; }
   const std::wstring& hotkeyText() const { return state_.hotkey; }
+  const std::wstring& hotkeyTip() const { return tipText_; }
+  // 上层试注册的结果回填：占用/系统保留给红色说明，成功给绿色「已录制并保存，立即生效」
+  void ShowHotkeyTipError(const std::wstring& text);
+  void ShowHotkeyTipSaved();
 
  private:
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -143,8 +148,8 @@ class SettingsWindow {
                                          LPARAM lParam);
   LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
 
-  // 校验提示行：无 / 缺修饰键（红） / 已录制（绿）
-  enum class TipState { None, NoModifier, Recorded };
+  // 校验提示行：无 / 红（错误说明） / 绿（已保存）；文案由调用方传入
+  enum class TipState { None, Error, Ok };
 
   // 命中结果：点击与光标共用一份判定；分段控件用 sub 区分左右两格
   enum class Control { None, Close, Hotkey, Toggle, FormatSeg, SuffixSeg, PrefixEdit, Reset };
@@ -158,7 +163,7 @@ class SettingsWindow {
 
   void SolveGeometry();
   void ApplyGeometry();
-  void SetTipState(TipState state);
+  void SetTipState(TipState state, const std::wstring& text);
   void FinishRecording(unsigned int vk);
   void NoteModifierDown(unsigned int vk);
   void NoteModifierUp(unsigned int vk);
@@ -198,7 +203,7 @@ class SettingsWindow {
   bool visible_ = false;
   bool closeHover_ = false;
   std::function<void()> onClose_;
-  std::function<void(const std::wstring&)> onHotkeyRecorded_;
+  std::function<bool(const std::wstring&)> onHotkeyRecorded_;
   std::function<void(bool)> onAutoStartToggled_;
   std::function<void(SaveFormat)> onFormatChanged_;
   std::function<void(SuffixMode)> onSuffixChanged_;
@@ -226,6 +231,7 @@ class SettingsWindow {
   bool caretOn_ = true;
   bool caretTimer_ = false;
   TipState tipState_ = TipState::None;
+  std::wstring tipText_;
 
   HDC memoryDc_ = nullptr;
   HBITMAP bitmap_ = nullptr;

@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "FileNameGenerator.h"
+#include "HotkeyRules.h"
 #include "StartupPolicy.h"
 #include "app/AppMessages.h"
 #include "infra/ConfigStoreWin.h"
@@ -13,6 +14,12 @@
 
 namespace xcap {
 namespace {
+
+// 测试通道命令的跨线程载体：管道线程 → UI 线程 → 回填响应
+struct TestCommandContext {
+  const std::string* command = nullptr;
+  std::string response;
+};
 
 // 配置里的文件名前缀是 UTF-8；保存对话框与磁盘 API 需要宽字符
 std::wstring Utf8ToWide(const std::string& text) {
@@ -27,6 +34,35 @@ std::wstring Utf8ToWide(const std::string& text) {
   std::wstring wide(static_cast<size_t>(size), L'\0');
   ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
   return wide;
+}
+
+// HotkeySpec（core 的布尔修饰键）→ RegisterHotKey 的 MOD_* 位
+UINT ModifiersOf(const HotkeySpec& spec) {
+  UINT modifiers = 0;
+  if (spec.ctrl) {
+    modifiers |= kModControl;
+  }
+  if (spec.alt) {
+    modifiers |= kModAlt;
+  }
+  if (spec.shift) {
+    modifiers |= kModShift;
+  }
+  if (spec.win) {
+    modifiers |= kModWin;
+  }
+  return modifiers;
+}
+
+// 悬浮条键帽提示的写法："Ctrl Shift A"（每段一个键帽）
+std::wstring FloatBarHotkeyText(const HotkeySpec& spec) {
+  std::wstring text = FormatHotkeyText(spec);
+  for (wchar_t& ch : text) {
+    if (ch == L'+') {
+      ch = L' ';
+    }
+  }
+  return text;
 }
 
 }  // namespace
@@ -73,6 +109,14 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_HOTKEY:
       hotkey_.HandleMessage(message, wParam);
       return 0;
+    case kMsgTestCommand: {
+      // 管道线程把命令甩到这里执行；执行完它才拿到响应返回客户端
+      auto* context = reinterpret_cast<TestCommandContext*>(lParam);
+      if (context != nullptr && context->command != nullptr) {
+        context->response = HandleTestCommand(*context->command);
+      }
+      return 0;
+    }
     case kMsgQuit:
       RequestQuit();
       return 0;
@@ -120,18 +164,6 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
 
   // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
   overlayHost_.Initialize(instance_, &captureRouter_);
-  overlayHost_.InitializeFloatBar(L"Ctrl Shift A");
-  // 悬浮条两键：截图＝当前模式（无操作）；长截图与决策条同口径，采集交付前只提示
-  if (FloatBar* floatBar = overlayHost_.floatBar(); floatBar != nullptr) {
-    floatBar->SetOnButton([this](int index) {
-      if (index == 1) {
-        SPDLOG_INFO("悬浮条选择长截图（采集尚未交付，保持当前状态）");
-        ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
-      }
-      // 点过悬浮条后焦点会落到它身上，不抢回遮罩 Esc/Enter 就失灵
-      overlayHost_.FocusOverlay();
-    });
-  }
 
   // 配置：读不到或损坏就用默认，不让用户因为配置文件而打不开程序
   configPath_ = DefaultConfigPath();
@@ -144,6 +176,33 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   config_ = loaded.IsOk() ? loaded.value() : ConfigDefaults();
   SPDLOG_INFO("配置就绪 路径={} 格式={} 前缀={}", xcap::ToUtf8(configPath_),
               SaveFormatExtension(config_.format), config_.namePrefix);
+
+  // 按配置恢复上次保存的快捷键；非法/系统保留组合回默认，别让手改配置把程序卡在无热键状态
+  HotkeySpec savedHotkey;
+  if (!ParseHotkeyText(Utf8ToWide(config_.hotkey), savedHotkey) ||
+      CheckHotkey(savedHotkey).problem != HotkeyProblem::None) {
+    SPDLOG_WARN("配置里的快捷键不可用，回退默认 值={}", config_.hotkey);
+    savedHotkey = HotkeySpec{};
+    savedHotkey.ctrl = true;
+    savedHotkey.shift = true;
+    savedHotkey.vk = static_cast<unsigned int>('A');
+    config_.hotkey = kDefaultHotkey;
+  }
+  hotkeyMods_ = ModifiersOf(savedHotkey);
+  hotkeyVk_ = savedHotkey.vk;
+
+  // 悬浮条：左侧键帽提示取当前组合（配置里可能已经不是 Ctrl+Shift+A）
+  overlayHost_.InitializeFloatBar(FloatBarHotkeyText(savedHotkey));
+  if (FloatBar* floatBar = overlayHost_.floatBar(); floatBar != nullptr) {
+    floatBar->SetOnButton([this](int index) {
+      if (index == 1) {
+        SPDLOG_INFO("悬浮条选择长截图（采集尚未交付，保持当前状态）");
+        ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
+      }
+      // 点过悬浮条后焦点会落到它身上，不抢回遮罩 Esc/Enter 就失灵
+      overlayHost_.FocusOverlay();
+    });
+  }
 
   // 决策条与 Toast：点按钮/按 Enter 都走同一条动作路径
   if (!decisionRenderer_.Initialize()) {
@@ -171,10 +230,10 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     conflictDialog_.Hide();
   });
   conflictDialog_.SetOnModify([this]() {
-    // 设置页在下一步交付：当前先把弹窗收起并明确告知，避免点了没反应
-    SPDLOG_INFO("快捷键冲突：用户选择修改快捷键（设置页待交付）");
+    // 改键落到设置页：设置窗会先挂起自身热键，录制时可直接试注册新组合
+    SPDLOG_INFO("快捷键冲突：用户选择修改快捷键");
     conflictDialog_.Hide();
-    ShowToast(ToastKind::Info, L"修改快捷键", L"设置页将在下一步提供");
+    ShowSettings();
   });
 
   // 托盘菜单（原型 P06）：右键图标弹出，六项动作在这里分发
@@ -195,9 +254,42 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     SPDLOG_ERROR("创建设置窗失败");
   }
   settingsWindow_.SetOnClose([this]() { CloseSettings(); });
-  // 录制到新组合：落库与试注册在 T3.2e / T3.3 接线，这里先记录
-  settingsWindow_.SetOnHotkeyRecorded([](const std::wstring& text) {
-    SPDLOG_INFO("录制到新快捷键 {}（保存与试注册待 T3.3 接线）", xcap::ToUtf8(text));
+  // 录制到新组合：先按规则校验，再真实试注册（设置窗期间自身热键是挂起的），
+  // 成功才落库；占用则回滚旧组合并让窗口红字说明
+  settingsWindow_.SetOnHotkeyRecorded([this](const std::wstring& text) -> bool {
+    HotkeySpec spec;
+    if (!ParseHotkeyText(text, spec)) {
+      settingsWindow_.ShowHotkeyTipError(L"无法识别的组合键");
+      return false;
+    }
+    const HotkeyCheck check = CheckHotkey(spec);
+    if (check.problem != HotkeyProblem::None) {
+      settingsWindow_.ShowHotkeyTipError(DescribeHotkeyProblem(check.problem));
+      return false;
+    }
+    const UINT modifiers = ModifiersOf(spec);
+    const Result<void> probe = hotkey_.TryRegister(modifiers, spec.vk);
+    if (probe.IsErr()) {
+      std::wstring message = L"该组合已被其他程序占用，未保存，沿用原组合";
+      if (check.owner[0] != '\0') {
+        message = L"该组合常被 " + Utf8ToWide(check.owner) + L" 占用，未保存，沿用原组合";
+      }
+      SPDLOG_WARN("快捷键试注册失败 {} 占用者={}", xcap::ToUtf8(text), check.owner);
+      settingsWindow_.ShowHotkeyTipError(message);
+      return false;
+    }
+    // 探测成功也先释放：设置窗打开期间不响应自身热键（PRD §7.7），关闭时统一注册
+    hotkey_.Unregister();
+    hotkeyRegistered_ = false;
+    hotkeyMods_ = modifiers;
+    hotkeyVk_ = spec.vk;
+    config_.hotkey = ToUtf8(text);
+    PersistConfig();
+    if (FloatBar* bar = overlayHost_.floatBar(); bar != nullptr) {
+      bar->SetHotkeyText(FloatBarHotkeyText(spec));
+    }
+    SPDLOG_INFO("快捷键试注册成功并已保存 {}", xcap::ToUtf8(text));
+    return true;
   });
   // 开关与分段：改内存配置后立刻落盘（自启的注册表读写在 T3.4）
   settingsWindow_.SetOnAutoStartToggled([this](bool enabled) {
@@ -282,10 +374,10 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     hotkeyRegistered_ = registered.IsOk();
     if (registered.IsErr()) {
       // F03：热键被别人占用时托盘仍可用，因此只告警不阻断启动
-      SPDLOG_WARN("注册全局热键 Ctrl+Shift+A 失败 原因={}",
+      SPDLOG_WARN("注册全局热键 {} 失败 原因={}", config_.hotkey,
                   registered.error() == ErrorCode::HotkeyConflict ? "已被其他程序占用" : "系统拒绝");
     } else {
-      SPDLOG_INFO("全局热键已注册 Ctrl+Shift+A");
+      SPDLOG_INFO("全局热键已注册 {}", config_.hotkey);
     }
   } else {
     SPDLOG_ERROR("初始化热键服务失败");
@@ -293,7 +385,14 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
 
   // 测试模式才开启控制通道：正常使用时不监听任何 IPC
   if (testMode_) {
-    if (!testChannel_.Start([this](const std::string& command) { return HandleTestCommand(command); })) {
+    // 管道服务线程只收发字节，命令本身要切到 UI 线程执行：
+    // RegisterHotKey/窗口显示都要求创建窗口的线程，跨线程调会拿到 ERROR_WINDOW_OF_OTHER_THREAD
+    if (!testChannel_.Start([this](const std::string& command) {
+          TestCommandContext context{&command, "unknown\n"};
+          ::SendMessageW(messageWindow_, kMsgTestCommand, 0,
+                         reinterpret_cast<LPARAM>(&context));
+          return context.response;
+        })) {
       SPDLOG_WARN("启动测试控制通道失败");
     } else {
       SPDLOG_INFO("测试控制通道已启动 pipe={}", xcap::ToUtf8(TestChannel::PipeName()));
@@ -312,7 +411,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     SPDLOG_WARN("启动时快捷键被占用：弹出冲突提示");
     const std::vector<MonitorInfo>& monitors = overlayHost_.monitors();
     if (!monitors.empty()) {
-      conflictDialog_.Show(monitors.front(), L"Ctrl+Shift+A");
+      conflictDialog_.Show(monitors.front(), Utf8ToWide(config_.hotkey));
     }
   } else if (ShouldInvokeOverlayOnStartup(startup)) {
     if (!configExistedAtStartup_) {
@@ -743,9 +842,12 @@ void AppController::CloseSettings() {
   const Result<void> restored = hotkey_.Register(hotkeyMods_, hotkeyVk_);
   hotkeyRegistered_ = restored.IsOk();
   if (restored.IsErr()) {
-    // T3.3c 会把这里接到 P08 冲突弹窗；当前先明确告知快捷键没恢复
+    // 关闭设置窗时组合可能已被别人抢走：按原型 P08 给「修改 / 取消」两条出路
     SPDLOG_WARN("设置窗关闭：恢复全局快捷键失败 错误码={}", static_cast<int>(restored.error()));
-    ShowToast(ToastKind::Failed, L"快捷键未能恢复", L"该组合已被其他程序占用");
+    const MonitorInfo* anchor = MonitorUnderCursor(overlayHost_.monitors());
+    if (anchor != nullptr) {
+      conflictDialog_.Show(*anchor, Utf8ToWide(config_.hotkey));
+    }
     return;
   }
   SPDLOG_INFO("设置窗关闭：全局快捷键已恢复");
