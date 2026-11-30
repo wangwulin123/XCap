@@ -203,6 +203,10 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   settingsWindow_.SetOnAutoStartToggled([this](bool enabled) { config_.autoStart = enabled; });
   settingsWindow_.SetOnFormatChanged([this](SaveFormat format) { config_.format = format; });
   settingsWindow_.SetOnSuffixChanged([this](SuffixMode mode) { config_.suffix = mode; });
+  // 前缀：窗口已清洗（非法/空回退默认、截断 20 字符），这里只收最终值
+  settingsWindow_.SetOnPrefixCommitted([this](const std::wstring& text) {
+    config_.namePrefix = ToUtf8(text);
+  });
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });

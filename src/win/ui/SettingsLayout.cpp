@@ -51,7 +51,8 @@ RowSpec SpecOf(int section, int row, const SettingsMetrics& metrics) {
 
 }  // namespace
 
-SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics, bool hotkeyTip) {
+SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics, bool hotkeyTip,
+                                   bool prefixTip) {
   SettingsLayout layout;
   layout.width = tok::kSettingsW;
 
@@ -98,6 +99,12 @@ SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics, bool hotkeyTi
                             spec.controlW, spec.controlH};
       }
       rowY += rowH;
+      // 前缀行的错误提示（原型 #fnameErr 夹在「名字前缀」与「后缀方式」之间）
+      if (s == 2 && r == 0 && prefixTip) {
+        section.tip = RectF{layout.body.x, rowY + tok::kSettingsTipGapTop, layout.body.w,
+                            tok::kSettingsTipH};
+        rowY = section.tip.y + section.tip.h;
+      }
     }
 
     // 命名示例卡只属于第三组：紧跟最后一行，间距 8

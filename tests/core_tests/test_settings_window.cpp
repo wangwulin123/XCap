@@ -193,6 +193,66 @@ TEST(settings_toggle_and_segments_change_state) {
   window.Hide();
 }
 
+// 前缀输入：非法字符当场红框，失焦清洗回退默认；示例随前缀/后缀/格式实时联动
+TEST(settings_prefix_edit_validates_and_example_follows) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());  // 截图 / JPG / 数字自增
+
+  HWND edit = window.prefixEditForTest();
+  ASSERT_TRUE(edit != nullptr);
+  wchar_t buffer[64]{};
+  ::GetWindowTextW(edit, buffer, 64);
+  EXPECT_TRUE(std::wstring(buffer) == L"截图");
+
+  // 中文可输入：示例跟着前缀走（自增模式下是 _0001）
+  ::SetWindowTextW(edit, L"");
+  ::SendMessageW(edit, WM_CHAR, L'照', 0);
+  ::SendMessageW(edit, WM_CHAR, L'片', 0);
+  EXPECT_FALSE(window.prefixInvalid());
+  EXPECT_TRUE(window.viewState().prefix == L"照片");
+  EXPECT_TRUE(window.viewState().example == L"照片_0001.jpg");
+  EXPECT_TRUE(window.layout().sections[2].tip.w == 0.f);
+
+  // 非法字符：红框 + 错误提示行（窗口变高 26），状态保留用户输入
+  ::SendMessageW(edit, WM_CHAR, L'/', 0);
+  EXPECT_TRUE(window.prefixInvalid());
+  EXPECT_TRUE(window.layout().sections[2].tip.w > 0.f);
+  EXPECT_TRUE(window.viewState().prefix == L"照片/");
+
+  // 失焦兜底：非法 → 回退默认「截图」，提示消失，并把最终值交回上层
+  std::wstring committed;
+  window.SetOnPrefixCommitted([&committed](const std::wstring& text) { committed = text; });
+  ::SendMessageW(window.hwnd(), WM_COMMAND,
+                 MAKEWPARAM(::GetDlgCtrlID(edit), EN_KILLFOCUS), reinterpret_cast<LPARAM>(edit));
+  EXPECT_FALSE(window.prefixInvalid());
+  EXPECT_TRUE(window.layout().sections[2].tip.w == 0.f);
+  EXPECT_TRUE(window.viewState().prefix == L"截图");
+  EXPECT_TRUE(committed == L"截图");
+  ::GetWindowTextW(edit, buffer, 64);
+  EXPECT_TRUE(std::wstring(buffer) == L"截图");
+  EXPECT_TRUE(window.viewState().example == L"截图_0001.jpg");
+
+  // 示例随保存格式与后缀方式实时变化
+  const xcap::Rect format = window.ControlRectForTest(1, 1);
+  ClickAt(window, format.x + format.w / 4, CenterY(format));  // JPG → PNG
+  EXPECT_TRUE(window.viewState().format == xcap::SaveFormat::Png);
+  EXPECT_TRUE(window.viewState().example == L"截图_0001.png");
+  const xcap::Rect suffix = window.ControlRectForTest(2, 1);
+  ClickAt(window, suffix.x + suffix.w / 4, CenterY(suffix));  // 数字自增 → 日期
+  const std::wstring dated = window.viewState().example;
+  EXPECT_TRUE(dated.rfind(L"截图_", 0) == 0);
+  EXPECT_TRUE(dated.size() == 2 + 1 + 15 + 4);  // 前缀_ + 20261129_173512 + .png
+  EXPECT_TRUE(dated.substr(dated.size() - 4) == L".png");
+  ClickAt(window, suffix.x + suffix.w * 3 / 4, CenterY(suffix));  // 切回数字自增
+  EXPECT_TRUE(window.viewState().example == L"截图_0001.png");
+
+  window.Hide();
+}
+
 // 录制：点框进入录制 → 缺修饰键的单键红框提示且不改原组合
 TEST(settings_hotkey_recording_rejects_single_key) {
   xcap::D2DRenderer renderer;

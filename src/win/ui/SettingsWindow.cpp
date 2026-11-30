@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "DesignTokens.h"
+#include "FileNameGenerator.h"
 #include "HotkeyText.h"
 #include "infra/Log.h"
 #include "ui/D2DRenderer.h"
@@ -57,6 +58,40 @@ constexpr const wchar_t* kTipRecorded = L"已录制";
 constexpr UINT_PTR kCaretTimerId = 1;
 constexpr UINT kCaretBlinkMs = 500;
 
+// 前缀输入框：子窗口 ID（WM_COMMAND 用它区分通知来源）
+constexpr int kPrefixEditId = 1001;
+// 原型 #fnameErr 的文案，逐字一致
+constexpr const wchar_t* kPrefixTip =
+    L"不能包含 \\ / : * ? \" < > | ，留空或非法将回退为「截图」";
+
+std::wstring Utf8ToWide(const std::string& text) {
+  if (text.empty()) {
+    return std::wstring();
+  }
+  const int size = ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                         nullptr, 0);
+  if (size <= 0) {
+    return std::wstring();
+  }
+  std::wstring wide(static_cast<size_t>(size), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
+  return wide;
+}
+
+// 与 core/ConfigModel 的前缀规则同源：9 个非法字符
+bool HasIllegalPrefixChar(const std::wstring& text) {
+  return text.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos;
+}
+
+std::wstring TrimWide(const std::wstring& text) {
+  const size_t first = text.find_first_not_of(L" \t\r\n");
+  if (first == std::wstring::npos) {
+    return std::wstring();
+  }
+  const size_t last = text.find_last_not_of(L" \t\r\n");
+  return text.substr(first, last - first + 1);
+}
+
 // 第 section 组第 row 行在 kRowTitles/kRowSubs 里的下标
 int TextIndexOf(int section, int row) {
   if (section == 0) {
@@ -92,6 +127,18 @@ std::vector<std::wstring> SplitKeycaps(const std::wstring& hotkey) {  std::vecto
 }  // namespace
 
 SettingsWindow::~SettingsWindow() {
+  if (prefixCardBrush_ != nullptr) {
+    ::DeleteObject(prefixCardBrush_);
+    prefixCardBrush_ = nullptr;
+  }
+  if (prefixDangerBrush_ != nullptr) {
+    ::DeleteObject(prefixDangerBrush_);
+    prefixDangerBrush_ = nullptr;
+  }
+  if (prefixFont_ != nullptr) {
+    ::DeleteObject(prefixFont_);
+    prefixFont_ = nullptr;
+  }
   if (memoryDc_ != nullptr) {
     ::SelectObject(memoryDc_, oldBitmap_);
     ::DeleteDC(memoryDc_);
@@ -130,6 +177,7 @@ bool SettingsWindow::Create(HINSTANCE instance, D2DRenderer* renderer) {
   const int preference = kDwmRound;
   ::DwmSetWindowAttribute(hwnd_, static_cast<DWMWINDOWATTRIBUTE>(kDwmCornerPreference), &preference,
                           sizeof(preference));
+  CreatePrefixEdit(instance);
   return true;
 }
 
@@ -160,10 +208,11 @@ void SettingsWindow::SolveGeometry() {
           renderer_->MeasureText(kSectionTitles[i], tok::kFontSettingsSection);
     }
   }
-  layout_ = SolveSettingsLayout(metrics_, tipState_ != TipState::None);
+  layout_ = SolveSettingsLayout(metrics_, tipState_ != TipState::None, prefixInvalid_);
 }
 
-// 按当前布局重算窗口位置（居中所属工作区）并提交；提示行出现/消失时窗口高度跟着变
+// 按当前布局重算窗口位置（首次显示居中所属工作区，之后固定左上角）并提交；
+// 提示行出现/消失时窗口高度跟着变，但不再整体挪动——否则点击会落在移动后的控件上。
 void SettingsWindow::ApplyGeometry() {
   if (hwnd_ == nullptr) {
     return;
@@ -171,13 +220,22 @@ void SettingsWindow::ApplyGeometry() {
   const RectF workArea = PhysicalToDip(monitor_.physicalWork, monitor_);
   const float maxHeight = workArea.h * tok::kSettingsMaxHeightRatio;
   const float height = std::min(layout_.height, maxHeight);
-  const RectF position{workArea.x + (workArea.w - layout_.width) / 2.f,
-                       workArea.y + (workArea.h - height) / 2.f, layout_.width, height};
-  const Rect physical = DipToPhysical(position, monitor_);
+  Rect physical;
+  if (!positioned_) {
+    const RectF position{workArea.x + (workArea.w - layout_.width) / 2.f,
+                         workArea.y + (workArea.h - height) / 2.f, layout_.width, height};
+    physical = DipToPhysical(position, monitor_);
+    positioned_ = true;
+  } else {
+    const uint32_t dpi = static_cast<uint32_t>(monitor_.scale * 96.f + 0.5f);
+    physical = Rect{RoundToInt(physicalRect_.x), RoundToInt(physicalRect_.y),
+                    tok::RoundToPx(layout_.width, dpi), tok::RoundToPx(height, dpi)};
+  }
   physicalRect_ = RectF{static_cast<float>(physical.x), static_cast<float>(physical.y),
                         static_cast<float>(physical.w), static_cast<float>(physical.h)};
   ::SetWindowPos(hwnd_, HWND_TOPMOST, physical.x, physical.y, physical.w, physical.h,
-                 SWP_SHOWWINDOW);
+                 SWP_NOACTIVATE);
+  SyncPrefixEditGeometry();
   ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -192,7 +250,11 @@ void SettingsWindow::Show(const MonitorInfo& anchorMonitor, const SettingsViewSt
   recordHeld_ = HotkeySpec{};
   recordPending_ = HotkeySpec{};
   tipState_ = TipState::None;
+  prefixInvalid_ = false;
+  prefixFocused_ = false;
+  SetPrefixEditText(state_.prefix);
   visible_ = true;
+  positioned_ = false;
   SolveGeometry();
   ApplyGeometry();
   ::ShowWindow(hwnd_, SW_SHOW);
@@ -204,6 +266,7 @@ void SettingsWindow::Update(const SettingsViewState& state) {
   if (!visible_) {
     return;
   }
+  SetPrefixEditText(state_.prefix);
   SolveGeometry();
   ApplyGeometry();
 }
@@ -333,6 +396,172 @@ void SettingsWindow::NoteModifierUp(unsigned int vk) {
 
 bool SettingsWindow::PointInHotkeyField(int screenX, int screenY) const {
   return HitTest(screenX, screenY).control == Control::Hotkey;
+}
+
+void SettingsWindow::CreatePrefixEdit(HINSTANCE instance) {
+  // 原生 EDIT：中文输入法必须走系统控件；父窗只负责外框与校验提示
+  prefixEdit_ = ::CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL | ES_LEFT, 0, 0, 10,
+                                  10, hwnd_,
+                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPrefixEditId)),
+                                  instance, nullptr);
+  if (prefixEdit_ == nullptr) {
+    SPDLOG_WARN("设置窗：创建前缀输入框失败 错误码={}", static_cast<int>(::GetLastError()));
+    return;
+  }
+  ::SendMessageW(prefixEdit_, EM_SETLIMITTEXT, static_cast<WPARAM>(kMaxNamePrefixChars), 0);
+  prefixEditOldProc_ = reinterpret_cast<WNDPROC>(
+      ::SetWindowLongPtrW(prefixEdit_, GWLP_WNDPROC,
+                          reinterpret_cast<LONG_PTR>(&SettingsWindow::PrefixEditProc)));
+  ::SetWindowLongPtrW(prefixEdit_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+}
+
+// 位置/字号/左右内边距都按当前 DPI 现算：EDIT 是系统控件，不吃 D2D 的缩放
+void SettingsWindow::SyncPrefixEditGeometry() {
+  if (prefixEdit_ == nullptr) {
+    return;
+  }
+  if (!visible_) {
+    ::ShowWindow(prefixEdit_, SW_HIDE);
+    return;
+  }
+  const float scale = ScaleOf(monitor_);
+  const int fontPx = RoundToInt(tok::kFontSettingsRow * scale);
+  if (prefixFont_ == nullptr || prefixFontPx_ != fontPx) {
+    HFONT font = ::CreateFontW(-fontPx, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                               DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    if (font != nullptr) {
+      ::SendMessageW(prefixEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+      if (prefixFont_ != nullptr) {
+        ::DeleteObject(prefixFont_);
+      }
+      prefixFont_ = font;
+      prefixFontPx_ = fontPx;
+    }
+  }
+  // 文字距边框 9（控件内边距 10 减掉 1px 外框），150% 下取整会有 ±1px 偏差
+  const int padX = RoundToInt((tok::kInputPadX - 1.f) * scale);
+  ::SendMessageW(prefixEdit_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                 MAKELPARAM(padX, padX));
+
+  const RectF& control = layout_.sections[2].rows[0].control;
+  const float inset = 1.f;  // 留 1 DIP 给父窗画的边框
+  const int x = RoundToInt((control.x + inset) * scale);
+  const int y = RoundToInt((control.y + inset) * scale);
+  const int w = RoundToInt((control.w - inset * 2.f) * scale);
+  const int h = RoundToInt((control.h - inset * 2.f) * scale);
+  ::SetWindowPos(prefixEdit_, nullptr, x, y, std::max(1, w), std::max(1, h),
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+std::wstring SettingsWindow::PrefixEditText() const {
+  if (prefixEdit_ == nullptr) {
+    return state_.prefix;
+  }
+  const int length = ::GetWindowTextLengthW(prefixEdit_);
+  if (length <= 0) {
+    return std::wstring();
+  }
+  std::wstring text(static_cast<size_t>(length), L'\0');
+  ::GetWindowTextW(prefixEdit_, text.data(), length + 1);
+  return text;
+}
+
+void SettingsWindow::SetPrefixEditText(const std::wstring& text) {
+  if (prefixEdit_ == nullptr) {
+    return;
+  }
+  prefixSyncing_ = true;
+  ::SetWindowTextW(prefixEdit_, text.c_str());
+  prefixSyncing_ = false;
+}
+
+std::wstring SettingsWindow::ExamplePrefix() const {
+  const std::wstring trimmed = TrimWide(state_.prefix);
+  return trimmed.empty() ? std::wstring(L"截图") : trimmed;
+}
+
+// 命名示例＝"现在按保存会得到的名字"：前缀高亮 + 后缀 + 扩展名（原型 syncFileNameExample）
+void SettingsWindow::RebuildExample() {
+  const std::string prefix = ToUtf8(ExamplePrefix());
+  std::string tail;
+  if (state_.suffix == SuffixMode::Sequence) {
+    tail = FormatSequenceSuffix(1);
+  } else {
+    SYSTEMTIME now{};
+    ::GetLocalTime(&now);
+    DateTime time;
+    time.year = now.wYear;
+    time.month = now.wMonth;
+    time.day = now.wDay;
+    time.hour = now.wHour;
+    time.minute = now.wMinute;
+    time.second = now.wSecond;
+    tail = FormatDateSuffix(time);
+  }
+  state_.example =
+      Utf8ToWide(prefix + "_" + tail + "." + SaveFormatExtension(state_.format));
+}
+
+// 输入中：只高亮非法字符（原型 /[\\\/:*?"<>|]/），空值留到失焦再回退
+void SettingsWindow::OnPrefixChanged() {
+  if (prefixSyncing_) {
+    return;
+  }
+  state_.prefix = PrefixEditText();
+  const bool invalid = HasIllegalPrefixChar(state_.prefix);
+  RebuildExample();
+  if (invalid != prefixInvalid_) {
+    prefixInvalid_ = invalid;
+    SolveGeometry();
+    ApplyGeometry();
+  }
+  ::InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// 失焦兜底：清洗非法字符/超长，空则回退「截图」，清掉红框并把最终值交回上层
+void SettingsWindow::CommitPrefixOnBlur() {
+  const std::wstring typed = PrefixEditText();
+  const std::wstring sanitized = Utf8ToWide(SanitizeNamePrefix(ToUtf8(typed)));
+  if (sanitized != typed) {
+    SetPrefixEditText(sanitized);
+  }
+  const bool changed = sanitized != state_.prefix;
+  state_.prefix = sanitized;
+  RebuildExample();
+  if (prefixInvalid_) {
+    prefixInvalid_ = false;
+    SolveGeometry();
+    ApplyGeometry();
+  }
+  ::InvalidateRect(hwnd_, nullptr, FALSE);
+  if (changed && onPrefixCommitted_) {
+    onPrefixCommitted_(sanitized);
+  }
+}
+
+HBRUSH SettingsWindow::PrefixBackgroundBrush() {
+  HBRUSH* slot = prefixInvalid_ ? &prefixDangerBrush_ : &prefixCardBrush_;
+  if (*slot == nullptr) {
+    const tok::Color color = prefixInvalid_ ? tok::kDangerSoft : tok::kCard;
+    *slot = ::CreateSolidBrush(RGB(color.r, color.g, color.b));
+  }
+  return *slot;
+}
+
+LRESULT CALLBACK SettingsWindow::PrefixEditProc(HWND window, UINT message, WPARAM wParam,
+                                                LPARAM lParam) {
+  SettingsWindow* self =
+      reinterpret_cast<SettingsWindow*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
+  // 焦点在输入框里按 Esc 也要能关窗：转发给父窗（其余按键交给系统 EDIT）
+  if (message == WM_KEYDOWN && wParam == VK_ESCAPE) {
+    ::PostMessageW(::GetParent(window), WM_KEYDOWN, VK_ESCAPE, 0);
+    return 0;
+  }
+  if (self != nullptr && self->prefixEditOldProc_ != nullptr) {
+    return ::CallWindowProcW(self->prefixEditOldProc_, window, message, wParam, lParam);
+  }
+  return ::DefWindowProcW(window, message, wParam, lParam);
 }
 
 // 分段控件两格的矩形：先按文字实测宽度分配，剩余空间均分（与绘制共用）
@@ -577,11 +806,10 @@ void SettingsWindow::DrawHotkeyField(const RectF& rect, float scale) {
   }
 }
 
-void SettingsWindow::DrawTip(const RectF& rect, float scale) {
+void SettingsWindow::DrawTip(const RectF& rect, const wchar_t* text, bool error, float scale) {
   if (rect.w <= 0.f) {
     return;
   }
-  const bool error = tipState_ == TipState::NoModifier;
   const tok::Color color = error ? tok::kDangerText : tok::kOkText;
   const float iconSize = tok::kSettingsTipIcon * scale;
   const float iconY = (rect.y + (rect.h - tok::kSettingsTipIcon) / 2.f) * scale;
@@ -597,7 +825,6 @@ void SettingsWindow::DrawTip(const RectF& rect, float scale) {
     DrawIcon(*renderer_, IconId::Check, rect.x * scale, iconY, iconSize, color);
   }
   const float textX = rect.x + tok::kSettingsTipIcon + tok::kSettingsTipGap;
-  const wchar_t* text = error ? kTipNoModifier : kTipRecorded;
   renderer_->DrawText(text, textX * scale, rect.y * scale,
                       (rect.w - tok::kSettingsTipIcon - tok::kSettingsTipGap) * scale,
                       rect.h * scale, tok::kFontSettingsDesc * scale, color, 0);
@@ -635,14 +862,21 @@ void SettingsWindow::DrawSeg(const RectF& rect, const wchar_t* first, const wcha
                       items[1].h * scale, tok::kFontSegItem * scale, secondColor, 1);
 }
 
+// 只画外框与状态（背景/文字由原生 EDIT 自己画，父窗不重复绘制）
 void SettingsWindow::DrawPrefixInput(const RectF& rect, float scale) {
-  renderer_->FillRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
-                           tok::kRadiusSm * scale, tok::kCard);
-  renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
-                             tok::kRadiusSm * scale, tok::kLine2, 1.f);
-  renderer_->DrawText(state_.prefix, (rect.x + tok::kInputPadX) * scale, rect.y * scale,
-                      (rect.w - tok::kInputPadX * 2.f) * scale, rect.h * scale,
-                      tok::kFontSettingsRow * scale, tok::kTxt, 0);
+  const float radius = tok::kRadiusSm * scale;
+  if (prefixFocused_ && !prefixInvalid_) {
+    // 聚焦光环（原型 .input:focus 的 3px 16% 品牌蓝外圈）
+    renderer_->FillRoundRect((rect.x - 3.f) * scale, (rect.y - 3.f) * scale,
+                             (rect.w + 6.f) * scale, (rect.h + 6.f) * scale, radius + 3.f * scale,
+                             tok::kAccent.WithAlpha(0.16f));
+  }
+  renderer_->FillRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale, radius,
+                           prefixInvalid_ ? tok::kDangerSoft : tok::kCard);
+  renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale, radius,
+                             prefixInvalid_ ? tok::kDangerLine
+                                            : (prefixFocused_ ? tok::kAccent : tok::kLine2),
+                             prefixInvalid_ || prefixFocused_ ? 1.5f : 1.f);
 }
 
 void SettingsWindow::DrawExampleCard(const RectF& rect, float scale) {
@@ -654,18 +888,19 @@ void SettingsWindow::DrawExampleCard(const RectF& rect, float scale) {
   renderer_->DrawText(kExampleLabel, (rect.x + tok::kFnameCardPadX) * scale, midY * scale,
                       140.f * scale, rect.h * scale, tok::kFontFnameLabel * scale, tok::kTxt3, 0);
 
-  // 右侧：前缀高亮（品牌蓝软底）+ 其余部分
-  const float prefixW = renderer_->MeasureText(state_.prefix, tok::kFontFnameValue) + 8.f * scale;
-  const std::wstring tail = state_.example.size() > state_.prefix.size()
-                                ? state_.example.substr(state_.prefix.size())
-                                : std::wstring();
-  const float tailW = renderer_->MeasureText(tail, tok::kFontFnameValue);
+  // 右侧：前缀高亮（品牌蓝软底）+ 其余部分；宽度按缩放后的字号实测，单位与绘制一致
+  const std::wstring plate = ExamplePrefix();
+  const float prefixW = renderer_->MeasureText(plate, tok::kFontFnameValue * scale) + 8.f * scale;
+  const std::wstring tail = state_.example.rfind(plate, 0) == 0
+                                ? state_.example.substr(plate.size())
+                                : state_.example;
+  const float tailW = renderer_->MeasureText(tail, tok::kFontFnameValue * scale);
   const float totalW = prefixW + tailW;
   const float startX = (rect.x + rect.w - tok::kFnameCardPadX) * scale - totalW;
   const float plateH = 18.f;
   renderer_->FillRoundRect(startX, (midY + (rect.h - plateH) / 2.f) * scale, prefixW,
                            plateH * scale, 3.f * scale, tok::kAccentSoft);
-  renderer_->DrawText(state_.prefix, startX, midY * scale, prefixW, rect.h * scale,
+  renderer_->DrawText(plate, startX, midY * scale, prefixW, rect.h * scale,
                       tok::kFontFnameValue * scale, tok::kAccentDeep, 1);
   renderer_->DrawText(tail, startX + prefixW, midY * scale, tailW + 4.f * scale, rect.h * scale,
                       tok::kFontFnameValue * scale, tok::kTxt2, 0);
@@ -707,13 +942,17 @@ void SettingsWindow::DrawSections(const SettingsLayout& layout, float scale) {
     if (s == 0) {
       DrawHotkeyField(section.rows[0].control, scale);
       if (section.tip.w > 0.f) {
-        DrawTip(section.tip, scale);
+        DrawTip(section.tip, tipState_ == TipState::NoModifier ? kTipNoModifier : kTipRecorded,
+                tipState_ == TipState::NoModifier, scale);
       }
     } else if (s == 1) {
       DrawToggle(section.rows[0].control, scale);
       DrawSeg(section.rows[1].control, L"PNG", L"JPG", state_.format == SaveFormat::Jpg, scale);
     } else {
       DrawPrefixInput(section.rows[0].control, scale);
+      if (section.tip.w > 0.f) {
+        DrawTip(section.tip, kPrefixTip, true, scale);
+      }
       DrawSeg(section.rows[1].control, L"日期", L"数字自增", state_.suffix == SuffixMode::Sequence,
               scale);
       DrawExampleCard(section.exampleCard, scale);
@@ -807,6 +1046,35 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
     case WM_PAINT:
       OnPaint();
       return 0;
+    case WM_CTLCOLOREDIT:
+      // 前缀框的背景/文字由系统 EDIT 绘制：非法时给 danger-soft 底（原型 .input.err）
+      if (reinterpret_cast<HWND>(lParam) == prefixEdit_) {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        ::SetTextColor(dc, RGB(tok::kTxt.r, tok::kTxt.g, tok::kTxt.b));
+        ::SetBkColor(dc, RGB(prefixInvalid_ ? tok::kDangerSoft.r : tok::kCard.r,
+                             prefixInvalid_ ? tok::kDangerSoft.g : tok::kCard.g,
+                             prefixInvalid_ ? tok::kDangerSoft.b : tok::kCard.b));
+        return reinterpret_cast<LRESULT>(PrefixBackgroundBrush());
+      }
+      break;
+    case WM_COMMAND: {
+      if (HIWORD(wParam) == EN_CHANGE && reinterpret_cast<HWND>(lParam) == prefixEdit_) {
+        OnPrefixChanged();
+        return 0;
+      }
+      if (HIWORD(wParam) == EN_SETFOCUS && reinterpret_cast<HWND>(lParam) == prefixEdit_) {
+        prefixFocused_ = true;
+        ::InvalidateRect(hwnd_, nullptr, FALSE);
+        return 0;
+      }
+      if (HIWORD(wParam) == EN_KILLFOCUS && reinterpret_cast<HWND>(lParam) == prefixEdit_) {
+        prefixFocused_ = false;
+        CommitPrefixOnBlur();
+        ::InvalidateRect(hwnd_, nullptr, FALSE);
+        return 0;
+      }
+      break;
+    }
     case WM_MOUSEMOVE: {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
       ::ClientToScreen(hwnd_, &pt);
@@ -867,6 +1135,7 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
           const SaveFormat format = hit.sub == 1 ? SaveFormat::Jpg : SaveFormat::Png;
           if (format != state_.format) {
             state_.format = format;
+            RebuildExample();
             SPDLOG_INFO("设置：保存格式切换为 {}", SaveFormatExtension(format));
             ::InvalidateRect(hwnd_, nullptr, FALSE);
             if (onFormatChanged_) {
@@ -879,6 +1148,7 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
           const SuffixMode mode = hit.sub == 1 ? SuffixMode::Sequence : SuffixMode::Date;
           if (mode != state_.suffix) {
             state_.suffix = mode;
+            RebuildExample();
             SPDLOG_INFO("设置：后缀方式切换为 {}", SuffixModeName(mode));
             ::InvalidateRect(hwnd_, nullptr, FALSE);
             if (onSuffixChanged_) {

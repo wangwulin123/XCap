@@ -144,6 +144,23 @@ TEST(settings_layout_reserves_hotkey_tip_line) {
   EXPECT_TRUE(Near(withTip.sections[0].tip.w, withTip.body.w));
 }
 
+// 前缀非法时第三组多一行错误提示（原型 #fnameErr），插在前缀行与后缀行之间
+TEST(settings_layout_reserves_prefix_tip_line) {
+  const xcap::SettingsLayout plain = xcap::SolveSettingsLayout();
+  const xcap::SettingsLayout withTip =
+      xcap::SolveSettingsLayout(xcap::SettingsMetrics{}, false, true);
+  EXPECT_TRUE(plain.sections[2].tip.w == 0.f);
+  EXPECT_TRUE(Near(18.f, withTip.sections[2].tip.h));
+  EXPECT_TRUE(Near(plain.height + 26.f, withTip.height));
+  const xcap::SettingsRowLayout& prefixRow = withTip.sections[2].rows[0];
+  EXPECT_TRUE(Near(prefixRow.row.y + prefixRow.row.h + 8.f, withTip.sections[2].tip.y));
+  EXPECT_TRUE(Near(withTip.sections[2].tip.y + withTip.sections[2].tip.h,
+                   withTip.sections[2].rows[1].row.y));
+  EXPECT_TRUE(Near(26.f, withTip.sections[2].exampleCard.y - plain.sections[2].exampleCard.y));
+  // 第一组的提示行互不影响
+  EXPECT_TRUE(withTip.sections[0].tip.w == 0.f);
+}
+
 // metrics 由调用方实测传入：分段/录制框变宽后，控件右缘仍然贴齐右侧
 TEST(settings_layout_follows_measured_control_widths) {
   xcap::SettingsMetrics metrics;

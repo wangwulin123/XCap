@@ -63,10 +63,11 @@ struct SettingsLayout {
 };
 
 // 高度按内容累加：标题 44 + 三组（12 + 标题 18 + 说明/行 + 8）+ 底部 8 + 页脚 56。
-// hotkeyTip=true 时第一组多一行校验提示（原型 .err-tip/.ok-tip 会撑高窗口）。
+// hotkeyTip=true 时第一组多一行校验提示（原型 .err-tip/.ok-tip 会撑高窗口）；
+// prefixTip=true 时第三组在前缀行与后缀行之间插一行错误提示（原型 #fnameErr）。
 // 超出屏幕可用高度时由窗口改为整体滚动（T3.2a 只保证几何正确）。
 SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics = SettingsMetrics{},
-                                   bool hotkeyTip = false);
+                                   bool hotkeyTip = false, bool prefixTip = false);
 
 // 设置窗当前要显示的内容（一屏即可画完，后续小任务只往里加交互状态）
 struct SettingsViewState {
@@ -137,6 +138,9 @@ class SettingsWindow {
 
  private:
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+  // 前缀 EDIT 只转发 Esc（其余消息交回系统 EDIT 过程），让焦点在输入框里也能关窗
+  static LRESULT CALLBACK PrefixEditProc(HWND window, UINT message, WPARAM wParam,
+                                         LPARAM lParam);
   LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
 
   // 校验提示行：无 / 缺修饰键（红） / 已录制（绿）
@@ -165,6 +169,10 @@ class SettingsWindow {
   void OnPrefixChanged();
   void CommitPrefixOnBlur();
   void RebuildExample();
+  std::wstring PrefixEditText() const;
+  void SetPrefixEditText(const std::wstring& text);
+  std::wstring ExamplePrefix() const;
+  HBRUSH PrefixBackgroundBrush();
   void Paint();
   void OnPaint();
   void DrawTitle(const SettingsLayout& layout, float scale);
@@ -172,7 +180,7 @@ class SettingsWindow {
   void DrawRowText(const SettingsRowLayout& row, const wchar_t* title, const wchar_t* sub,
                    float scale);
   void DrawHotkeyField(const RectF& rect, float scale);
-  void DrawTip(const RectF& rect, float scale);
+  void DrawTip(const RectF& rect, const wchar_t* text, bool error, float scale);
   void DrawToggle(const RectF& rect, float scale);
   void DrawSeg(const RectF& rect, const wchar_t* first, const wchar_t* second, bool secondActive,
                float scale);
@@ -198,7 +206,14 @@ class SettingsWindow {
   std::function<void(const std::wstring&)> onPrefixCommitted_;
   HWND prefixEdit_ = nullptr;
   bool prefixInvalid_ = false;
+  bool prefixFocused_ = false;
+  bool prefixSyncing_ = false;   // 程序回写 EDIT 文本时抑制 EN_CHANGE 联动
+  int prefixFontPx_ = 0;
   HFONT prefixFont_ = nullptr;
+  WNDPROC prefixEditOldProc_ = nullptr;
+  HBRUSH prefixCardBrush_ = nullptr;
+  HBRUSH prefixDangerBrush_ = nullptr;
+  bool positioned_ = false;  // 首次显示后才固定左上角，内容变高不再整体跳动
   // 悬停：分段控件左/右格（0/1，-1 无）与「恢复默认」按钮
   int hoverSegItem_ = -1;
   bool hoverReset_ = false;
