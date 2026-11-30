@@ -3,7 +3,9 @@
 #include <cstdio>
 
 #include "FileNameGenerator.h"
+#include "StartupPolicy.h"
 #include "app/AppMessages.h"
+#include "infra/ConfigStoreWin.h"
 #include "infra/Log.h"
 #include "infra/PathsWin.h"
 #include "output/ImageCodecWic.h"
@@ -114,6 +116,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
 
   // 配置：读不到或损坏就用默认，不让用户因为配置文件而打不开程序
   configPath_ = DefaultConfigPath();
+  configExistedAtStartup_ = ::GetFileAttributesW(configPath_.c_str()) != INVALID_FILE_ATTRIBUTES;
   const Result<Config> loaded = LoadConfigFromFile(configPath_);
   if (loaded.IsErr()) {
     SPDLOG_WARN("读取配置失败，使用默认配置 路径={} 错误码={}", xcap::ToUtf8(configPath_),
@@ -175,6 +178,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
       }
     });
     const Result<void> registered = hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
+    hotkeyRegistered_ = registered.IsOk();
     if (registered.IsErr()) {
       // F03：热键被别人占用时托盘仍可用，因此只告警不阻断启动
       SPDLOG_WARN("注册全局热键 Ctrl+Shift+A 失败 原因={}",
@@ -197,6 +201,22 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   SPDLOG_INFO("应用就绪 显示器={} 屏幕={}x{}", overlayHost_.monitors().size(),
               overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.w,
               overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.h);
+
+  // 首次启动：检查过热键、没有冲突，就直接进遮罩（验收问题 3）；先落默认配置，
+  // 让下一次启动认得"已经启动过"，否则每次开都会自动弹遮罩
+  StartupContext startup;
+  startup.testMode = testMode_;
+  startup.configFileExists = configExistedAtStartup_;
+  startup.hotkeyRegistered = hotkeyRegistered_;
+  if (ShouldInvokeOverlayOnStartup(startup)) {
+    const Result<void> saved = SaveConfigToFile(configPath_, config_);
+    if (saved.IsErr()) {
+      SPDLOG_WARN("首次启动写默认配置失败，下次启动可能再次自动唤起 错误码={}",
+                  static_cast<int>(saved.error()));
+    }
+    SPDLOG_INFO("首次启动：直接进入截图遮罩");
+    ActivateOverlay();
+  }
   return true;
 }
 

@@ -262,6 +262,10 @@ void FloatBar::Show(const MonitorInfo& anchorMonitor) {
   EnsureSurface();
   Paint();
   ::ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  // 遮罩窗在 Show 时会 SetWindowPos(HWND_TOPMOST) 把自己提到置顶层最前，
+  // 只 ShowWindow 的浮层会留在它下面（被整屏遮罩盖住 → 用户看不到），因此显式再提一次
+  ::SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   visible_ = true;
 }
 

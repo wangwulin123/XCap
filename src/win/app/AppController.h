@@ -84,6 +84,9 @@ class AppController {
   std::wstring configPath_;
   TestChannel testChannel_;
   bool testMode_ = false;
+  // 首次启动判定：启动时配置文件是否存在（T1.12c）
+  bool configExistedAtStartup_ = true;
+  bool hotkeyRegistered_ = false;
   bool quitRequested_ = false;
 };
 

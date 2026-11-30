@@ -18,6 +18,8 @@ class AppProcess {
   // 启动应用；exePath 为空时使用与 xcap_e2e 同目录的 XCap.exe
   bool Launch(const std::wstring& exePath = std::wstring());
   bool IsRunning() const;
+  // 被测进程 id（用于按进程枚举窗口/Z 序断言）；未启动返回 0
+  unsigned long pid() const;
   // 等待进程退出并返回退出码；超时返回 -1
   int WaitForExit(int timeoutMs);
   void Kill();

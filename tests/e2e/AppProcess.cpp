@@ -44,6 +44,13 @@ bool AppProcess::IsRunning() const {
   return ::WaitForSingleObject(process_.hProcess, 0) == WAIT_TIMEOUT;
 }
 
+unsigned long AppProcess::pid() const {
+  if (process_.hProcess == nullptr) {
+    return 0;
+  }
+  return ::GetProcessId(process_.hProcess);
+}
+
 int AppProcess::WaitForExit(int timeoutMs) {
   if (process_.hProcess == nullptr) {
     return -1;
