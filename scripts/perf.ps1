@@ -34,6 +34,17 @@ $pngMs = NumberOf $pngOut '4K PNG 编码耗时 ([\d]+) ms'
 $stitchOut = (& $core --filter=stitch_match_performance 2>&1) -join "`n"
 $stitchMs = NumberOf $stitchOut '1080p 单帧匹配 ([\d.]+) ms'
 
+Write-Output '运行 100 轮稳定性（约 1 分钟）…'
+$loopOut = (& $e2e --scenario=overlay-loop --rounds=100 2>&1) -join "`n"
+$loopDetail = ([regex]::Match($loopOut, '\d+ 轮复制会话成功[^\r\n]*')).Value
+$growthKb = NumberOf $loopOut '增长 (-?\d+) KB'
+$handleMatch = [regex]::Match($loopOut, '句柄 (\d+)→(\d+)')
+$handleDelta = 0
+if ($handleMatch.Success) {
+  $handleDelta = [int]$handleMatch.Groups[2].Value - [int]$handleMatch.Groups[1].Value
+}
+$stabilityPass = ($growthKb -le 5120 -and [math]::Abs($handleDelta) -le 50)
+
 $wakePass = ($wakeMedian -ge 0 -and $wakeMedian -le 150 -and $wakeP95 -ge 0 -and $wakeP95 -le 300)
 $exePass = ($exeMb -ge 0 -and $exeMb -le 20)
 $clipPass = ($clipMs -ge 0 -and $clipMs -lt 500)
@@ -59,13 +70,17 @@ $lines += ('| 1080p 单帧匹配 | {0} ms | ≤25 ms（Release） | {1} |' -f $s
 $lines += ('| 长截图吞吐（按匹配耗时估算） | {0} 帧/秒 | ≥5 帧/秒 | {1} |' -f $fps, $(if ($fpsPass) { '通过' } else { '未通过' }))
 $lines += ('| 4K 写剪贴板 | {0} ms | <500 ms | {1} |' -f $clipMs, $(if ($clipPass) { '通过' } else { '未通过' }))
 $lines += ('| 4K PNG 编码 | {0} ms | — | 记录 |' -f $pngMs)
+$lines += ('| 100 轮会话工作集增长 | {0} KB | ≤5120 KB | {1} |' -f $growthKb, $(if ($growthKb -le 5120) { '通过' } else { '未通过' }))
+$lines += ('| 100 轮会话句柄波动 | {0} | ≤50 | {1} |' -f $handleDelta, $(if ([math]::Abs($handleDelta) -le 50) { '通过' } else { '未通过' }))
+$lines += ''
+$lines += ('> 稳定性原始输出：' + $loopDetail)
 $lines += ''
 $lines += '> 说明：常驻内存为启动后 0.5 秒、未唤起遮罩的工作集；长截图浮层按需创建后由 65.6MB 降到 54.5MB（C-54）。'
 $lines += ''
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
 [IO.File]::WriteAllLines($OutFile, $lines, (New-Object Text.UTF8Encoding $false))
 Write-Output ('报告已写入 ' + $OutFile)
-if (!($wakePass -and $exePass -and $clipPass -and $fpsPass)) {
+if (!($wakePass -and $exePass -and $clipPass -and $fpsPass -and $stabilityPass)) {
   Write-Output '存在未达标项（详见报告）'
   exit 1
 }
