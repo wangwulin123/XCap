@@ -186,6 +186,20 @@ void OverlayWindow::SetSelection(const Rect& selection) {
   Repaint();
 }
 
+void OverlayWindow::Invalidate() {
+  if (hwnd_ != nullptr) {
+    ::InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
+void OverlayWindow::SetHover(const Rect& hover) {
+  if (hover_ == hover) {
+    return;
+  }
+  hover_ = hover;
+  Invalidate();
+}
+
 void OverlayWindow::Show() {
   if (hwnd_ == nullptr) {
     return;
@@ -303,10 +317,11 @@ void OverlayWindow::PaintDim() {
     return;
   }
 
-  // 压暗层：仅压选区以外的部分（选区保持原样）
+  // 压暗层：仅压选区（或悬停高亮）以外的部分，框内保持原样
   RECT selectionClient{0, 0, backWidth_, backHeight_};
-  if (!selection_.Empty()) {
-    const Rect local = selection_.Intersect(monitor_.physicalBounds);
+  const Rect& frame = displayRect();
+  if (!frame.Empty()) {
+    const Rect local = frame.Intersect(monitor_.physicalBounds);
     if (local.Empty()) {
       selectionClient = RECT{0, 0, 0, 0};
     } else {
@@ -320,7 +335,7 @@ void OverlayWindow::PaintDim() {
   const int alpha = std::clamp(RoundClamp(dimAlpha_ * 255.f), 0, 255);
   const BLENDFUNCTION blend{AC_SRC_OVER, 0, static_cast<BYTE>(alpha), 0};
 
-  if (selection_.Empty() || selectionClient.right <= selectionClient.left) {
+  if (frame.Empty() || selectionClient.right <= selectionClient.left) {
     ::AlphaBlend(backDc_, 0, 0, backWidth_, backHeight_, dimDc_, 0, 0, backWidth_, backHeight_, blend);
     return;
   }
@@ -342,10 +357,11 @@ void OverlayWindow::PaintDim() {
 }
 
 void OverlayWindow::PaintSelectionChrome() {
-  if (renderer_ == nullptr || selection_.Empty()) {
+  const Rect& frame = displayRect();
+  if (renderer_ == nullptr || frame.Empty()) {
     return;
   }
-  const Rect local = selection_.Intersect(monitor_.physicalBounds);
+  const Rect local = frame.Intersect(monitor_.physicalBounds);
   if (local.Empty()) {
     return;
   }

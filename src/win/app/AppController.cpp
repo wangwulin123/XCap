@@ -108,6 +108,13 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     // T0.7 阶段只有"待机 / 占位遮罩可见"两种状态，T1.10 接入真实状态机
     return std::string("state=") + (overlayHost_.IsVisible() ? "Overlay" : "Idle") + "\n";
   }
+  if (command == "hover") {
+    // 悬停命中结果与上次重算耗时（T1.2c 的 16ms 门禁靠它上报）
+    const Rect& hover = overlayHost_.hover();
+    return "hover=" + std::to_string(hover.x) + "," + std::to_string(hover.y) + "," +
+           std::to_string(hover.w) + "," + std::to_string(hover.h) +
+           " ms=" + std::to_string(overlayHost_.lastHitTestMs()) + "\n";
+  }
   if (command == "quit") {
     Quit();
     return "ok\n";
