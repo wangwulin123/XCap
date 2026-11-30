@@ -122,6 +122,7 @@ TEST(icons_render_non_empty_inside_24_grid) {
     ASSERT_TRUE(id != xcap::IconId::Unknown);
 
     Shot shot;
+    std::printf("    渲染图标 %ls\n", xcap::IconName(id));
     ASSERT_TRUE(RenderIcon(id, 24.f, 6.f, 6.f, 36, shot));
     const Box box = NonEmptyBox(shot);
 
@@ -174,7 +175,8 @@ TEST(icon_unknown_name_does_not_draw) {
 }
 
 TEST(icon_names_round_trip) {
-  const wchar_t* names[] = {L"capture", L"longshot", L"save", L"cancel", L"confirm", L"to-normal"};
+  const wchar_t* names[] = {L"capture", L"longshot", L"save",     L"cancel", L"confirm", L"to-normal",
+                            L"folder",  L"settings", L"autostart", L"exit",   L"check",   L"brand"};
   for (const wchar_t* name : names) {
     const xcap::IconId id = xcap::IconFromName(name);
     EXPECT_TRUE(id != xcap::IconId::Unknown);

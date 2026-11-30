@@ -23,9 +23,15 @@ enum class IconId {
   Cancel,    // ×：取消
   Confirm,   // ✓：确认/复制
   ToNormal,  // 取景框（同 Capture）：长截图决策条的「普通截图」，原型 L1115
+  Folder,    // 文件夹：托盘菜单「打开截图文件夹」，原型 L1154
+  Settings,  // 齿轮：托盘菜单「设置」，原型 L1159
+  AutoStart, // 火箭：托盘菜单「开机自启」，原型 L1164
+  Exit,      // 门 + 右箭头：托盘菜单「退出」，原型 L1170
+  Check,     // ✓ 粗描边：菜单勾选标记，原型 L1191
+  BrandMark, // 双折角标记：菜单头部应用图标，原型 L1138
 };
 
-inline constexpr int kIconCount = 6;
+inline constexpr int kIconCount = 12;
 
 // 按序号取图标（0..kIconCount-1）；越界返回 Unknown，供测试穷举
 IconId IconIdAt(int index);
