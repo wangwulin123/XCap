@@ -50,6 +50,7 @@ void OverlayHost::ApplyCallbacks() {
       }
     });
     raw->SetSelection(selection_);
+    raw->SetHover(hover_);
     raw->SetDimAlpha(dimAlpha_);
   }
 }
@@ -60,6 +61,77 @@ namespace {
 constexpr int kMinDragPx = 4;
 
 }  // namespace
+
+namespace {
+
+// 悬停重算节流：D2 要求单次命中 ≤16ms，同时避免逐像素移动都枚举窗口
+constexpr long long kHoverThrottleUs = 16000;
+
+LARGE_INTEGER QpcFrequency() {
+  static const LARGE_INTEGER frequency = [] {
+    LARGE_INTEGER value{};
+    ::QueryPerformanceFrequency(&value);
+    return value;
+  }();
+  return frequency;
+}
+
+// GetTickCount64 只有 ~15.6ms 粒度，节流与耗时都必须用 QPC
+long long NowMicros() {
+  LARGE_INTEGER counter{};
+  ::QueryPerformanceCounter(&counter);
+  const LARGE_INTEGER frequency = QpcFrequency();
+  return frequency.QuadPart > 0 ? counter.QuadPart * 1000000LL / frequency.QuadPart : 0;
+}
+
+int ElapsedMs(LARGE_INTEGER begin, LARGE_INTEGER end) {
+  LARGE_INTEGER frequency{};
+  ::QueryPerformanceFrequency(&frequency);
+  if (frequency.QuadPart <= 0) {
+    return 0;
+  }
+  const long long micros = (end.QuadPart - begin.QuadPart) * 1000000LL / frequency.QuadPart;
+  return static_cast<int>(micros / 1000);
+}
+
+}  // namespace
+
+void OverlayHost::UpdateHover(Point physical) {
+  const long long now = NowMicros();
+  if (lastHitTick_ != 0 && now - lastHitTick_ < kHoverThrottleUs) {
+    return;
+  }
+  lastHitTick_ = now;
+
+  LARGE_INTEGER begin{};
+  LARGE_INTEGER end{};
+  ::QueryPerformanceCounter(&begin);
+  const WindowHit hit = hitTest_ ? hitTest_(physical) : HitTestAt(physical);
+  ::QueryPerformanceCounter(&end);
+  lastHitTestMs_ = ElapsedMs(begin, end);
+
+  Rect next;
+  if (!hit.isDesktop && !hit.physicalRect.Empty()) {
+    next = hit.physicalRect;
+    if (!monitors_.empty()) {
+      next = next.Intersect(VirtualDesktopBounds(monitors_));
+    }
+  }
+  if (next == hover_) {
+    return;
+  }
+  SetHover(next);
+}
+
+void OverlayHost::SetHover(const Rect& hover) {
+  hover_ = hover;
+  for (auto& window : windows_) {
+    window->SetHover(hover);
+  }
+  if (onHoverChanged_) {
+    onHoverChanged_(hover);
+  }
+}
 
 Rect OverlayHost::SelectionFromDrag(Point current) const {
   Rect rect = Rect::FromPoints(dragAnchor_, current);
@@ -98,8 +170,9 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
           break;
         }
       }
-      // 拖拽态：清空旧选区、压暗加深、收起悬浮条
+      // 拖拽态：清空旧选区与窗口高亮、压暗加深、收起悬浮条
       SetSelection(Rect{});
+      SetHover(Rect{});
       SetDimAlpha(tok::kDimAlphaDrag);
       if (floatBarReady_) {
         floatBar_.Hide();
@@ -108,6 +181,7 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       break;
     case WM_MOUSEMOVE:
       if (dragPhase_ != DragPhase::Dragging) {
+        UpdateHover(physical);
         break;
       }
       SetSelection(SelectionFromDrag(physical));
@@ -157,6 +231,10 @@ bool OverlayHost::Show() {
   }
 
   bool allCaptured = true;
+  // 每次唤起都从"无高亮"开始，避免沿用上一次会话的窗口框
+  if (!hover_.Empty()) {
+    SetHover(Rect{});
+  }
   for (size_t i = 0; i < windows_.size() && i < monitors_.size(); ++i) {
     const Result<CapturedScreen> captured = router_->capture().CaptureScreen(monitors_[i].physicalBounds);
     if (captured.IsOk()) {

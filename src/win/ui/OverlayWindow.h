@@ -33,6 +33,10 @@ class OverlayWindow {
   // 选区（虚拟桌面物理坐标）；空表示无选区
   void SetSelection(const Rect& selection);
   const Rect& selection() const { return selection_; }
+  // 悬停高亮（T1.2c）：光标所在窗口矩形，选区为空时用它挖洞并画描边
+  void SetHover(const Rect& hover);
+  // 实际展示的框：选区优先，其次悬停高亮
+  const Rect& displayRect() const { return selection_.Empty() ? hover_ : selection_; }
 
   void Show();
   void Hide();
@@ -48,6 +52,8 @@ class OverlayWindow {
   }
 
   void Repaint();
+  // 只标脏不立即绘制：悬停高亮每帧都可能变，交给消息循环合并重绘
+  void Invalidate();
 
  private:
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -80,6 +86,7 @@ class OverlayWindow {
   int dimHeight_ = 0;
   float dimAlpha_ = 0.0f;
   Rect selection_;
+  Rect hover_;
   bool visible_ = false;
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;

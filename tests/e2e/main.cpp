@@ -403,6 +403,109 @@ void ScenarioOverlayChrome() {
   host.Destroy();
 }
 
+// 悬停高亮：命中注入的窗口矩形后，遮罩应挖出该矩形并画蓝色描边 + 尺寸标签
+void ScenarioOverlayHover() {
+  xcap::TargetWindow target;
+  xcap::TargetWindow::Options options;
+  options.width = 480;
+  options.height = 360;
+  options.contentHeight = 360;
+  options.background = RGB(255, 255, 255);
+  options.solid = true;
+  Check(target.Create(::GetModuleHandleW(nullptr), options, L"XCap Hover Target"),
+        "白色目标窗口创建成功");
+  ::SetWindowPos(target.hwnd(), HWND_TOPMOST, 200, 200, 480, 360, SWP_SHOWWINDOW);
+  PumpFor(350);
+
+  RECT clientRect{};
+  ::GetClientRect(target.hwnd(), &clientRect);
+  POINT origin{0, 0};
+  ::ClientToScreen(target.hwnd(), &origin);
+  const xcap::Rect clientPhysical{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                                  static_cast<int>(clientRect.right - clientRect.left),
+                                  static_cast<int>(clientRect.bottom - clientRect.top)};
+  // 注入命中：把目标窗口客户区内缩 60px 当作"光标下的窗口"
+  const xcap::Rect hitRect{clientPhysical.x + 60, clientPhysical.y + 60, clientPhysical.w - 120,
+                           clientPhysical.h - 120};
+
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  host.SetHitTest([hitRect](xcap::Point) { return xcap::WindowHit{hitRect, false}; });
+  Check(host.Show(), "遮罩显示成功");
+  PumpFor(250);
+
+  const xcap::Point cursor{hitRect.x + 20, hitRect.y + 20};
+  size_t index = 0;
+  for (size_t i = 0; i < host.monitors().size(); ++i) {
+    if (host.monitors()[i].physicalBounds.Contains(cursor)) {
+      index = i;
+      break;
+    }
+  }
+  const xcap::Rect monitor = host.monitors()[index].physicalBounds;
+  const HWND overlayWindow = host.windowAt(index) != nullptr ? host.windowAt(index)->hwnd() : nullptr;
+  Check(overlayWindow != nullptr, "取到遮罩窗口");
+  if (overlayWindow == nullptr) {
+    host.Hide();
+    host.Destroy();
+    return;
+  }
+
+  ::SetCursorPos(cursor.x, cursor.y);
+  ::PostMessageW(overlayWindow, WM_MOUSEMOVE, 0,
+                 MAKELPARAM(static_cast<short>(cursor.x - monitor.x),
+                            static_cast<short>(cursor.y - monitor.y)));
+  PumpFor(250);
+
+  Check(host.hover() == hitRect, "悬停命中矩形与注入一致");
+  std::printf("    悬停重算耗时 %d ms\n", host.lastHitTestMs());
+  Check(host.lastHitTestMs() <= 16, "悬停重算耗时 ≤16ms");
+
+  const xcap::Result<xcap::CapturedScreen> shot = router.capture().CaptureScreen(clientPhysical);
+  Check(shot.IsOk(), "抓取悬停态遮罩成功");
+  if (shot.IsOk()) {
+    const xcap::CapturedBitmap& bmp = shot.value().bitmap;
+    const int left = hitRect.x - clientPhysical.x;
+    const int top = hitRect.y - clientPhysical.y;
+
+    // 描边：命中矩形上边中点 ±3px 内应有品牌蓝
+    int bestBlueMinusRed = -1000;
+    for (int dy = -3; dy <= 3; ++dy) {
+      const uint32_t pixel = bmp.At(left + hitRect.w / 2, top + dy);
+      const int r = static_cast<int>((pixel >> 16) & 0xFF);
+      const int b = static_cast<int>(pixel & 0xFF);
+      if (b - r > bestBlueMinusRed) {
+        bestBlueMinusRed = b - r;
+      }
+    }
+    Check(bestBlueMinusRed > 60, "悬停高亮描边为品牌蓝");
+
+    // 尺寸标签：命中矩形上方 6..30 出现深色标签底
+    int darkPixels = 0;
+    int maxLum = 0;
+    for (int dy = 6; dy <= 30; ++dy) {
+      for (int dx = 0; dx < 60; ++dx) {
+        const uint32_t pixel = bmp.At(left + dx, top - dy);
+        const int r = static_cast<int>((pixel >> 16) & 0xFF);
+        const int b = static_cast<int>(pixel & 0xFF);
+        if (r < 40 && b < 60) {
+          ++darkPixels;
+        }
+        if (std::max(r, b) > maxLum) {
+          maxLum = std::max(r, b);
+        }
+      }
+    }
+    std::printf("    悬停标签底色像素 %d，最亮 %d\n", darkPixels, maxLum);
+    Check(darkPixels > 100, "悬停时显示尺寸标签");
+    Check(maxLum > 120, "悬停尺寸标签文字可见");
+  }
+
+  host.Hide();
+  host.Destroy();
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -410,6 +513,7 @@ const Scenario kScenarios[] = {
     {L"capture", ScenarioCapture},
     {L"overlay-dim", ScenarioOverlayDim},
     {L"overlay-chrome", ScenarioOverlayChrome},
+    {L"overlay-hover", ScenarioOverlayHover},
 };
 }  // namespace
 

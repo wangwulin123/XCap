@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "capture/CaptureRouter.h"
+#include "capture/WindowHitTest.h"
 #include "session.h"
 #include "ui/D2DRenderer.h"
 #include "ui/FloatBar.h"
@@ -49,9 +50,20 @@ class OverlayHost {
     onSelectionChanged_ = std::move(callback);
   }
 
-  // 选区（虚拟桌面物理坐标），同步到各屏遮罩
+  // 选框（虚拟桌面物理坐标），同步到各屏遮罩；拖拽态优先于悬停高亮
   void SetSelection(const Rect& selection);
   const Rect& selection() const { return selection_; }
+
+  // 悬停高亮（T1.2c）：非拖拽态下光标所在窗口的矩形，空表示悬停在桌面
+  void SetHover(const Rect& hover);
+  const Rect& hover() const { return hover_; }
+  void SetOnHoverChanged(std::function<void(const Rect&)> callback) {
+    onHoverChanged_ = std::move(callback);
+  }
+  // 命中计算注入点（默认走真实 HitTestAt）：测试与 E2E 用它脱开真实桌面
+  void SetHitTest(std::function<WindowHit(Point)> hitTest) { hitTest_ = std::move(hitTest); }
+  // 最近一次命中重算耗时（毫秒），供测试通道上报
+  int lastHitTestMs() const { return lastHitTestMs_; }
 
   DragPhase dragPhase() const { return dragPhase_; }
   // 锚定屏：与当前选区交集最大的显示器（并列取拖拽起始屏）；用于浮层定位
@@ -72,6 +84,8 @@ class OverlayHost {
   void HandlePointer(OverlayWindow* window, UINT message, WPARAM wParam, Point physical);
   // 以拖拽锚点与当前点求归一矩形，并按虚拟桌面裁剪
   Rect SelectionFromDrag(Point current) const;
+  // 非拖拽态的悬停重算（16ms 节流），命中桌面时清空高亮
+  void UpdateHover(Point physical);
   void EndDrag();
 
   HINSTANCE instance_ = nullptr;
@@ -84,6 +98,11 @@ class OverlayHost {
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
   std::function<void(const Rect&)> onSelectionChanged_;
+  std::function<void(const Rect&)> onHoverChanged_;
+  std::function<WindowHit(Point)> hitTest_;
+  Rect hover_;
+  long long lastHitTick_ = 0;
+  int lastHitTestMs_ = 0;
   DragPhase dragPhase_ = DragPhase::None;
   Point dragAnchor_{};
   Rect dragBounds_;
