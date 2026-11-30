@@ -24,6 +24,13 @@ BITMAPINFO MakeBitmapInfo(int width, int height) {
 }  // namespace
 
 Result<CapturedScreen> GdiCapture::CaptureRect(const Rect& physicalRect) {
+  // 测试钩子（A5）：XCAP_FORCE_CAPTURE_FAIL=1 时抓屏一律失败，
+  // E2E 用它验证「无法获取屏幕画面」提示与不残留遮罩；正常使用不设置该变量
+  wchar_t forced[8] = {};
+  if (::GetEnvironmentVariableW(L"XCAP_FORCE_CAPTURE_FAIL", forced, 8) > 0 && forced[0] == L'1') {
+    SPDLOG_WARN("抓屏失败：测试钩子 XCAP_FORCE_CAPTURE_FAIL 生效");
+    return Err<CapturedScreen>(ErrorCode::CaptureFailed);
+  }
   if (physicalRect.Empty()) {
     SPDLOG_WARN("抓屏请求的矩形为空 ({},{},{}x{})", physicalRect.x, physicalRect.y, physicalRect.w,
                 physicalRect.h);

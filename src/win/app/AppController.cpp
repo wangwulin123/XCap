@@ -662,7 +662,14 @@ void AppController::ActivateOverlay() {
     return;
   }
   HideDecisionBar();
-  overlayHost_.Show();
+  const bool captured = overlayHost_.Show();
+  if (!captured) {
+    // A5：至少一块屏抓不到画面时不把黑遮罩留给用户，直接提示并退回待机
+    SPDLOG_WARN("唤起失败：至少一块屏幕抓屏失败");
+    DismissSession();
+    ShowToast(ToastKind::Failed, L"无法获取屏幕画面", L"请检查显卡驱动或远程桌面环境");
+    return;
+  }
   // 唤起瞬间就按当前光标命中：窗口 → 该窗口；桌面 → 整个虚拟桌面（含任务栏）
   overlayHost_.RefreshHoverFromCursor();
   const Rect& hover = overlayHost_.hover();
@@ -1071,7 +1078,7 @@ void AppController::CopySelectionToClipboard() {
   if (copied.IsErr()) {
     SPDLOG_ERROR("复制失败：写剪贴板失败 尺寸={}x{} 错误码={}", image.width, image.height,
                  static_cast<int>(copied.error()));
-    ShowToast(ToastKind::Failed, L"复制失败", L"剪贴板被其他程序占用");
+    ShowToast(ToastKind::Failed, L"复制失败", L"剪贴板被占用，可改用保存");
     return;
   }
   SPDLOG_INFO("已复制到剪贴板 {}x{}", image.width, image.height);
