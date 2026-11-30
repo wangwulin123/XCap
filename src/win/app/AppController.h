@@ -12,6 +12,7 @@
 #include "SessionController.h"
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
+#include "shell/TrayMenu.h"
 #include "shell/TrayService.h"
 #include "ui/ConflictDialog.h"
 #include "ui/DecisionBar.h"
@@ -62,6 +63,10 @@ class AppController {
   // 单击未拖动：按按下时的命中目标（窗口/桌面/任务栏）确定选区并进入决策态
   void SelectByHover();
   std::wstring CreateDefaultSaveName();
+  // 托盘菜单：右键图标弹出；命令分发与六项接线（T3.1d）
+  void ShowTrayMenu();
+  void HandleTrayCommand(TrayCommand command);
+  void RequestQuit();
 
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
@@ -80,9 +85,11 @@ class AppController {
   D2DRenderer decisionRenderer_;
   D2DRenderer toastRenderer_;
   D2DRenderer conflictRenderer_;
+  D2DRenderer menuRenderer_;
   DecisionBar decisionBar_;
   Toast toast_;
   ConflictDialog conflictDialog_;
+  TrayMenuWindow trayMenu_;
   Config config_;
   std::wstring configPath_;
   TestChannel testChannel_;

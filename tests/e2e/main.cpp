@@ -1054,6 +1054,95 @@ void ScenarioHotkeyConflict() {
   Check(!app.IsRunning(), "场景收尾：进程已结束");
 }
 
+// 从 "item0=x,y,w,h" 形式的行里取矩形
+xcap::Rect ParseItemRect(const std::string& reply, const std::string& key) {
+  const size_t at = reply.find(key + "=");
+  if (at == std::string::npos) {
+    return xcap::Rect{};
+  }
+  int x = 0;
+  int y = 0;
+  int w = 0;
+  int h = 0;
+  if (::sscanf_s(reply.c_str() + at + key.size() + 1, "%d,%d,%d,%d", &x, &y, &w, &h) != 4) {
+    return xcap::Rect{};
+  }
+  return xcap::Rect{x, y, w, h};
+}
+
+// 托盘菜单（T3.1d）：右键图标弹出、六项定位正确、点项能真的触发动作
+void ScenarioTrayMenu() {
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath), "应用启动成功");
+  Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+
+  std::string reply = xcap_e2e::PipeClient::Send("tray");
+  std::printf("    %s", reply.c_str());
+  Check(reply.rfind("visible=1", 0) == 0, "托盘菜单弹出（测试通道）");
+
+  const xcap::Rect menu = RectOfClass(app.pid(), L"XCap.TrayMenu");
+  std::printf("    菜单窗口 rect=%d,%d %dx%d\n", menu.x, menu.y, menu.w, menu.h);
+  Check(!menu.Empty(), "托盘菜单窗口可见");
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  const uint32_t dpi = static_cast<uint32_t>(monitor.scale * 96.f + 0.5f);
+  Check(std::abs((monitor.physicalWork.Right() - (menu.x + menu.w)) -
+                 xcap::tok::RoundToPx(xcap::tok::kMenuAnchorRight, dpi)) <= 1,
+        "菜单右缘距工作区右缘 12 DIP");
+  Check(std::abs((monitor.physicalWork.Bottom() - (menu.y + menu.h)) -
+                 xcap::tok::RoundToPx(xcap::tok::kMenuAnchorGap, dpi)) <= 1,
+        "菜单下缘距任务栏 8 DIP");
+
+  // 六项都要有自己的矩形，且都在菜单范围内
+  bool itemsInside = true;
+  for (int i = 0; i < 6; ++i) {
+    const xcap::Rect item = ParseItemRect(reply, "item" + std::to_string(i));
+    if (item.Empty() || item.x < menu.x || item.y < menu.y || item.x + item.w > menu.x + menu.w ||
+        item.y + item.h > menu.y + menu.h) {
+      itemsInside = false;
+    }
+  }
+  Check(itemsInside, "六项矩形都在菜单内");
+
+  // 点第 1 项「开始截图」→ 遮罩出现，菜单收起
+  const xcap::Rect shotItem = ParseItemRect(reply, "item0");
+  ::SetCursorPos(shotItem.x + shotItem.w / 2, shotItem.y + shotItem.h / 2);
+  SleepMs(120);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  SleepMs(50);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  SleepMs(400);
+  Check(xcap_e2e::PipeClient::Send("state") != "state=Idle\n", "点「开始截图」进入截图遮罩");
+  Check(RectOfClass(app.pid(), L"XCap.TrayMenu").Empty(), "点项后菜单收起");
+  // 收尾：Esc 回到待机
+  xcap_e2e::PipeClient::Send("key=esc");
+  SleepMs(300);
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "Esc 后回到待机");
+
+  // 点第 2 项「长截图」→ 占位提示（采集在长截图阶段交付，C-35/C-40）
+  reply = xcap_e2e::PipeClient::Send("tray");
+  const xcap::Rect longItem = ParseItemRect(reply, "item1");
+  ::SetCursorPos(longItem.x + longItem.w / 2, longItem.y + longItem.h / 2);
+  SleepMs(120);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  SleepMs(50);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  SleepMs(400);
+  Check(!RectOfClass(app.pid(), L"XCap.Toast").Empty(), "点「长截图」给出占位提示");
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "占位提示不进入长截图状态");
+
+  // 点第 6 项「退出」→ 进程结束
+  reply = xcap_e2e::PipeClient::Send("tray");
+  const xcap::Rect exitItem = ParseItemRect(reply, "item5");
+  ::SetCursorPos(exitItem.x + exitItem.w / 2, exitItem.y + exitItem.h / 2);
+  SleepMs(120);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  SleepMs(50);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  const int exitCode = app.WaitForExit(4000);
+  std::printf("    退出码=%d\n", exitCode);
+  Check(exitCode == 0, "点「退出」进程正常结束");
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -1066,6 +1155,7 @@ const Scenario kScenarios[] = {
     {L"overlay-copy", ScenarioOverlayCopy},
     {L"overlay-invoke", ScenarioOverlayInvoke},
     {L"hotkey-conflict", ScenarioHotkeyConflict},
+    {L"tray-menu", ScenarioTrayMenu},
 };
 }  // namespace
 
