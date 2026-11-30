@@ -62,8 +62,7 @@ void PumpFor(int ms) {
   }
 }
 
-// 某类顶层窗口在 Z 序里的位置（0 ＝ 最上层）；不存在或不可见返回 -1。
-// 用来断言"浮层压在遮罩之上"：遮罩 Show 时会把自己提到置顶层最前，只 ShowWindow 的浮层会被盖住
+// 某类顶层窗口在 Z 序里的位置（0 ＝ 最上层）；不存在或不可见返回 -1。// 用来断言"浮层压在遮罩之上"：遮罩 Show 时会把自己提到置顶层最前，只 ShowWindow 的浮层会被盖住
 int ZIndexOfClass(unsigned long pid, const wchar_t* className) {
   struct Collector {
     unsigned long pid = 0;
@@ -92,6 +91,27 @@ int ZIndexOfClass(unsigned long pid, const wchar_t* className) {
       },
       reinterpret_cast<LPARAM>(&collector));
   return collector.found ? collector.index : -1;
+}
+
+// 真实鼠标动作：右键 / 左键双击（走系统真实事件，覆盖只在真实消息路径才出现的缺陷）
+void RightClickAt(int x, int y) {
+  ::SetCursorPos(x, y);
+  SleepMs(100);
+  ::mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+  SleepMs(50);
+  ::mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+  SleepMs(250);
+}
+
+void DoubleClickAt(int x, int y) {
+  ::SetCursorPos(x, y);
+  SleepMs(100);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  SleepMs(60);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  SleepMs(250);
 }
 
 void ScenarioTargetWindow() {
@@ -732,6 +752,36 @@ void ScenarioOverlayInvoke() {
     Check(xcap_e2e::PipeClient::Send("selection") == selectionBeforeClick,
           "决策态左键点选区不清空选区");
   }
+
+  // 决策态：右键 = 退出（同 Esc），点在决策条上也要退出（验收问题 7）
+  const std::string barLine = xcap_e2e::PipeClient::Send("bar");
+  int bx = 0;
+  int by = 0;
+  int bw = 0;
+  int bh = 0;
+  std::printf("    决策条 %s", barLine.c_str());
+  if (::sscanf_s(barLine.c_str(), "bar=%d,%d,%d,%d", &bx, &by, &bw, &bh) == 4 && bw > 0) {
+    RightClickAt(bx + bw / 2, by + bh / 2);
+    Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "决策条上右键退出截图");
+  } else {
+    Check(false, "bar 命令返回决策条矩形");
+  }
+
+  // 决策态：选区内右键 → 退出
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "右键用例：重新唤起");
+  Check(xcap_e2e::PipeClient::Send("drag=1200,600,600,400") == "state=Decision\n", "右键用例：进入决策态");
+  RightClickAt(1250, 650);
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "决策态选区内右键退出截图");
+
+  // 决策态：左键双击 → 退出
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "双击用例：重新唤起");
+  Check(xcap_e2e::PipeClient::Send("drag=1200,600,600,400") == "state=Decision\n", "双击用例：进入决策态");
+  DoubleClickAt(1250, 650);
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "决策态左键双击退出截图");
+
+  // 回到决策态，交给后面的 Esc 收尾断言
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "Esc 用例：重新唤起");
+  Check(xcap_e2e::PipeClient::Send("drag=1200,600,600,400") == "state=Decision\n", "Esc 用例：进入决策态");
 
   Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 收尾回待机");
 

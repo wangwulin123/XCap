@@ -138,6 +138,7 @@ bool DecisionBar::Create(HINSTANCE instance, D2DRenderer* renderer) {
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
+  wc.style = CS_DBLCLKS;  // 双击＝取消，需要 WM_*BUTTONDBLCLK（验收问题 7）
   wc.lpfnWndProc = &DecisionBar::WndProcThunk;
   wc.hInstance = instance;
   wc.lpszClassName = kDecisionBarClass;
@@ -462,6 +463,22 @@ LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
         }
       }
       return 0;
+    case WM_RBUTTONUP:
+      // 右键＝取消（同 Esc）：点在条上也要能退出（验收问题 7）
+      if (onDismiss_) {
+        onDismiss_();
+      }
+      return 0;
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDBLCLK: {
+      // 双击＝取消；但双击按钮不当作取消，避免"确认"被双击误吞
+      POINT doublePoint{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      ::ClientToScreen(window, &doublePoint);
+      if (HitTest(Point{doublePoint.x, doublePoint.y}) < 0 && onDismiss_) {
+        onDismiss_();
+      }
+      return 0;
+    }
     case WM_LBUTTONUP: {
       POINT point{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
       ::ClientToScreen(window, &point);

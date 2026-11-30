@@ -132,6 +132,8 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   }
   decisionBar_.Create(instance_, &decisionRenderer_);
   decisionBar_.SetOnButton([this](int index) { ApplyDecisionAction(index); });
+  // 决策条上的右键/双击也当取消处理（验收问题 7）
+  decisionBar_.SetOnDismiss([this]() { DismissSession(); });
   if (!toastRenderer_.Initialize()) {
     SPDLOG_ERROR("初始化 Toast 渲染器失败");
   }
@@ -243,6 +245,12 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     const Rect& selection = overlayHost_.selection();
     return "selection=" + std::to_string(selection.x) + "," + std::to_string(selection.y) + "," +
            std::to_string(selection.w) + "," + std::to_string(selection.h) + "\n";
+  }
+  if (command == "bar") {
+    // 决策条卡片矩形（物理像素）：E2E 需要在条上点右键/双击验证"取消"语义（T1.12f）
+    const Rect& bar = decisionBar_.physicalRect();
+    return "bar=" + std::to_string(bar.x) + "," + std::to_string(bar.y) + "," +
+           std::to_string(bar.w) + "," + std::to_string(bar.h) + "\n";
   }
   if (command == "click") {
     // 模拟"单击未拖动"：按下时取当前命中，抬起即按命中目标进入决策态
