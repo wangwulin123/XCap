@@ -1,0 +1,34 @@
+# 构建与产物
+/build/
+/out/
+/artifacts/
+/.screenshots/
+/docs/.tmp/
+
+# 并行 worktree
+/.worktrees/
+
+# IDE / 编辑器
+/.vs/
+/.vscode/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+
+# 编译中间物
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.tlog
+*.log
+*.tmp
+
+# 运行时产物（配置只在本机 AppData，仓库内若出现一律忽略）
+config.json
+*.dmp
+
+# 说明：docs/ 与 .trae/ 必须入库（原型、PRD、技术方案、实施计划），不得忽略
