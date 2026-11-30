@@ -187,6 +187,8 @@ c:\github\xcap\
 | C-46 | T3.2e/T3.4 | E2E 直接跑真实程序会改写用户 `%APPDATA%\XCap\config.json` 与 `HKCU\Run\XCap` | 测试必须可重复且不污染本机配置 | 新增测试钩子环境变量：`XCAP_CONFIG_PATH`（完整配置文件路径）、`XCAP_AUTOSTART_KEY`/`XCAP_AUTOSTART_VALUE`（HKCU 子键与值名）；不设置时行为与之前完全一致 | 本计划 §4 测试策略 | 已同步 |
 | C-47 | T3.4b | 托盘菜单「开机自启」需要勾选态，原型 P06 未写状态来源；成功切换是否需要 Toast 也未定义 | 勾选态必须反映真实状态，不能与设置页/注册表不一致 | 勾选态与设置页共用 `AutoStartService::IsEnabledFor`（读注册表实际值）；切换成功不弹 Toast（菜单收起即可），失败给 Failed Toast | PRD §7.6 | 已同步 |
 | C-48 | 2026-11-30 交互调整 | C-37 让悬浮条在悬停窗口时隐藏，导致抓取态下用户想切「截图/长截图」得先把光标挪回桌面；原型 P02 本身是"悬停期间保持显示" | 用户要求：唤起进入抓取态（含悬停窗口）顶部悬浮栏要显示；只有拖拽绘制矩形与进入决策态才不展示 | `OverlayHost::SyncFloatBar` 只看「是否有选区 + 是否拖拽」，删除 `hoverIsWindow_`；单测/E2E 断言改为"悬停窗口：悬浮条显示且压在遮罩之上，拖拽/决策态隐藏" | PRD §7.1/§7.2；原型 P01/P02 | 已同步 |
+| C-49 | 2026-11-30 验收修复 | `res/xcap.ico` 仍是旧图标，系统托盘与「显示隐藏的图标」溢出区里显示的样子，与托盘菜单头部（品牌蓝圆角方块 + 白色双折角 BrandMark）是两套视觉 | 用户要求：托盘图标与托盘菜单左上角标记保持一致 | 按 `IconId::BrandMark` 同一套 24 网格路径重做 `res/xcap.ico`：蓝 #2F6BF6 圆角方块 + 居中白色双折角（62%、线宽 2.6、圆头）；16～64 用 32 位 DIB 帧，128/256 用 PNG 帧；帧头 `biPlanes`/`biBitCount` 必须写 16 位（写 32 位会让小尺寸帧非法） | 原型 P06/P07 品牌标记 | 已同步 |
+| C-50 | 2026-11-30 验收修复 | 设置页改完「名字前缀」直接关窗会回弹默认值：隐藏窗口不给原生 EDIT 发 `EN_KILLFOCUS`，`Hide()` 前没有定稿；且输入过程中 `state_.prefix` 已跟随输入，原先"与 state 比较"的判定永不成立。另：点过前缀输入框后再点快捷键框，键盘焦点仍留在 EDIT，组合键全打进输入框 | 用户要求：前缀改动要立即生效并在关闭后保留；任何时刻点快捷键框都能录入 | `SettingsWindow::Hide` 先 `CommitPrefixOnBlur()`；新增 `committedPrefix_` 作为"已落库值"基准，只在清洗结果与它不同时回调落盘；`StartRecording` 与父窗 `WM_LBUTTONDOWN` 显式 `SetFocus(hwnd_)` | PRD §7.7 | 已同步 |
 
 
 ---
