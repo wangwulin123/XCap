@@ -4,7 +4,10 @@
 // 清单与图标（/MANIFEST:NO，清单由这里独占，避免与链接器默认清单冲突）
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
-IDI_XCAP ICON "xcap.ico"
+// 图标资源 ID 必须与 src/win/app/ResourceIds.h 的 IDI_XCAP（101）一致。
+// 这里不能写 IDI_XCAP：rc 编译时不会包含那个 C++ 头，标识符会被当成字符串名
+// "IDI_XCAP" 存进资源表，而代码取的是数字 101 —— 两边对不上就只能退回系统默认图标。
+101 ICON "xcap.ico"
 
 /////////////////////////////////////////////////////////////////////////////
 // 版本信息
