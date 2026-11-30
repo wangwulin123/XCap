@@ -195,6 +195,7 @@ c:\github\xcap\
 | C-54 | T4.1b | Release 常驻工作集实测 65.6MB，超 60MB 预算：长截图三个浮层在启动时就各建一套 D2D 渲染器与窗口，未进长截图的用户也要承担 | 常驻内存必须落回 60MB 内 | 预览条/引导卡/状态胶囊改为首次进入长截图时创建（`EnsureLongShotUi`）；实测 65.6MB→54.5MB，线程 97→70，句柄 877→691 | 本计划 T4.1b、技术方案 §4.5 | 已同步 |
 | C-55 | T4.1/T4.6 | Debug 与 Release 共用 `build\bin` 输出目录：切换配置后 MSBuild 可能认为产物已最新而不重链接，导致性能/打包拿到另一配置的 exe（曾把 5.02MB 的 Debug 产物当成 Release） | 性能与打包必须以真实 Release 产物为准 | `scripts/package.ps1` 发现 exe >3MB 直接报错并提示重链；`scripts/perf.ps1` 要求先构建 Release；后续如改 per-config 输出目录需同步全部脚本路径 | 本计划 §4 测试策略 | 已同步 |
 | C-56 | T4.5c | 原型 P09 是模拟保存对话框（行内红字报错，A4），A5 是遮罩态弹 Toast；产品用系统另存为对话框，无法在 P09 行内出字，抓屏失败时留着黑遮罩也无意义 | 异常必须有明确反馈且不留死路 | A4 改为系统对话框 + 失败 Toast「目标文件写入失败」，原子写（临时文件 + 替换）保证不产生 0KB 文件；A5 抓屏失败弹 Toast「无法获取屏幕画面」并退回待机；新增测试钩子 `XCAP_FORCE_CAPTURE_FAIL=1` 与 E2E `capture-fail` 场景 | PRD §7.9/§8 异常场景、原型 A4/A5 | 已同步 |
+| C-57 | T4.5c | P11 要求所有可点元素具备 Hover/Active/Focus 三态并键盘可达；浮层是瞬态遮罩，若加入 Tab 焦点链会与"遮罩抢焦点保证 Esc/Enter 生效"冲突 | 键盘路径以快捷键为准，不引入两套焦点模型 | 浮层提供 Hover/Active 与 Esc/Enter/Ctrl+S 快捷键；不实现 Tab 焦点环（设置窗使用原生控件，保留 Tab 顺序） | PRD §5.3、P11 交互状态 | 已同步 |
 
 
 ---
@@ -970,6 +971,7 @@ LayoutOutput Solve(const LayoutInput&);   // 严格降级顺序，见原型 L187
 > 性能：唤起中位 62ms / p95 63ms、常驻 54.3MB、exe 0.96MB、4K 剪贴板 109ms、1080p 匹配 7.8ms（≈128 帧/秒）。
 > 打包：`scripts/package.ps1` 产出 0.43MB 便携包，解压后 app-smoke 23/23；安装包脚本 `installer/xcap.iss` 为可选。
 > 门禁：core **481/481**、E2E `--scenario=all` **225/225**（新增 `capture-fail`，覆盖 A5 抓屏失败提示）。
+> P11 逐条核对与 20 项视觉核对表见 `artifacts/visual-checklist.md`（接受差异：C-04/C-18/C-28/C-57）。
 > 未覆盖项：真实系统「另存为」中文输入、Win10/双屏混合/RDP/ARM64 需按兼容性清单在对应机器复核。
 
 **T4.x 统一走分支 `qa/phase4-hardening`（只允许改测试、脚本、`artifacts/` 与文档，不改产品代码；产品问题回到 Phase 1–3 用 `fix/*` 分支修）**
