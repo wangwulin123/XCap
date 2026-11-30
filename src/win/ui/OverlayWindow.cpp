@@ -299,6 +299,16 @@ LRESULT OverlayWindow::HandleMessage(HWND window, UINT message, WPARAM wParam, L
         onPointer_(message, wParam, ToPhysical(lParam));
       }
       return 0;
+    case WM_SETCURSOR:
+      // 落在客户区时由宿主决定光标（决策态：选区内＝移动手型、边框＝缩放）；其余交回默认
+      if (LOWORD(lParam) == HTCLIENT && onCursor_) {
+        HCURSOR cursor = onCursor_();
+        if (cursor != nullptr) {
+          ::SetCursor(cursor);
+          return TRUE;
+        }
+      }
+      break;
     default:
       break;
   }
