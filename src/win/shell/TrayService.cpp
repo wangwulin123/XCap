@@ -32,6 +32,9 @@ HICON LoadAppIcon() {
                                                IMAGE_ICON, ::GetSystemMetrics(SM_CXSMICON),
                                                ::GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
   if (icon == nullptr) {
+    // 资源 ID 与 res/version.rc 不一致时只会走到这里：不回退就完全没有图标，
+    // 回退至少给个能点的图标，同时在日志里留下线索（验收反馈"图标没换"即此因）
+    SPDLOG_WARN("加载应用图标失败（资源 ID {} 不存在？退回系统默认图标）", IDI_XCAP);
     icon = ::LoadIconW(nullptr, IDI_APPLICATION);
   }
   return icon;
