@@ -41,6 +41,10 @@ bool FrameConsistent(const ScreenFrame& screen) {
 }  // namespace
 
 Result<Bitmap> ComposeSingleScreen(const ScreenFrame& screen, const Rect& selection) {
+  // 零面积选区属调用方逻辑错误，单独用 CaptureEmptySelection 表达
+  if (selection.Empty()) {
+    return Err<Bitmap>(ErrorCode::CaptureEmptySelection);
+  }
   if (!FrameConsistent(screen)) {
     return Err<Bitmap>(ErrorCode::CaptureComposeFailed);
   }
@@ -59,7 +63,7 @@ Result<Bitmap> ComposeSingleScreen(const ScreenFrame& screen, const Rect& select
 Result<Bitmap> ComposeAcrossScreens(const std::vector<ScreenFrame>& screens,
                                     const Rect& selection) {
   if (selection.Empty()) {
-    return Err<Bitmap>(ErrorCode::CaptureComposeFailed);
+    return Err<Bitmap>(ErrorCode::CaptureEmptySelection);
   }
   for (const ScreenFrame& screen : screens) {
     if (!FrameConsistent(screen)) {
@@ -68,6 +72,7 @@ Result<Bitmap> ComposeAcrossScreens(const std::vector<ScreenFrame>& screens,
   }
 
   Bitmap out = MakeCanvas(selection.w, selection.h);
+  int covered = 0;  // 真正贡献了像素的屏幕数
   for (const ScreenFrame& screen : screens) {
     const Rect hit = selection.Intersect(screen.physicalRect);
     if (hit.Empty()) {
@@ -77,6 +82,11 @@ Result<Bitmap> ComposeAcrossScreens(const std::vector<ScreenFrame>& screens,
     // 两者都是物理像素整数差，保证接缝处既不重行也不缺行。
     CopyRows(screen.bitmap, hit.x - screen.physicalRect.x, hit.y - screen.physicalRect.y, hit.w,
              hit.h, out, hit.x - selection.x, hit.y - selection.y);
+    ++covered;
+  }
+  // 一块屏都没覆盖到：相当于整张图都是空的，按失败返回，避免交付全透明图
+  if (covered == 0) {
+    return Err<Bitmap>(ErrorCode::CaptureComposeFailed);
   }
   return Ok(std::move(out));
 }
