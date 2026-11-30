@@ -789,6 +789,8 @@ void AppController::EnterLongShot() {
 
   session_.Dispatch(SessionEvent::DecideLongShot);
   overlayHost_.SetLongShot(true);
+  // 遮罩挖洞/重绘会把自己提到置顶层最前：先把焦点抢回遮罩，再摆浮层，浮层才压得住遮罩
+  overlayHost_.FocusOverlay();
   decisionBar_.SetLongMode(true);
   UpdateLongShotUi();
   // 引导卡只在首帧前出现（原型 P05 未滚动态）
@@ -805,6 +807,8 @@ void AppController::EnterLongShot() {
   // 滚轮：区内拦截并转发给选区下的目标窗口，区外放行并提示
   scrollDriver_.SetCaptureArea(selection);
   scrollDriver_.SetTargetWindow(TargetWindowAt(LongShotCenter()));
+  // 真机用真实滚轮注入（兼容自绘/子控件窗口），测试模式只用 PostMessage
+  scrollDriver_.SetUseInjection(!testMode_);
   scrollDriver_.SetOnWheel(
       [this](int delta, Point point, bool inside) { OnLongShotWheel(delta, point, inside); });
   if (!scrollDriver_.Install()) {
@@ -816,7 +820,6 @@ void AppController::EnterLongShot() {
   SPDLOG_INFO("进入长截图 选区=({},{},{}x{}) 目标窗口=0x{:X} 续拼={}", selection.x, selection.y,
               selection.w, selection.h, reinterpret_cast<uintptr_t>(scrollDriver_.targetWindow()),
               needGuide ? 0 : 1);
-  overlayHost_.FocusOverlay();
 }
 
 void AppController::ExitLongShot(bool keepCache) {
@@ -1027,10 +1030,12 @@ void AppController::ApplyDecisionAction(int index) {
         SPDLOG_INFO("长截图切回普通截图（保留 {}px 待续拼）",
                     stitch_ != nullptr ? stitch_->totalHeight() : 0);
         ExitLongShot(true);
+        overlayHost_.FocusOverlay();
+        ShowDecisionBar();
       } else {
+        // EnterLongShot 内部已把焦点与浮层层级一并处理好
         EnterLongShot();
       }
-      overlayHost_.FocusOverlay();
       break;
   }
 }

@@ -131,8 +131,18 @@ WindowHit HitTestAt(Point physicalPoint) {
 }
 
 HWND TargetWindowAt(Point physicalPoint) {
-  // 用候选规则找「点下方最上层的别人家窗口」：遮罩本身属于本进程，必须排除，
-  // 否则滚轮会被转发给自己。候选下标与 HWND 一一对应（CollectWindowCandidates 按序生成）。
+  // 优先取光标下最深的窗口（滚轮消息通常要发给子控件才生效）；
+  // 遮罩挖洞后该点已经露给目标窗口，WindowFromPoint 能直接命中它
+  POINT point{physicalPoint.x, physicalPoint.y};
+  HWND direct = ::WindowFromPoint(point);
+  if (direct != nullptr) {
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(direct, &pid);
+    if (pid != ::GetCurrentProcessId()) {
+      return direct;
+    }
+  }
+  // 回退：用候选规则找「点下方最上层的别人家窗口」（遮罩还没挖洞等情况）
   std::vector<HWND> windows;
   ::EnumWindows(CollectTopLevelWindowProc, reinterpret_cast<LPARAM>(&windows));
   const std::vector<WindowCandidate> candidates =

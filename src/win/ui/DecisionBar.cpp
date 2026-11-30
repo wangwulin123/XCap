@@ -386,7 +386,7 @@ void DecisionBar::PaintBubble(DecisionAction action) {
   // 原型气泡是 97% 白底 + 深色文字；投影（box-shadow）在 DC 渲染目标上没有可用原语，见回报偏差
   renderer_->FillRoundRect(px, py, pw, ph, tok::Scale(tok::kRadiusXs, dpi),
                            tok::kPaper2.WithAlpha(0.97f));
-  renderer_->DrawText(DecisionActionBubbleText(action), px + tok::Scale(kBubblePadX, dpi), py,
+  renderer_->DrawText(DecisionActionBubbleText(action, longMode_), px + tok::Scale(kBubblePadX, dpi), py,
                       pw - tok::Scale(kBubblePadX * 2.f, dpi), ph,
                       tok::Scale(tok::kFontSizeTag, dpi), tok::kTxt, 1);
 }
