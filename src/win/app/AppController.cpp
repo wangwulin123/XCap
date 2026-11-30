@@ -247,10 +247,11 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     conflictDialog_.Hide();
   });
   conflictDialog_.SetOnModify([this]() {
-    // 改键落到设置页：设置窗会先挂起自身热键，录制时可直接试注册新组合
+    // 改键落到设置页：直接进入录制态，用户按一下新组合就能试占（PRD §7.7 / T3.6b）
     SPDLOG_INFO("快捷键冲突：用户选择修改快捷键");
     conflictDialog_.Hide();
     ShowSettings();
+    settingsWindow_.StartRecording();
   });
 
   // 托盘菜单（原型 P06）：右键图标弹出，六项动作在这里分发
