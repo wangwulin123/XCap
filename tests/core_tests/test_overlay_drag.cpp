@@ -151,8 +151,6 @@ TEST(drag_deepens_dim_and_hides_float_bar) {
   const xcap::Rect monitor = host.monitors().front().physicalBounds;
   const HWND window = host.windowAt(0)->hwnd();
   ASSERT_TRUE(host.floatBar() != nullptr);
-  // 悬浮条不再由 Show 无条件显示：显隐由"悬停是否命中具体窗口"决定（验收问题 9）
-  EXPECT_FALSE(host.floatBar()->IsVisible());
 
   // 悬停整块桌面（P01 默认态）→ 显示
   host.SetHitTest([](xcap::Point) {
@@ -164,7 +162,7 @@ TEST(drag_deepens_dim_and_hides_float_bar) {
   PumpOnce();
   EXPECT_TRUE(host.floatBar()->IsVisible());
 
-  // 悬停命中具体窗口（P02）→ 隐藏
+  // 悬停命中具体窗口（P02）→ 仍要显示：抓取态下顶部两个入口随时可用
   host.SetHitTest([monitor](xcap::Point) {
     xcap::WindowHit hit;
     hit.physicalRect = xcap::Rect{monitor.x + 600, monitor.y + 600, 300, 200};
@@ -172,7 +170,7 @@ TEST(drag_deepens_dim_and_hides_float_bar) {
   });
   host.RefreshHoverAt(xcap::Point{monitor.x + 650, monitor.y + 650});
   PumpOnce();
-  EXPECT_FALSE(host.floatBar()->IsVisible());
+  EXPECT_TRUE(host.floatBar()->IsVisible());
 
   // 回到桌面悬停，再进拖拽态
   host.SetHitTest([](xcap::Point) {

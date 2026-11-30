@@ -141,11 +141,10 @@ void OverlayHost::UpdateHover(Point physical) {
     isWindow = !hit.physicalRect.Empty() && !hit.isDesktop;
     next = isWindow ? hit.physicalRect.Intersect(desktop) : desktop;
   }
-  hoverIsWindow_ = isWindow;
   if (next != hover_) {
     SetHover(next);
   }
-  // 悬停目标在窗口与桌面之间来回切换时，矩形可能恰好相等也要重算悬浮条
+  // 唤起后 AppController 会立刻按光标重算悬停，这里顺带把悬浮条摆正（Show 后它先是隐藏的）
   SyncFloatBar();
 }
 
@@ -153,9 +152,9 @@ void OverlayHost::SyncFloatBar() {
   if (!floatBarReady_ || !visible_ || monitors_.empty()) {
     return;
   }
-  // 只有"纯悬停 + 悬停目标是整块桌面"（P01 默认态）才显示悬浮条：
-  // 悬停命中窗口/任务栏时让位（验收问题 9），拖拽框选与已有选区（P03/P04）同样不显示
-  const bool show = selection_.Empty() && dragPhase_ == DragPhase::None && !hoverIsWindow_;
+  // 唤起后的抓取态（含悬停到具体窗口）都显示悬浮条，用户要随时能用顶部两个入口；
+  // 只有拖拽框选（P03）与已有选区的决策态（P04）让位——那时屏幕上已经有别的主操作区
+  const bool show = selection_.Empty() && dragPhase_ == DragPhase::None;
   if (show == floatBarShown_) {
     return;
   }
@@ -558,7 +557,6 @@ void OverlayHost::Hide() {
   resizing_ = false;
   resizeZone_ = SelectionZone::Outside;
   dragPhase_ = DragPhase::None;
-  hoverIsWindow_ = false;
   if (floatBarReady_) {
     floatBar_.Hide();
   }
