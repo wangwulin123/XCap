@@ -9,6 +9,7 @@
 #include "infra/ConfigStoreWin.h"
 #include "infra/Log.h"
 #include "infra/PathsWin.h"
+#include "infra/ShellOpen.h"
 #include "output/ImageCodecWic.h"
 #include "output/SaveService.h"
 
@@ -915,10 +916,14 @@ void AppController::HandleTrayCommand(TrayCommand command) {
       SPDLOG_INFO("托盘菜单选择长截图（采集尚未交付）");
       ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
       return;
-    case TrayCommand::OpenFolder:
-      SPDLOG_INFO("托盘菜单选择打开截图文件夹（T3.5 交付）");
-      ShowToast(ToastKind::Info, L"打开截图文件夹", L"将在下一步提供");
+    case TrayCommand::OpenFolder: {
+      // 成功不打扰用户（资源管理器自己会跳出来）；失败才提示（T3.5b）
+      const OpenFolderResult opened = OpenScreenshotFolder(config_);
+      if (!opened.opened) {
+        ShowToast(ToastKind::Failed, L"打开截图文件夹失败", L"找不到可打开的本地目录");
+      }
       return;
+    }
     case TrayCommand::Settings:
       ShowSettings();
       return;
