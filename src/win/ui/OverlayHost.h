@@ -59,6 +59,8 @@ class OverlayHost {
   // 悬停高亮（T1.2c）：非拖拽态下光标所在窗口的矩形；命中桌面时是整块虚拟桌面
   void SetHover(const Rect& hover);
   const Rect& hover() const { return hover_; }
+  // 按下瞬间的悬停目标：拖拽开始会清空 hover_，单击要按"按下前的目标"定选区（T1.12d）
+  const Rect& hoverAtDown() const { return hoverAtDown_; }
   void SetOnHoverChanged(std::function<void(const Rect&)> callback) {
     onHoverChanged_ = std::move(callback);
   }
@@ -111,6 +113,8 @@ class OverlayHost {
   std::function<void(const Rect&)> onHoverChanged_;
   std::function<WindowHit(Point)> hitTest_;
   Rect hover_;
+  // 按下（拖拽/单击）那一刻的悬停目标，供"单击选中"使用
+  Rect hoverAtDown_;
   long long lastHitTick_ = 0;
   int lastHitTestMs_ = 0;
   DragPhase dragPhase_ = DragPhase::None;

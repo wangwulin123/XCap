@@ -147,8 +147,8 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
     if (message == WM_LBUTTONDOWN) {
       pointerDown_ = true;
-      // 记下按下前的命中目标：误触回退后仍要能"单击选中该窗口/桌面"
-      hoverBeforeDown_ = overlayHost_.hover();
+      // 记下按下前的命中目标：遮罩内部会先清空 hover，必须取它保存的按下瞬间目标
+      hoverBeforeDown_ = overlayHost_.hoverAtDown();
       session_.Dispatch(SessionEvent::PrimaryDown);
     } else if (message == WM_LBUTTONUP && pointerDown_) {
       pointerDown_ = false;

@@ -686,7 +686,20 @@ void ScenarioOverlayInvoke() {
   Check(overlayZ >= 0 && floatBarZ >= 0, "唤起后遮罩与悬浮条都存在");
   Check(floatBarZ < overlayZ, "悬浮条压在遮罩之上（屏幕可见）");
 
+  // 真实鼠标单击悬停窗口 → 决策态（验收问题 5）：测试通道的 click 命令不经过遮罩的
+  // 按下处理，抓不到"按下时 hover 已被清空"这类问题，必须用真实鼠标事件走一遍
+  ::SetCursorPos(hx + hw / 2, hy + hh / 2);
+  SleepMs(120);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  SleepMs(50);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  SleepMs(250);
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Decision\n",
+        "真实单击悬停窗口进入决策态");
+  Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "真实单击用例收尾回待机");
+
   // 框选 → 取消 → 再唤起：选区必须清空
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "再次唤起进入遮罩态（框选用例）");
   Check(xcap_e2e::PipeClient::Send("drag=0,0,120,90") == "state=Decision\n", "框选进入决策态");
   const int decisionBarZ = ZIndexOfClass(app.pid(), L"XCap.DecisionBar");
   std::printf("    决策条 Z 序=%d\n", decisionBarZ);

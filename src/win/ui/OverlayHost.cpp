@@ -183,6 +183,8 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       if (dragPhase_ == DragPhase::Dragging) {
         break;
       }
+      // 先记下按下前的命中目标：下面会清空 hover_，而"单击选中"要用它（T1.12d）
+      hoverAtDown_ = hover_;
       dragPhase_ = DragPhase::Dragging;
       dragAnchor_ = physical;
       dragBounds_ = VirtualDesktopBounds(monitors_);
