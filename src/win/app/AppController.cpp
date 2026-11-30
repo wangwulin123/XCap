@@ -113,11 +113,11 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
   overlayHost_.Initialize(instance_, &captureRouter_);
   overlayHost_.InitializeFloatBar(L"Ctrl Shift A");
-  // 悬浮条两键：截图＝当前模式（无操作）；长截图与决策条同口径，Phase 2 交付前只提示
+  // 悬浮条两键：截图＝当前模式（无操作）；长截图与决策条同口径，采集交付前只提示
   if (FloatBar* floatBar = overlayHost_.floatBar(); floatBar != nullptr) {
     floatBar->SetOnButton([this](int index) {
       if (index == 1) {
-        SPDLOG_INFO("悬浮条选择长截图（采集在 Phase 2 交付，保持当前状态）");
+        SPDLOG_INFO("悬浮条选择长截图（采集尚未交付，保持当前状态）");
         ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
       }
       // 点过悬浮条后焦点会落到它身上，不抢回遮罩 Esc/Enter 就失灵
@@ -416,9 +416,9 @@ void AppController::ApplyDecisionAction(int index) {
       DismissSession();
       break;
     case DecisionAction::LongShot:
-      // 长截图采集在 Phase 2 交付：当前阶段必须"明确告知 + 留在决策态"，
+      // 长截图采集尚未交付：当前阶段必须"明确告知 + 留在决策态"，
       // 不能切到没有决策条、没有引导的半成品状态（用户会以为程序坏了）
-      SPDLOG_INFO("决策条选择长截图（采集在 Phase 2 交付，保持决策态）");
+      SPDLOG_INFO("决策条选择长截图（采集尚未交付，保持决策态）");
       ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
       overlayHost_.FocusOverlay();
       break;
