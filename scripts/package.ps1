@@ -45,6 +45,14 @@ $dependencyChecked = $deps.Count -gt 0
 $pass = ($exeMb -le 20)
 $vcStatus = if (!$dependencyChecked) { '未检查' } elseif ($vcRuntime.Count -eq 0) { '通过' } else { '未通过' }
 
+# 可选安装包：有 Inno Setup 就顺手编译，没有就记录跳过（T4.6b）
+$iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+$setupLine = '未编译（未安装 Inno Setup 6，跳过）'
+if ($null -ne $iscc) {
+  & $iscc.Source (Join-Path $root 'installer\xcap.iss') | Out-Null
+  if ($LASTEXITCODE -eq 0) { $setupLine = ('已编译 artifacts\XCap-' + $Version + '-setup.exe') }
+}
+
 $report = @()
 $report += '# XCap 产物体积与依赖报告（T4.6c）'
 $report += ''
@@ -57,6 +65,7 @@ $report += '|---|---|---|---|'
 $report += ('| 主程序体积 | {0} MB | ≤20 MB | {1} |' -f $exeMb, $(if ($pass) { '通过' } else { '未通过' }))
 $report += ('| 便携包体积 | {0} MB | — | 记录 |' -f $zipMb)
 $report += ('| VC 运行库依赖 | {0} | 无 | {1} |' -f $(if (!$dependencyChecked) { '未检查' } elseif ($vcRuntime.Count -eq 0) { '无' } else { ($vcRuntime -join ', ') }), $vcStatus)
+$report += ('| 安装包 | {0} | 可选 | 记录 |' -f $setupLine)
 $report += ''
 if ($dependencyChecked) {
   $report += '系统 DLL 依赖：'
