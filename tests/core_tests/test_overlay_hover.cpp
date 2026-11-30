@@ -229,6 +229,12 @@ TEST(hover_reports_recompute_elapsed) {
 
   ::PostMessageW(window, WM_MOUSEMOVE, 0, ToClientLParam(monitor, xcap::Point{50, 50}));
   PumpOnce();
+  // 真实光标消息可能先占掉 16ms 节流窗口，这里同样用重试保证重算真的发生过
+  for (int attempt = 0; attempt < 40 && host.lastHitTestMs() < 2; ++attempt) {
+    ::Sleep(10);
+    ::PostMessageW(window, WM_MOUSEMOVE, 0, ToClientLParam(monitor, xcap::Point{50, 50}));
+    PumpOnce();
+  }
   std::printf("    悬停重算耗时 %d ms\n", host.lastHitTestMs());
   EXPECT_TRUE(host.lastHitTestMs() >= 2);
 
