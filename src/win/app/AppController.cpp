@@ -112,10 +112,11 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   config_ = loaded.IsOk() ? loaded.value() : ConfigDefaults();
 
   // 决策条与 Toast：点按钮/按 Enter 都走同一条动作路径
-  uiRenderer_.Initialize();
-  decisionBar_.Create(instance_, &uiRenderer_);
+  decisionRenderer_.Initialize();
+  decisionBar_.Create(instance_, &decisionRenderer_);
   decisionBar_.SetOnButton([this](int index) { ApplyDecisionAction(index); });
-  toast_.Create(instance_, &uiRenderer_);
+  toastRenderer_.Initialize();
+  toast_.Create(instance_, &toastRenderer_);
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });
@@ -127,15 +128,23 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
     if (message == WM_LBUTTONDOWN) {
       pointerDown_ = true;
+      // 记下按下前的命中目标：误触回退后仍要能"单击选中该窗口/桌面"
+      hoverBeforeDown_ = overlayHost_.hover();
       session_.Dispatch(SessionEvent::PrimaryDown);
     } else if (message == WM_LBUTTONUP && pointerDown_) {
       pointerDown_ = false;
       // 遮罩内部已判定过阈值：Decided＝有效框选，None＝误触回退
       const bool large = overlayHost_.dragPhase() == OverlayHost::DragPhase::Decided;
-      session_.Dispatch(large ? SessionEvent::PrimaryUpLarge : SessionEvent::PrimaryUpTiny);
-      if (session_.state() == SessionState::Decision) {
-        ShowDecisionBar();
+      if (large) {
+        session_.Dispatch(SessionEvent::PrimaryUpLarge);
+        if (session_.state() == SessionState::Decision) {
+          ShowDecisionBar();
+        }
+        return;
       }
+      // 单击未拖动：按唤起/悬停时的目标（窗口、桌面或任务栏）确定选区（原型 P01 → P04）
+      session_.Dispatch(SessionEvent::PrimaryUpTiny);
+      SelectByHover();
     }
   });
   overlayHost_.SetOnKey(
@@ -172,6 +181,20 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     return "hover=" + std::to_string(hover.x) + "," + std::to_string(hover.y) + "," +
            std::to_string(hover.w) + "," + std::to_string(hover.h) +
            " ms=" + std::to_string(overlayHost_.lastHitTestMs()) + "\n";
+  }
+  if (command == "selection") {
+    // 当前选区（唤起后必须为空：不记忆上次框选）
+    const Rect& selection = overlayHost_.selection();
+    return "selection=" + std::to_string(selection.x) + "," + std::to_string(selection.y) + "," +
+           std::to_string(selection.w) + "," + std::to_string(selection.h) + "\n";
+  }
+  if (command == "click") {
+    // 模拟"单击未拖动"：按下时取当前命中，抬起即按命中目标进入决策态
+    hoverBeforeDown_ = overlayHost_.hover();
+    session_.Dispatch(SessionEvent::PrimaryDown);
+    session_.Dispatch(SessionEvent::PrimaryUpTiny);
+    SelectByHover();
+    return std::string("state=") + SessionStateName(session_.state()) + "\n";
   }
   // ---- 以下命令仅测试模式可用：模拟用户操作，驱动真实动作路径 ----
   if (command == "activate") {
@@ -220,12 +243,24 @@ void AppController::ActivateOverlay() {
   }
   HideDecisionBar();
   overlayHost_.Show();
+  // 唤起瞬间就按当前光标命中：窗口 → 该窗口；桌面 → 整个虚拟桌面（含任务栏）
+  overlayHost_.RefreshHoverFromCursor();
 }
 
 void AppController::DismissSession() {
   HideDecisionBar();
   overlayHost_.Hide();
+  overlayHost_.SetSelection(Rect{});
+  overlayHost_.SetHover(Rect{});
   session_.Dispatch(SessionEvent::Cancel);
+}
+
+void AppController::SelectByHover() {
+  if (hoverBeforeDown_.Empty() || !session_.Dispatch(SessionEvent::ClickNoDrag)) {
+    return;
+  }
+  overlayHost_.SetSelection(hoverBeforeDown_);
+  ShowDecisionBar();
 }
 
 void AppController::ShowDecisionBar() {

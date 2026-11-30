@@ -2,6 +2,9 @@
 
 #include <dwmapi.h>
 
+#include <cwchar>
+#include <iterator>
+
 #include "capture/MonitorManager.h"
 
 namespace xcap {
@@ -21,6 +24,16 @@ bool IsCloaked(HWND hwnd) {
     return false;
   }
   return cloaked != 0;
+}
+
+// 任务栏：主屏 Shell_TrayWnd、副屏 Shell_SecondaryTrayWnd。两者都带 WS_EX_TOOLWINDOW，
+// 会被工具窗软排除规则让位给桌面层，必须按类名单独认出来（悬停任务栏只选任务栏）
+bool IsTaskbar(HWND hwnd) {
+  wchar_t className[64] = {};
+  if (::GetClassNameW(hwnd, className, static_cast<int>(std::size(className))) == 0) {
+    return false;
+  }
+  return wcscmp(className, L"Shell_TrayWnd") == 0 || wcscmp(className, L"Shell_SecondaryTrayWnd") == 0;
 }
 
 }  // namespace
@@ -75,6 +88,8 @@ std::vector<WindowCandidate> CollectWindowCandidates(const std::vector<HWND>& wi
 
       const LONG_PTR exStyle = ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
       candidate.toolWindow = (exStyle & WS_EX_TOOLWINDOW) != 0;
+      candidate.topmost = (exStyle & WS_EX_TOPMOST) != 0;
+      candidate.taskbar = IsTaskbar(hwnd);
       candidate.noActivate = (exStyle & WS_EX_NOACTIVATE) != 0;
       candidate.clickThrough = (exStyle & WS_EX_TRANSPARENT) != 0;
 

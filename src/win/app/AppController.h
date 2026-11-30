@@ -58,6 +58,8 @@ class AppController {
   void ShowToast(ToastKind kind, const std::wstring& title, const std::wstring& subtitle);
   // 键盘路由：只有状态门控通过的按键才会执行动作
   void HandleShortcutKey(UINT virtualKey, bool ctrl);
+  // 单击未拖动：按按下时的命中目标（窗口/桌面/任务栏）确定选区并进入决策态
+  void SelectByHover();
   std::wstring CreateDefaultSaveName();
 
   HINSTANCE instance_ = nullptr;
@@ -70,8 +72,12 @@ class AppController {
   // 会话状态机：遮罩/悬停/框选/决策的迁移都走它，窗口层不再各自维护状态（T1.10）
   SessionController session_;
   bool pointerDown_ = false;
-  // 决策条与 Toast 共用一套 D2D 渲染器（分层窗，预乘 alpha）
-  D2DRenderer uiRenderer_;
+  // 按下瞬间的命中目标（窗口/桌面/任务栏），用于"单击未拖动即选中"
+  Rect hoverBeforeDown_;
+  // 决策条与 Toast 各自一套 D2D 渲染器（分层窗，预乘 alpha）：
+  // D2D 的 DC 渲染目标不可重入，两者共用一套时"Toast 在画"与"决策条刷新"并发就会崩
+  D2DRenderer decisionRenderer_;
+  D2DRenderer toastRenderer_;
   DecisionBar decisionBar_;
   Toast toast_;
   Config config_;

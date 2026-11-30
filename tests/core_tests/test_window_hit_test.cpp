@@ -157,6 +157,34 @@ TEST(window_hit_test_falls_back_to_virtual_desktop) {
   // 整屏被窗口占满时找不到裸露桌面，此时不做判定（避免测试绑定当前桌面布局）
 }
 
+// 任务栏：悬停任务栏只选中任务栏矩形，不能退化成整个虚拟桌面
+TEST(window_hit_test_selects_taskbar_not_desktop) {
+  const Rect desktop = xcap::VirtualDesktopRect();
+  ASSERT_TRUE(desktop.w > 0 && desktop.h > 0);
+
+  HWND tray = ::FindWindowW(L"Shell_TrayWnd", nullptr);
+  // 资源管理器未运行（无任务栏）时不做判定，避免测试绑定当前桌面环境
+  if (tray == nullptr) {
+    return;
+  }
+
+  const Rect trayFrame = xcap::WindowFrameRect(tray);
+  ASSERT_TRUE(!trayFrame.Empty());
+
+  const std::vector<WindowCandidate> own = xcap::CollectWindowCandidates({tray}, 0);
+  ASSERT_EQ(1u, own.size());
+  EXPECT_TRUE(own[0].taskbar);
+  EXPECT_TRUE(own[0].rect == trayFrame);
+
+  // 任务栏中心（避开左侧"显示桌面"与图标区）：命中的必须是任务栏范围内的矩形，绝不是整个桌面
+  const Point probe{trayFrame.x + trayFrame.w / 2, trayFrame.y + trayFrame.h / 2};
+  const WindowHit hit = xcap::HitTestAt(probe);
+  EXPECT_FALSE(hit.isDesktop);
+  EXPECT_TRUE(hit.physicalRect.Contains(probe));
+  // 命中矩形完整落在任务栏内（=任务栏本身，或压在任务栏上的任务栏子层）
+  EXPECT_TRUE(hit.physicalRect == hit.physicalRect.Intersect(trayFrame));
+}
+
 // 本程序自有窗口（遮罩/悬浮条/设置窗）不参与命中：中心点不会命中自己
 TEST(window_hit_test_never_hits_own_windows) {
   const Rect desktop = xcap::VirtualDesktopRect();

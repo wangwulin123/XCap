@@ -132,6 +132,41 @@ TEST(window_candidates_tool_window_only_as_last_resort) {
   EXPECT_EQ(-1, PickWindowCandidate({tool, tool2}, inside));
 }
 
+// 置顶层永远高于普通层：遮罩（全屏置顶窗）出现时系统会把任务栏降到普通窗口之下，
+// 但用户看到的仍是置顶的任务栏，因此按层级判定，而不是裸 Z 序
+TEST(window_candidates_topmost_band_beats_normal_window) {
+  WindowCandidate taskbar = MakeWindow(0, 1040, 1920, 40, 5);  // 枚举顺序被系统压低
+  taskbar.toolWindow = true;
+  taskbar.taskbar = true;
+  taskbar.topmost = true;
+  // 矩形一直延伸到屏幕外的普通窗口：几何上盖住任务栏，但层级在任务栏之下
+  const WindowCandidate stretched = MakeWindow(1000, 60, 920, 1080, 9);
+
+  EXPECT_EQ(0, PickWindowCandidate({taskbar, stretched}, Point{1500, 1060}));
+  // 任务栏区域之外仍命中普通窗口
+  EXPECT_EQ(1, PickWindowCandidate({taskbar, stretched}, Point{1500, 500}));
+  // 真正置顶且盖住任务栏的窗口优先（用户明确接受"窗口盖住任务栏则选窗口"）
+  WindowCandidate topApp = MakeWindow(0, 1040, 1920, 40, 9);
+  topApp.topmost = true;
+  EXPECT_EQ(1, PickWindowCandidate({taskbar, topApp}, Point{1500, 1060}));
+}
+
+// 任务栏虽然也带 WS_EX_TOOLWINDOW，但它是明确的可选目标：悬停任务栏只选任务栏，
+// 不能被覆盖整屏的桌面层抢走（否则退化成"选中整个桌面"）
+TEST(window_candidates_taskbar_wins_over_desktop_layer) {
+  const Rect screen{0, 0, 1920, 1080};
+  WindowCandidate taskbar = MakeWindow(0, 1040, 1920, 40, 9);
+  taskbar.toolWindow = true;
+  taskbar.taskbar = true;
+
+  EXPECT_EQ(0, PickWindowCandidate({taskbar, MakeDesktopWindow(screen, 0)}, Point{500, 1060}));
+  // 任务栏区域之外的桌面点仍然落回桌面层
+  EXPECT_EQ(1, PickWindowCandidate({taskbar, MakeDesktopWindow(screen, 0)}, Point{500, 500}));
+  // 任务栏上方有更上层的普通窗口时，普通窗口优先（Z 序高者胜）
+  EXPECT_EQ(1, PickWindowCandidate({taskbar, MakeWindow(400, 300, 300, 300, 20), MakeDesktopWindow(screen, 0)},
+                                   Point{500, 450}));
+}
+
 // 覆盖整屏的桌面窗口永远排在最下层：有更上层窗口时命中更上层的
 TEST(window_candidates_desktop_only_hits_below_others) {
   const Rect screen{0, 0, 1920, 1080};

@@ -56,7 +56,7 @@ class OverlayHost {
   void SetSelection(const Rect& selection);
   const Rect& selection() const { return selection_; }
 
-  // 悬停高亮（T1.2c）：非拖拽态下光标所在窗口的矩形，空表示悬停在桌面
+  // 悬停高亮（T1.2c）：非拖拽态下光标所在窗口的矩形；命中桌面时是整块虚拟桌面
   void SetHover(const Rect& hover);
   const Rect& hover() const { return hover_; }
   void SetOnHoverChanged(std::function<void(const Rect&)> callback) {
@@ -66,6 +66,10 @@ class OverlayHost {
   void SetHitTest(std::function<WindowHit(Point)> hitTest) { hitTest_ = std::move(hitTest); }
   // 最近一次命中重算耗时（毫秒），供测试通道上报
   int lastHitTestMs() const { return lastHitTestMs_; }
+  // 立刻按给定点重算悬停（无视 16ms 节流）：唤起瞬间必须命中当前光标下的目标
+  void RefreshHoverAt(Point physical);
+  // 按当前光标位置重算悬停；取不到光标返回 false
+  bool RefreshHoverFromCursor();
 
   DragPhase dragPhase() const { return dragPhase_; }
   // 锚定屏：与当前选区交集最大的显示器（并列取拖拽起始屏）；用于浮层定位
@@ -89,7 +93,7 @@ class OverlayHost {
   void HandlePointer(OverlayWindow* window, UINT message, WPARAM wParam, Point physical);
   // 以拖拽锚点与当前点求归一矩形，并按虚拟桌面裁剪
   Rect SelectionFromDrag(Point current) const;
-  // 非拖拽态的悬停重算（16ms 节流），命中桌面时清空高亮
+  // 非拖拽态的悬停重算（16ms 节流）：命中窗口取窗口矩形，命中桌面/任务栏整屏层取虚拟桌面
   void UpdateHover(Point physical);
   void EndDrag();
 
