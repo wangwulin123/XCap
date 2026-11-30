@@ -1274,6 +1274,25 @@ void ScenarioPerf() {
   Check(exitCode == 0, "收尾：进程正常退出");
 }
 
+// 异常路径 A5（T4.5c）：抓屏失败必须给出提示、退回待机，不把黑遮罩留给用户
+void ScenarioCaptureFail() {
+  ::SetEnvironmentVariableW(L"XCAP_FORCE_CAPTURE_FAIL", L"1");
+
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath), "应用启动成功");
+  Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+
+  const std::string reply = xcap_e2e::PipeClient::Send("activate");
+  std::printf("    activate=%s", reply.c_str());
+  Check(reply.find("state=Idle") != std::string::npos, "抓屏失败不进入抓取态");
+  Check(RectOfClass(app.pid(), L"XCap.Overlay").Empty(), "抓屏失败不残留遮罩");
+  Check(!RectOfClass(app.pid(), L"XCap.Toast").Empty(), "抓屏失败弹出无法获取屏幕画面提示");
+
+  xcap_e2e::PipeClient::Send("quit");
+  Check(app.WaitForExit(4000) == 0, "收尾：进程正常退出");
+  ::SetEnvironmentVariableW(L"XCAP_FORCE_CAPTURE_FAIL", nullptr);
+}
+
 // 托盘菜单（T3.1d）：右键图标弹出、六项定位正确、点项能真的触发动作
 void ScenarioTrayMenu() {
   xcap_e2e::AppProcess app;
@@ -1531,6 +1550,7 @@ const Scenario kScenarios[] = {
     {L"tray-menu", ScenarioTrayMenu},
     {L"settings", ScenarioSettings},
     {L"longshot", ScenarioLongShot},
+    {L"capture-fail", ScenarioCaptureFail},
     {L"perf", ScenarioPerf},
 };
 }  // namespace
