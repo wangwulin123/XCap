@@ -231,6 +231,21 @@ inline constexpr float kToastProgressH = 2.f;
 inline constexpr int kToastDurationMs = 3000;
 
 // ---------------------------------------------------------------------------
+// 对话框（原型 P08 快捷键冲突，T1.16）
+// ---------------------------------------------------------------------------
+inline constexpr Color kWarnLine = Color::FromRgb(0xFBE0AE);  // .dlg-ico 边框
+inline constexpr Color kWarnInk = Color::FromRgb(0xB54708);   // .dlg-ico 图标色
+inline constexpr float kDialogW = 444.f;                      // .dialog{width:444px}
+inline constexpr float kDialogTitleH = 46.f;                  // .wb-title{height:46px}
+inline constexpr float kDialogFootH = 60.f;                   // .wb-foot{min-height:60px}
+inline constexpr float kDialogPad = 22.f;                     // .dlg-body{padding:22px 22px 6px}
+inline constexpr float kDialogIcon = 38.f;                    // .dlg-ico{38×38}
+inline constexpr float kDialogGap = 14.f;                     // .dlg-body{gap:14px}
+inline constexpr float kFontDialogBody = 12.f;                // .dlg-txt p
+inline constexpr float kFontDialogNote = 11.5f;               // .wb-note
+inline constexpr float kFontKeycapSmall = 10.f;               // .dlg-txt .kbd i
+
+// ---------------------------------------------------------------------------
 // 设置页控件
 // ---------------------------------------------------------------------------
 inline constexpr float kKeycapH = 34.f;

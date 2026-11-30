@@ -24,9 +24,12 @@ std::wstring AppProcess::DefaultExePath() {
   return dir + L"XCap.exe";
 }
 
-bool AppProcess::Launch(const std::wstring& exePath) {
+bool AppProcess::Launch(const std::wstring& exePath, bool testMode) {
   const std::wstring exe = exePath.empty() ? DefaultExePath() : exePath;
-  std::wstring commandLine = L"\"" + exe + L"\" --test-mode";
+  std::wstring commandLine = L"\"" + exe + L"\"";
+  if (testMode) {
+    commandLine += L" --test-mode";
+  }
 
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);

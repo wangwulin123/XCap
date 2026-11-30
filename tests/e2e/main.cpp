@@ -94,6 +94,44 @@ int ZIndexOfClass(unsigned long pid, const wchar_t* className) {
   return collector.found ? collector.index : -1;
 }
 
+// 某类窗口的屏幕矩形（物理像素）；不存在或不可见返回空矩形
+xcap::Rect RectOfClass(unsigned long pid, const wchar_t* className) {
+  struct Collector {
+    unsigned long pid = 0;
+    const wchar_t* className = nullptr;
+    xcap::Rect rect;
+    bool found = false;
+  } collector;
+  collector.pid = pid;
+  collector.className = className;
+  ::EnumWindows(
+      [](HWND hwnd, LPARAM context) -> BOOL {
+        auto* state = reinterpret_cast<Collector*>(context);
+        if (state->found || !::IsWindowVisible(hwnd)) {
+          return TRUE;
+        }
+        DWORD windowPid = 0;
+        ::GetWindowThreadProcessId(hwnd, &windowPid);
+        if (windowPid != state->pid) {
+          return TRUE;
+        }
+        wchar_t cls[128] = {};
+        ::GetClassNameW(hwnd, cls, 128);
+        if (::wcscmp(cls, state->className) != 0) {
+          return TRUE;
+        }
+        RECT rect{};
+        ::GetWindowRect(hwnd, &rect);
+        state->rect = xcap::Rect{static_cast<int>(rect.left), static_cast<int>(rect.top),
+                                 static_cast<int>(rect.right - rect.left),
+                                 static_cast<int>(rect.bottom - rect.top)};
+        state->found = true;
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&collector));
+  return collector.found ? collector.rect : xcap::Rect{};
+}
+
 // 当前系统光标（用于断言"可移动/可缩放"的反馈，T1.15）
 HCURSOR CurrentCursor() {
   CURSORINFO info{};
@@ -978,6 +1016,44 @@ void ScenarioOverlayInvoke() {
   Check(app.WaitForExit(5000) == 0, "进程正常退出");
 }
 
+// 快捷键冲突（真实启动路径）：热键被占用时启动必须弹 P08 冲突提示，取消后留在托盘
+void ScenarioHotkeyConflict() {
+  // 先自己占住 Ctrl+Shift+A：外部程序（如 QQ）也可能占着，两种情况都应弹提示
+  const bool reserved = ::RegisterHotKey(nullptr, 1, MOD_CONTROL | MOD_SHIFT, 'A') != 0;
+
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath, /*testMode=*/false), "应用启动成功（真实启动路径）");
+  SleepMs(1800);
+
+  const xcap::Rect dialog = RectOfClass(app.pid(), L"XCap.ConflictDialog");
+  std::printf("    冲突弹窗 rect=%d,%d %dx%d\n", dialog.x, dialog.y, dialog.w, dialog.h);
+  Check(!dialog.Empty(), "快捷键被占用时弹出冲突提示");
+  Check(ZIndexOfClass(app.pid(), L"XCap.Overlay") < 0, "冲突时不会进入截图遮罩");
+
+  if (!dialog.Empty()) {
+    // 点弹窗正文取得焦点（等同真实用户操作），再按 Esc 取消
+    ::SetCursorPos(dialog.x + 60, dialog.y + dialog.h / 2);
+    SleepMs(150);
+    ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+    SleepMs(50);
+    ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    SleepMs(350);
+    ::keybd_event(VK_ESCAPE, 0, 0, 0);
+    SleepMs(60);
+    ::keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0);
+    SleepMs(500);
+    Check(RectOfClass(app.pid(), L"XCap.ConflictDialog").Empty(), "Esc 取消后弹窗关闭");
+    Check(app.IsRunning(), "取消后应用留在托盘（进程仍在）");
+  }
+
+  app.Kill();
+  if (reserved) {
+    ::UnregisterHotKey(nullptr, 1);
+  }
+  SleepMs(300);
+  Check(!app.IsRunning(), "场景收尾：进程已结束");
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -989,6 +1065,7 @@ const Scenario kScenarios[] = {
     {L"overlay-loop", ScenarioOverlayLoop},
     {L"overlay-copy", ScenarioOverlayCopy},
     {L"overlay-invoke", ScenarioOverlayInvoke},
+    {L"hotkey-conflict", ScenarioHotkeyConflict},
 };
 }  // namespace
 

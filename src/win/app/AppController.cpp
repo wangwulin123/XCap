@@ -150,6 +150,25 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   }
   toast_.Create(instance_, &toastRenderer_);
 
+  // 快捷键冲突弹窗（原型 P08）：启动时热键被占用就弹出来，别让用户以为程序没反应
+  if (!conflictRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化冲突弹窗渲染器失败");
+  }
+  if (!conflictDialog_.Create(instance_, &conflictRenderer_)) {
+    SPDLOG_ERROR("创建快捷键冲突弹窗失败");
+  }
+  conflictDialog_.SetOnCancel([this]() {
+    // 取消＝收进托盘：托盘图标仍在，只是快捷键不可用
+    SPDLOG_INFO("快捷键冲突：取消，应用留在托盘");
+    conflictDialog_.Hide();
+  });
+  conflictDialog_.SetOnModify([this]() {
+    // 设置页在下一步交付：当前先把弹窗收起并明确告知，避免点了没反应
+    SPDLOG_INFO("快捷键冲突：用户选择修改快捷键（设置页待交付）");
+    conflictDialog_.Hide();
+    ShowToast(ToastKind::Info, L"修改快捷键", L"设置页将在下一步提供");
+  });
+
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });
   overlayHost_.SetOnHoverChanged([this](const Rect& hover) {
@@ -225,19 +244,26 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
               overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.w,
               overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.h);
 
-  // 首次启动：检查过热键、没有冲突，就直接进遮罩（验收问题 3）；先落默认配置，
-  // 让下一次启动认得"已经启动过"，否则每次开都会自动弹遮罩
+  // 启动策略（C-39）：热键可用 → 直接进截图遮罩（等同按了快捷键）；
+  // 被别的程序占用 → 弹原型 P08 的冲突提示，而不是静默待在托盘让用户以为程序没反应
   StartupContext startup;
   startup.testMode = testMode_;
-  startup.configFileExists = configExistedAtStartup_;
   startup.hotkeyRegistered = hotkeyRegistered_;
-  if (ShouldInvokeOverlayOnStartup(startup)) {
-    const Result<void> saved = SaveConfigToFile(configPath_, config_);
-    if (saved.IsErr()) {
-      SPDLOG_WARN("首次启动写默认配置失败，下次启动可能再次自动唤起 错误码={}",
-                  static_cast<int>(saved.error()));
+  if (!hotkeyRegistered_ && !testMode_) {
+    SPDLOG_WARN("启动时快捷键被占用：弹出冲突提示");
+    const std::vector<MonitorInfo>& monitors = overlayHost_.monitors();
+    if (!monitors.empty()) {
+      conflictDialog_.Show(monitors.front(), L"Ctrl+Shift+A");
     }
-    SPDLOG_INFO("首次启动：直接进入截图遮罩");
+  } else if (ShouldInvokeOverlayOnStartup(startup)) {
+    if (!configExistedAtStartup_) {
+      // 首次启动落一份默认配置，后续启动直接按它来
+      const Result<void> saved = SaveConfigToFile(configPath_, config_);
+      if (saved.IsErr()) {
+        SPDLOG_WARN("首次启动写默认配置失败 错误码={}", static_cast<int>(saved.error()));
+      }
+    }
+    SPDLOG_INFO("启动即进入截图遮罩（等同按下快捷键）");
     ActivateOverlay();
   }
   return true;
