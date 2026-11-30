@@ -17,6 +17,9 @@ namespace xcap {
 
 class OverlayHost {
  public:
+  // 框选交互阶段（T1.3）：悬停 / 拖拽中 / 已确定选区
+  enum class DragPhase { None, Dragging, Decided };
+
   OverlayHost() = default;
   ~OverlayHost();
 
@@ -42,12 +45,18 @@ class OverlayHost {
 
   void SetOnDismiss(std::function<void()> callback) { onDismiss_ = std::move(callback); }
   void SetOnPointer(std::function<void(UINT, WPARAM, Point)> callback) { onPointer_ = std::move(callback); }
+  void SetOnSelectionChanged(std::function<void(const Rect&)> callback) {
+    onSelectionChanged_ = std::move(callback);
+  }
 
   // 选区（虚拟桌面物理坐标），同步到各屏遮罩
   void SetSelection(const Rect& selection);
   const Rect& selection() const { return selection_; }
 
+  DragPhase dragPhase() const { return dragPhase_; }
+
   void SetDimAlpha(float alpha);
+  float dimAlpha() const { return dimAlpha_; }
   void RepaintAll();
 
   const std::vector<MonitorInfo>& monitors() const { return monitors_; }
@@ -56,6 +65,11 @@ class OverlayHost {
   void CreateWindowsForMonitors();
   void ApplyCallbacks();
   const MonitorInfo& PrimaryOrFirstMonitor() const;
+  // 遮罩窗鼠标事件：按下起框、移动更新、松开定选（T1.3）
+  void HandlePointer(OverlayWindow* window, UINT message, WPARAM wParam, Point physical);
+  // 以拖拽锚点与当前点求归一矩形
+  Rect SelectionFromDrag(Point current) const;
+  void EndDrag();
 
   HINSTANCE instance_ = nullptr;
   CaptureRouter* router_ = nullptr;
@@ -66,6 +80,10 @@ class OverlayHost {
   float dimAlpha_ = 0.f;
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
+  std::function<void(const Rect&)> onSelectionChanged_;
+  DragPhase dragPhase_ = DragPhase::None;
+  Point dragAnchor_{};
+  HWND captureWindow_ = nullptr;
   D2DRenderer renderer_;
   FloatBar floatBar_;
   bool floatBarReady_ = false;

@@ -34,19 +34,74 @@ void OverlayHost::CreateWindowsForMonitors() {
 
 void OverlayHost::ApplyCallbacks() {
   for (auto& window : windows_) {
-    window->SetOnDismiss([this]() {
+    OverlayWindow* raw = window.get();
+    raw->SetOnDismiss([this]() {
       Hide();
       if (onDismiss_) {
         onDismiss_();
       }
     });
-    window->SetOnPointer([this](UINT message, WPARAM wParam, Point physical) {
+    raw->SetOnPointer([this, raw](UINT message, WPARAM wParam, Point physical) {
+      HandlePointer(raw, message, wParam, physical);
       if (onPointer_) {
         onPointer_(message, wParam, physical);
       }
     });
-    window->SetSelection(selection_);
-    window->SetDimAlpha(dimAlpha_);
+    raw->SetSelection(selection_);
+    raw->SetDimAlpha(dimAlpha_);
+  }
+}
+
+Rect OverlayHost::SelectionFromDrag(Point current) const {
+  return Rect::FromPoints(dragAnchor_, current);
+}
+
+void OverlayHost::EndDrag() {
+  if (captureWindow_ != nullptr) {
+    if (::GetCapture() == captureWindow_) {
+      ::ReleaseCapture();
+    }
+    captureWindow_ = nullptr;
+  }
+}
+
+void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wParam*/,
+                                Point physical) {
+  switch (message) {
+    case WM_LBUTTONDOWN:
+      if (dragPhase_ == DragPhase::Dragging) {
+        break;
+      }
+      dragPhase_ = DragPhase::Dragging;
+      dragAnchor_ = physical;
+      captureWindow_ = window->hwnd();
+      ::SetCapture(captureWindow_);
+      SetSelection(Rect{});
+      break;
+    case WM_MOUSEMOVE:
+      if (dragPhase_ != DragPhase::Dragging) {
+        break;
+      }
+      SetSelection(SelectionFromDrag(physical));
+      if (onSelectionChanged_) {
+        onSelectionChanged_(selection_);
+      }
+      break;
+    case WM_LBUTTONUP: {
+      if (dragPhase_ != DragPhase::Dragging) {
+        break;
+      }
+      const Rect rect = SelectionFromDrag(physical);
+      EndDrag();
+      dragPhase_ = DragPhase::Decided;
+      SetSelection(rect);
+      if (onSelectionChanged_) {
+        onSelectionChanged_(rect);
+      }
+      break;
+    }
+    default:
+      break;
   }
 }
 
@@ -90,6 +145,8 @@ const MonitorInfo& OverlayHost::PrimaryOrFirstMonitor() const {
 }
 
 void OverlayHost::Hide() {
+  EndDrag();
+  dragPhase_ = DragPhase::None;
   if (floatBarReady_) {
     floatBar_.Hide();
   }
@@ -100,6 +157,8 @@ void OverlayHost::Hide() {
 }
 
 void OverlayHost::Destroy() {
+  EndDrag();
+  dragPhase_ = DragPhase::None;
   windows_.clear();
   visible_ = false;
 }
