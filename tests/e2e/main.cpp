@@ -715,6 +715,24 @@ void ScenarioOverlayInvoke() {
   std::printf("    单击后 %s", clickState.c_str());
   Check(clickState == "state=Decision\n", "单击未拖动按命中目标进入决策态");
 
+  // 决策态：真实左键点选区内空白 → 状态与选区都不变（验收问题 6）
+  const std::string selectionBeforeClick = xcap_e2e::PipeClient::Send("selection");
+  int sx = 0;
+  int sy = 0;
+  int sw = 0;
+  int sh = 0;
+  if (::sscanf_s(selectionBeforeClick.c_str(), "selection=%d,%d,%d,%d", &sx, &sy, &sw, &sh) == 4) {
+    ::SetCursorPos(sx + 20, sy + 20);
+    SleepMs(120);
+    ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+    SleepMs(50);
+    ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    SleepMs(250);
+    Check(xcap_e2e::PipeClient::Send("state") == "state=Decision\n", "决策态左键点选区不改变状态");
+    Check(xcap_e2e::PipeClient::Send("selection") == selectionBeforeClick,
+          "决策态左键点选区不清空选区");
+  }
+
   Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 收尾回待机");
 
   // 光标停在任务栏上唤起：只选中任务栏，不能退化成整个虚拟桌面

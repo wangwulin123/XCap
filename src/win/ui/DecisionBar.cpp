@@ -426,6 +426,15 @@ LRESULT CALLBACK DecisionBar::WndProcThunk(HWND window, UINT message, WPARAM wPa
 
 LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
   switch (message) {
+    case WM_NCHITTEST: {
+      // 气泡带是窗口上/下方那条透明区：它不该吞点击，否则选区靠条的一侧点不动
+      // （验收问题 6/8）。卡片以外的点一律透传给它下面的遮罩窗。
+      POINT screen{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      if (!cardRect_.Contains(Point{screen.x, screen.y})) {
+        return HTTRANSPARENT;
+      }
+      return HTCLIENT;
+    }
     case WM_MOUSEMOVE: {
       // 首次进入窗口时订阅离开事件，否则鼠标移出后气泡会一直挂着
       TRACKMOUSEEVENT track{};

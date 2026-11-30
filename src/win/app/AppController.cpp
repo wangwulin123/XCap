@@ -145,6 +145,10 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     }
   });
   overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
+    // 决策态下遮罩不接收指针事件（验收问题 6）：既不能重新框选，也不能把选区清掉退回悬停
+    if (session_.state() == SessionState::Decision) {
+      return;
+    }
     if (message == WM_LBUTTONDOWN) {
       pointerDown_ = true;
       // 记下按下前的命中目标：遮罩内部会先清空 hover，必须取它保存的按下瞬间目标

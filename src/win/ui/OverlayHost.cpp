@@ -183,6 +183,11 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       if (dragPhase_ == DragPhase::Dragging) {
         break;
       }
+      if (dragPhase_ == DragPhase::Decided || !selection_.Empty()) {
+        // 已经有确定选区（决策态）：左键在遮罩上不再重新框选（验收问题 6），
+        // 也不回退到悬停等待抓取
+        break;
+      }
       // 先记下按下前的命中目标：下面会清空 hover_，而"单击选中"要用它（T1.12d）
       hoverAtDown_ = hover_;
       dragPhase_ = DragPhase::Dragging;
