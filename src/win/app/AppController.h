@@ -7,6 +7,7 @@
 
 #include "app/SingleInstance.h"
 #include "infra/EventLoopWin.h"
+#include "shell/TrayService.h"
 
 namespace xcap {
 
@@ -39,6 +40,7 @@ class AppController {
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
   EventLoop loop_;
+  TrayService tray_;
   bool quitRequested_ = false;
 };
 

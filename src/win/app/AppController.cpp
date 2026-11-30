@@ -36,6 +36,12 @@ LRESULT CALLBACK AppController::WindowProcThunk(HWND window, UINT message, WPARA
 }
 
 LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+  // 资源管理器重启后需要重新添加托盘图标
+  if (message == TrayService::TaskbarCreatedMessage()) {
+    tray_.RestoreAfterExplorerRestart();
+    return 0;
+  }
+
   switch (message) {
     case kMsgQuit:
       quitRequested_ = true;
@@ -64,10 +70,15 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   }
   messageWindow_ = ::CreateWindowExW(0, kMessageWindowClass, kAppWindowTitle, WS_POPUP, 0, 0, 0, 0,
                                      nullptr, nullptr, instance_, this);
-  return messageWindow_ != nullptr;
+  if (messageWindow_ == nullptr) {
+    return false;
+  }
+  tray_.Create(messageWindow_, kTrayIcon, kTrayIconId);
+  return true;
 }
 
 void AppController::DestroyMessageWindow() {
+  tray_.Destroy();
   if (messageWindow_ != nullptr) {
     HWND window = messageWindow_;
     messageWindow_ = nullptr;
