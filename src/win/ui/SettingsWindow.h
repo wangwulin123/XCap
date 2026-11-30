@@ -1,0 +1,141 @@
+// 设置窗（原型 P07 / PRD §7.7）：单页一列、三组配置、无「完成」按钮
+//
+// 本文件只放几何：全部常量取自 core/DesignTokens.h（tok::kSettings* / kRow* / kSeg* …），
+// 控件宽度这类"内容决定"的尺寸由调用方实测后传入（SettingsMetrics），
+// 这样纯布局可以单测、绘制时又不会和真实文字宽度脱节。
+#pragma once
+
+#include <windows.h>
+
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <string>
+
+#include "ConfigModel.h"
+#include "capture/DpiHelper.h"
+#include "session.h"
+
+namespace xcap {
+
+class D2DRenderer;
+
+// 内容相关的实测宽度（DIP）；不传则用原型默认值
+struct SettingsMetrics {
+  float hotkeyFieldW = 172.f;  // .hkfield min-width，实际取键帽宽度与它的较大值
+  float formatSegW = 128.f;    // PNG / JPG 分段控件
+  float suffixSegW = 140.f;    // 日期 / 数字自增分段控件
+  float prefixEditW = 150.f;   // 行内 style="width:150px"
+  float resetButtonW = 82.f;   // 「恢复默认」按钮（文字实测 + 左右 16）
+  // 三个分组标题（快捷键 / 常规 / 文件名）的实测宽度：序号徽标紧跟在标题文字后面
+  std::array<float, 3> sectionTitleW = {39.f, 26.f, 39.f};
+};
+
+struct SettingsRowLayout {
+  RectF row;        // 整行（含上下 padding）
+  RectF label;      // 左侧文案区
+  RectF control;    // 右侧控件；hasControl=false 时为空
+  bool hasControl = false;
+};
+
+struct SettingsSectionLayout {
+  RectF title;                        // 分组标题文字区
+  RectF badge;                        // 「01/02/03」序号徽标
+  RectF desc;                         // 分组说明；空表示该组没有说明
+  std::array<SettingsRowLayout, 3> rows{};
+  int rowCount = 0;
+  float lineY = -1.f;                 // 分组下边线；最后一组为 -1（不画）
+  RectF exampleCard;                  // 命名示例卡（仅第三组）
+};
+
+struct SettingsLayout {
+  float width = 0.f;
+  float height = 0.f;
+  RectF titleBar;
+  RectF closeButton;
+  RectF body;
+  std::array<SettingsSectionLayout, 3> sections{};
+  RectF footer;
+  RectF note;
+  RectF resetButton;
+};
+
+// 高度按内容累加：标题 44 + 三组（12 + 标题 18 + 说明/行 + 8）+ 底部 8 + 页脚 56。
+// 超出屏幕可用高度时由窗口改为整体滚动（T3.2a 只保证几何正确）。
+SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics = SettingsMetrics{});
+
+// 设置窗当前要显示的内容（一屏即可画完，后续小任务只往里加交互状态）
+struct SettingsViewState {
+  std::wstring hotkey = L"Ctrl+Shift+A";
+  bool autoStart = false;
+  SaveFormat format = SaveFormat::Png;
+  std::wstring prefix = L"截图";
+  SuffixMode suffix = SuffixMode::Date;
+  std::wstring example = L"截图_20261129_173512.png";
+};
+
+class SettingsWindow {
+ public:
+  SettingsWindow() = default;
+  ~SettingsWindow();
+
+  SettingsWindow(const SettingsWindow&) = delete;
+  SettingsWindow& operator=(const SettingsWindow&) = delete;
+
+  bool Create(HINSTANCE instance, D2DRenderer* renderer);
+
+  // 在 anchorMonitor 工作区内居中弹出；超过可用高度时按 86% 截断（内容区可滚动，后续小任务接）
+  void Show(const MonitorInfo& anchorMonitor, const SettingsViewState& state);
+  void Hide();
+  bool IsVisible() const { return visible_; }
+
+  // 用最新状态重画（配置变化后调用，不改变窗口位置）
+  void Update(const SettingsViewState& state);
+
+  HWND hwnd() const { return hwnd_; }
+  const RectF& physicalRect() const { return physicalRect_; }
+  const SettingsLayout& layout() const { return layout_; }
+  Rect CloseButtonRectForTest() const;
+  Rect ControlRectForTest(int section, int row) const;
+
+  void SetOnClose(std::function<void()> callback) { onClose_ = std::move(callback); }
+
+ private:
+  static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+  LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
+
+  void SolveGeometry();
+  void Paint();
+  void OnPaint();
+  void DrawTitle(const SettingsLayout& layout, float scale);
+  void DrawSections(const SettingsLayout& layout, float scale);
+  void DrawRowText(const SettingsRowLayout& row, const wchar_t* title, const wchar_t* sub,
+                   float scale);
+  void DrawHotkeyField(const RectF& rect, float scale);
+  void DrawToggle(const RectF& rect, float scale);
+  void DrawSeg(const RectF& rect, const wchar_t* first, const wchar_t* second, bool secondActive,
+               float scale);
+  void DrawPrefixInput(const RectF& rect, float scale);
+  void DrawExampleCard(const RectF& rect, float scale);
+  void DrawFooter(const SettingsLayout& layout, float scale);
+
+  HWND hwnd_ = nullptr;
+  D2DRenderer* renderer_ = nullptr;
+  MonitorInfo monitor_;
+  SettingsViewState state_;
+  SettingsMetrics metrics_;
+  SettingsLayout layout_;
+  RectF physicalRect_;
+  bool visible_ = false;
+  bool closeHover_ = false;
+  std::function<void()> onClose_;
+
+  HDC memoryDc_ = nullptr;
+  HBITMAP bitmap_ = nullptr;
+  HGDIOBJ oldBitmap_ = nullptr;
+  void* bits_ = nullptr;
+  int surfaceWidth_ = 0;
+  int surfaceHeight_ = 0;
+};
+
+}  // namespace xcap
