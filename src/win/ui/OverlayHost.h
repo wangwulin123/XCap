@@ -130,8 +130,6 @@ class OverlayHost {
   std::function<void(const Rect&)> onHoverChanged_;
   std::function<WindowHit(Point)> hitTest_;
   Rect hover_;
-  // 当前悬停目标是不是"具体窗口/任务栏"（false＝整块虚拟桌面）：决定悬浮条显隐
-  bool hoverIsWindow_ = false;
   // 悬浮条当前是否显示：避免每次鼠标移动都 SetWindowPos
   bool floatBarShown_ = false;
   // 按下（拖拽/单击）那一刻的悬停目标，供"单击选中"使用

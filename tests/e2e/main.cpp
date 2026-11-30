@@ -50,6 +50,10 @@ void Check(bool condition, const char* name) {
 
 void SleepMs(int ms) { ::Sleep(static_cast<DWORD>(ms)); }
 
+// 场景共用的临时文件/配置工具（定义在下方）
+std::wstring TempPathWithSuffix(const wchar_t* suffix);
+bool WriteUtf8File(const std::wstring& path, const std::string& content);
+
 void PumpFor(int ms) {
   const DWORD deadline = ::GetTickCount() + static_cast<DWORD>(ms);
   MSG message{};
@@ -430,7 +434,7 @@ void ScenarioOverlayChrome() {
   Check(host.InitializeFloatBar(L"Ctrl Shift A"), "顶部悬浮条初始化成功");
   Check(host.Show(), "遮罩显示成功");
   PumpFor(250);
-  // 悬浮条只在对"整块桌面"的悬停时显示（验收问题 9）：注入桌面命中再断言
+  // 抓取态下悬浮条始终显示，先用桌面命中断言它能看到
   host.SetHitTest([](xcap::Point) {
     xcap::WindowHit hit;
     hit.isDesktop = true;
@@ -771,8 +775,8 @@ void ScenarioOverlayInvoke() {
         "hover 命令返回矩形");
   Check(hw > 0 && hh > 0, "唤起瞬间就命中了窗口/桌面/任务栏（不是空）");
 
-  // 悬浮条显隐（验收问题 2 / 9）：只在"悬停整块桌面"（P01 默认态）显示，且必须压在遮罩之上；
-  // 悬停命中具体窗口时隐藏（让位给窗口预览）。遮罩 Show 会把自己提到置顶层最前，
+  // 悬浮条显隐：抓取态（含悬停到具体窗口）都要显示，且必须压在遮罩之上；
+  // 只有拖拽框选与决策态才让位。遮罩 Show 会把自己提到置顶层最前，
   // 只 ShowWindow 的浮层会被整屏遮罩盖住 —— 用户看到的就是"悬浮条缺失"
   const xcap::Rect desktopRect = xcap::VirtualDesktopBounds(xcap::EnumerateMonitors());
   const bool desktopHover = hw == desktopRect.w && hh == desktopRect.h;
@@ -781,11 +785,9 @@ void ScenarioOverlayInvoke() {
   std::printf("    Z 序 overlay=%d floatbar=%d desktopHover=%d\n", overlayZ, floatBarZ,
               desktopHover ? 1 : 0);
   Check(overlayZ >= 0, "唤起后遮罩存在");
-  if (desktopHover) {
-    Check(floatBarZ >= 0 && floatBarZ < overlayZ, "悬停桌面：悬浮条显示且压在遮罩之上");
-  } else {
-    Check(floatBarZ < 0, "悬停窗口：悬浮条隐藏");
-  }
+  Check(floatBarZ >= 0 && floatBarZ < overlayZ,
+        desktopHover ? "悬停桌面：悬浮条显示且压在遮罩之上"
+                     : "悬停窗口：悬浮条显示且压在遮罩之上");
 
   // 真实鼠标单击悬停窗口 → 决策态（验收问题 5）：测试通道的 click 命令不经过遮罩的
   // 按下处理，抓不到"按下时 hover 已被清空"这类问题，必须用真实鼠标事件走一遍
@@ -1018,6 +1020,14 @@ void ScenarioOverlayInvoke() {
 
 // 快捷键冲突（真实启动路径）：热键被占用时启动必须弹 P08 冲突提示，取消后留在托盘
 void ScenarioHotkeyConflict() {
+  // 固定用临时配置（热键 Ctrl+Shift+A）：T3.3 起启动按配置注册，用户真实配置可能已改键
+  const std::wstring configPath = TempPathWithSuffix(L"conflict-config.json");
+  const std::string configJson =
+      "{\"hotkey\":\"Ctrl+Shift+A\",\"autoStart\":false,\"format\":\"png\","
+      "\"namePrefix\":\"e2e\",\"suffix\":\"date\",\"lastSaveDir\":\"\"}";
+  Check(WriteUtf8File(configPath, configJson), "写入临时配置（热键 Ctrl+Shift+A）");
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", configPath.c_str());
+
   // 先自己占住 Ctrl+Shift+A：外部程序（如 QQ）也可能占着，两种情况都应弹提示
   const bool reserved = ::RegisterHotKey(nullptr, 1, MOD_CONTROL | MOD_SHIFT, 'A') != 0;
 
@@ -1050,6 +1060,8 @@ void ScenarioHotkeyConflict() {
   if (reserved) {
     ::UnregisterHotKey(nullptr, 1);
   }
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", nullptr);
+  ::DeleteFileW(configPath.c_str());
   SleepMs(300);
   Check(!app.IsRunning(), "场景收尾：进程已结束");
 }
