@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "infra/ConfigStoreWin.h"
 #include "app/SingleInstance.h"
 #include "app/TestChannel.h"
 #include "capture/CaptureRouter.h"
@@ -12,7 +13,9 @@
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
 #include "shell/TrayService.h"
+#include "ui/DecisionBar.h"
 #include "ui/OverlayHost.h"
+#include "ui/Toast.h"
 
 namespace xcap {
 
@@ -43,6 +46,20 @@ class AppController {
   void DestroyMessageWindow();
   std::string HandleTestCommand(const std::string& command);
 
+  // 遮罩唤起/收起（热键与测试通道共用同一条路径）
+  void ActivateOverlay();
+  void DismissSession();
+  // 决策动作：0=长截图 1=保存 2=取消 3=确认（复制）
+  void ApplyDecisionAction(int index);
+  void CopySelectionToClipboard();
+  void SaveSelectionToFile();
+  void ShowDecisionBar();
+  void HideDecisionBar();
+  void ShowToast(ToastKind kind, const std::wstring& title, const std::wstring& subtitle);
+  // 键盘路由：只有状态门控通过的按键才会执行动作
+  void HandleShortcutKey(UINT virtualKey, bool ctrl);
+  std::wstring CreateDefaultSaveName();
+
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
   EventLoop loop_;
@@ -53,6 +70,12 @@ class AppController {
   // 会话状态机：遮罩/悬停/框选/决策的迁移都走它，窗口层不再各自维护状态（T1.10）
   SessionController session_;
   bool pointerDown_ = false;
+  // 决策条与 Toast 共用一套 D2D 渲染器（分层窗，预乘 alpha）
+  D2DRenderer uiRenderer_;
+  DecisionBar decisionBar_;
+  Toast toast_;
+  Config config_;
+  std::wstring configPath_;
   TestChannel testChannel_;
   bool testMode_ = false;
   bool quitRequested_ = false;

@@ -55,6 +55,14 @@ class OverlayWindow {
   // 只标脏不立即绘制：悬停高亮每帧都可能变，交给消息循环合并重绘
   void Invalidate();
 
+  // 冻结快照（Show 时抓的整屏），决策动作合成选区图像时读取
+  const CapturedBitmap& snapshot() const { return snapshot_; }
+
+  // 键盘事件（Enter / Ctrl+S 等）；Esc 仍由窗内 Dismiss 处理
+  void SetOnKey(std::function<void(UINT virtualKey, bool ctrl)> callback) {
+    onKey_ = std::move(callback);
+  }
+
  private:
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -90,6 +98,7 @@ class OverlayWindow {
   bool visible_ = false;
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
+  std::function<void(UINT, bool)> onKey_;
 };
 
 }  // namespace xcap

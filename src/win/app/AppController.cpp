@@ -1,8 +1,32 @@
 ﻿#include "AppController.h"
 
+#include <cstdio>
+
+#include "FileNameGenerator.h"
 #include "app/AppMessages.h"
+#include "infra/PathsWin.h"
+#include "output/ImageCodecWic.h"
+#include "output/SaveService.h"
 
 namespace xcap {
+namespace {
+
+// 配置里的文件名前缀是 UTF-8；保存对话框与磁盘 API 需要宽字符
+std::wstring Utf8ToWide(const std::string& text) {
+  if (text.empty()) {
+    return std::wstring();
+  }
+  const int size = ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                         nullptr, 0);
+  if (size <= 0) {
+    return std::wstring();
+  }
+  std::wstring wide(static_cast<size_t>(size), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
+  return wide;
+}
+
+}  // namespace
 
 AppController::~AppController() { DestroyMessageWindow(); }
 
@@ -81,8 +105,20 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
   overlayHost_.Initialize(instance_, &captureRouter_);
   overlayHost_.InitializeFloatBar(L"Ctrl Shift A");
+
+  // 配置：读不到或损坏就用默认，不让用户因为配置文件而打不开程序
+  configPath_ = DefaultConfigPath();
+  const Result<Config> loaded = LoadConfigFromFile(configPath_);
+  config_ = loaded.IsOk() ? loaded.value() : ConfigDefaults();
+
+  // 决策条与 Toast：点按钮/按 Enter 都走同一条动作路径
+  uiRenderer_.Initialize();
+  decisionBar_.Create(instance_, &uiRenderer_);
+  decisionBar_.SetOnButton([this](int index) { ApplyDecisionAction(index); });
+  toast_.Create(instance_, &uiRenderer_);
+
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
-  overlayHost_.SetOnDismiss([this]() { session_.Dispatch(SessionEvent::Cancel); });
+  overlayHost_.SetOnDismiss([this]() { DismissSession(); });
   overlayHost_.SetOnHoverChanged([this](const Rect& hover) {
     if (!hover.Empty()) {
       session_.Dispatch(SessionEvent::HoverMove);
@@ -97,17 +133,20 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
       // 遮罩内部已判定过阈值：Decided＝有效框选，None＝误触回退
       const bool large = overlayHost_.dragPhase() == OverlayHost::DragPhase::Decided;
       session_.Dispatch(large ? SessionEvent::PrimaryUpLarge : SessionEvent::PrimaryUpTiny);
+      if (session_.state() == SessionState::Decision) {
+        ShowDecisionBar();
+      }
     }
   });
+  overlayHost_.SetOnKey(
+      [this](UINT virtualKey, bool ctrl) { HandleShortcutKey(virtualKey, ctrl); });
+
   if (hotkey_.Initialize(messageWindow_, 1)) {
     hotkey_.SetOnPressed([this]() {
       if (overlayHost_.IsVisible()) {
-        overlayHost_.Hide();
-        session_.Dispatch(SessionEvent::Cancel);
-        return;
-      }
-      if (session_.Dispatch(SessionEvent::Activate)) {
-        overlayHost_.Show();
+        DismissSession();
+      } else {
+        ActivateOverlay();
       }
     });
     hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
@@ -134,11 +173,197 @@ std::string AppController::HandleTestCommand(const std::string& command) {
            std::to_string(hover.w) + "," + std::to_string(hover.h) +
            " ms=" + std::to_string(overlayHost_.lastHitTestMs()) + "\n";
   }
+  // ---- 以下命令仅测试模式可用：模拟用户操作，驱动真实动作路径 ----
+  if (command == "activate") {
+    ActivateOverlay();
+    return std::string("state=") + SessionStateName(session_.state()) + "\n";
+  }
+  if (command.rfind("drag=", 0) == 0) {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+    if (::sscanf_s(command.c_str() + 5, "%d,%d,%d,%d", &x, &y, &w, &h) != 4) {
+      return "bad-args\n";
+    }
+    overlayHost_.SetSelection(Rect{x, y, w, h});
+    session_.Dispatch(SessionEvent::PrimaryDown);
+    session_.Dispatch(SessionEvent::PrimaryUpLarge);
+    if (session_.state() == SessionState::Decision) {
+      ShowDecisionBar();
+    }
+    return std::string("state=") + SessionStateName(session_.state()) + "\n";
+  }
+  if (command.rfind("key=", 0) == 0) {
+    const std::string key = command.substr(4);
+    if (key == "enter") {
+      HandleShortcutKey(VK_RETURN, false);
+    } else if (key == "esc") {
+      HandleShortcutKey(VK_ESCAPE, false);
+    } else if (key == "ctrl+s") {
+      HandleShortcutKey('S', true);
+    } else {
+      return "bad-key\n";
+    }
+    return std::string("state=") + SessionStateName(session_.state()) + "\n";
+  }
   if (command == "quit") {
     Quit();
     return "ok\n";
   }
   return "unknown\n";
+}
+
+void AppController::ActivateOverlay() {
+  if (!session_.Dispatch(SessionEvent::Activate)) {
+    return;
+  }
+  HideDecisionBar();
+  overlayHost_.Show();
+}
+
+void AppController::DismissSession() {
+  HideDecisionBar();
+  overlayHost_.Hide();
+  session_.Dispatch(SessionEvent::Cancel);
+}
+
+void AppController::ShowDecisionBar() {
+  const Rect& selection = overlayHost_.selection();
+  const MonitorInfo* anchor = overlayHost_.anchorMonitor();
+  if (selection.Empty() || anchor == nullptr) {
+    return;
+  }
+  decisionBar_.Show(*anchor, selection,
+                    std::to_wstring(selection.w) + L" × " + std::to_wstring(selection.h));
+}
+
+void AppController::HideDecisionBar() { decisionBar_.Hide(); }
+
+void AppController::ShowToast(ToastKind kind, const std::wstring& title,
+                              const std::wstring& subtitle) {
+  const MonitorInfo* anchor = overlayHost_.anchorMonitor();
+  if (anchor == nullptr || overlayHost_.monitors().empty()) {
+    toast_.Show(overlayHost_.monitors().empty() ? MonitorInfo{} : overlayHost_.monitors().front(),
+                kind, title, subtitle);
+    return;
+  }
+  toast_.Show(*anchor, kind, title, subtitle);
+}
+
+void AppController::ApplyDecisionAction(int index) {
+  switch (static_cast<DecisionAction>(index)) {
+    case DecisionAction::Confirm:
+      CopySelectionToClipboard();
+      break;
+    case DecisionAction::Save:
+      SaveSelectionToFile();
+      break;
+    case DecisionAction::Cancel:
+      DismissSession();
+      break;
+    case DecisionAction::LongShot:
+      // 长截图采集在 Phase 2 实现：这里只做状态迁移，不伪造长图
+      session_.Dispatch(SessionEvent::DecideLongShot);
+      HideDecisionBar();
+      break;
+  }
+}
+
+void AppController::CopySelectionToClipboard() {
+  const Result<CapturedBitmap> composed = overlayHost_.ComposeSelection();
+  if (composed.IsErr()) {
+    ShowToast(ToastKind::Failed, L"复制失败", L"无法合成选区画面");
+    return;
+  }
+  const Result<void> copied = CopyBitmapToClipboard(composed.value());
+  if (copied.IsErr()) {
+    ShowToast(ToastKind::Failed, L"复制失败", L"剪贴板被其他程序占用");
+    return;
+  }
+  ShowToast(ToastKind::Success, L"已复制到剪贴板",
+            std::to_wstring(composed.value().width) + L" × " +
+                std::to_wstring(composed.value().height));
+  HideDecisionBar();
+  overlayHost_.Hide();
+  session_.Dispatch(SessionEvent::ConfirmEnter);
+}
+
+std::wstring AppController::CreateDefaultSaveName() {
+  SYSTEMTIME now{};
+  ::GetLocalTime(&now);
+  DateTime time;
+  time.year = now.wYear;
+  time.month = now.wMonth;
+  time.day = now.wDay;
+  time.hour = now.wHour;
+  time.minute = now.wMinute;
+  time.second = now.wSecond;
+  const std::string directory = ResolveInitialSaveDirectory(config_);
+  const std::vector<std::string> existing = ListFileNamesUtf8(Utf8ToWide(directory));
+  const std::string name = MakeDefaultSaveFileName(config_, time, existing);
+  return Utf8ToWide(name);
+}
+
+void AppController::SaveSelectionToFile() {
+  const Result<CapturedBitmap> composed = overlayHost_.ComposeSelection();
+  if (composed.IsErr()) {
+    ShowToast(ToastKind::Failed, L"保存失败", L"无法合成选区画面");
+    return;
+  }
+  SaveDialogOptions options;
+  options.initialDirectory = Utf8ToWide(ResolveInitialSaveDirectory(config_));
+  options.defaultFileName = CreateDefaultSaveName();
+  options.format = config_.format;
+  const Result<SaveDialogResult> chosen = ShowSaveDialog(options);
+  if (chosen.IsErr()) {
+    if (chosen.error() == ErrorCode::SaveCanceled) {
+      return;  // 用户取消：会话保持在决策态，不提示失败
+    }
+    ShowToast(ToastKind::Failed, L"保存失败", L"无法打开另存为对话框");
+    return;
+  }
+  const Result<void> saved = SaveScreenshot(composed.value(), chosen.value().path,
+                                            chosen.value().format, &config_, configPath_);
+  if (saved.IsErr()) {
+    ShowToast(ToastKind::Failed, L"保存失败", L"目标文件写入失败");
+    return;
+  }
+  const size_t slash = chosen.value().path.find_last_of(L"\\/");
+  const std::wstring fileName =
+      slash == std::wstring::npos ? chosen.value().path : chosen.value().path.substr(slash + 1);
+  ShowToast(ToastKind::Success, L"已保存", fileName);
+  HideDecisionBar();
+  overlayHost_.Hide();
+  session_.Dispatch(SessionEvent::ConfirmEnter);
+}
+
+void AppController::HandleShortcutKey(UINT virtualKey, bool ctrl) {
+  SessionKey key = SessionKey::Enter;
+  if (ctrl && virtualKey == 'S') {
+    key = SessionKey::CtrlS;
+  } else if (virtualKey == VK_RETURN) {
+    key = SessionKey::Enter;
+  } else if (virtualKey == VK_ESCAPE) {
+    key = SessionKey::Esc;
+  } else {
+    return;
+  }
+  if (!KeyAllowed(session_.state(), key)) {
+    return;
+  }
+  switch (key) {
+    case SessionKey::Enter:
+      CopySelectionToClipboard();
+      break;
+    case SessionKey::CtrlS:
+      SaveSelectionToFile();
+      break;
+    case SessionKey::Esc:
+    case SessionKey::RightClick:
+      DismissSession();
+      break;
+  }
 }
 
 void AppController::DestroyMessageWindow() {
@@ -166,6 +391,8 @@ int AppController::Run() {
     if (!loop_.Pump()) {
       break;
     }
+    // Toast 的 3s 计时与进度条靠消息循环驱动（不额外开线程）
+    toast_.Update();
     const WakeReason reason = loop_.Wait(nullptr, 200);
     if (reason == WakeReason::Quit) {
       // 让 Pump 消费掉 WM_QUIT 并设置退出标记
