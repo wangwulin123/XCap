@@ -1,0 +1,56 @@
+// 长截图拼接第一步（实施计划 T2.3a-c）：灰度化、降采样、行采样粗筛与 NCC 精配。
+// 输入是物理像素 BGRA 帧，输出是「新帧相对上一帧向上滚动的像素数 d」。
+// 纯 C++，禁止包含任何 Windows 头。
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "PixelComposer.h"
+
+namespace xcap {
+
+struct GrayImage {
+  int width = 0;
+  int height = 0;
+  int scale = 1;  // 1＝原分辨率，2＝1/2 降采样
+  std::vector<uint8_t> pixels;
+
+  uint8_t At(int x, int y) const {
+    return pixels[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+  }
+};
+
+// BGRA（内存序 B,G,R,A）→ 标准亮度 0.299R + 0.587G + 0.114B
+uint8_t LumaOf(uint32_t bgra);
+// scale=1 逐像素；scale=2 取 2×2 块均值（金字塔第一层，抗噪且提速）
+GrayImage ToGray(const Bitmap& bitmap, int scale = 1);
+
+struct MatchConfig {
+  int coarseStep = 4;        // 粗筛位移步长（原分辨率像素）
+  int coarseRowStep = 8;     // 粗筛行采样步长
+  int coarseColumnStep = 8;  // 粗筛列采样步长
+  int fineRadius = 4;        // 精配在粗筛最优值附近 ±4px 搜索（1px 步长）
+  int fineRowStep = 2;
+  int fineColumnStep = 4;
+  double threshold = 0.92;   // NCC 接受阈值（技术方案 §7.2）
+  int stickyHeaderPx = 64;   // 新帧顶部不参与位移投票的粘性区
+  int maxSearchPermille = 900;  // 搜索范围上限＝上一帧高度的 90%
+  int minOverlapRows = 32;      // 重叠区不足 32 行不做匹配
+};
+
+struct MatchOutcome {
+  bool matched = false;
+  int offset = 0;      // 垂直位移（原分辨率像素）；0＝整帧重合
+  double score = 0.0;  // 最佳 NCC
+};
+
+// 两帧同宽时求垂直位移；不可匹配（宽度不同/重叠不足/相关度低）返回 matched=false
+MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
+                                const MatchConfig& config = {});
+
+// 归一化互相关：比较 a 与 b 各取 (w × rows) 的区域，按 rowStep/colStep 采样
+double NccScore(const GrayImage& a, int ax0, int ay0, const GrayImage& b, int bx0, int by0,
+                int w, int rows, int rowStep, int colStep);
+
+}  // namespace xcap

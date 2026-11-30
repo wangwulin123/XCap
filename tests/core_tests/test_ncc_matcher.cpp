@@ -1,0 +1,130 @@
+// 拼接匹配（T2.3a-c）：灰度/降采样、粗筛候选、NCC 精配与阈值
+#include "NccMatcher.h"
+#include "TestRunner.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+namespace {
+
+uint32_t Mix(uint32_t a, uint32_t b) {
+  uint32_t h = a * 0x9E3779B1u + b * 0x85EBCA77u;
+  h ^= h >> 15;
+  h *= 0x2545F491u;
+  h ^= h >> 13;
+  return h;
+}
+
+// 类网页内容：行主旋律是随机游走（局部平滑、相距远时不相关），
+// 叠加每列固定偏置与少量噪声；这样 ±2px 内相关度仍高、真实位移处相关度 1
+xcap::Bitmap MakeTallImage(int width, int height, uint32_t seed = 1) {
+  std::vector<int> melody(static_cast<size_t>(height));
+  int value = 128;
+  for (int y = 0; y < height; ++y) {
+    const int step = static_cast<int>(Mix(seed, static_cast<uint32_t>(y)) % 11u) - 5;
+    value = std::clamp(value + step, 8, 248);
+    melody[static_cast<size_t>(y)] = value;
+  }
+  xcap::Bitmap bitmap;
+  bitmap.width = width;
+  bitmap.height = height;
+  bitmap.pixels.resize(static_cast<size_t>(width) * height);
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      const int columnBias =
+          static_cast<int>(Mix(seed * 7u + static_cast<uint32_t>(x), 99) % 13u) - 6;
+      const int noise =
+          static_cast<int>(Mix(static_cast<uint32_t>(x) * 13u + seed, static_cast<uint32_t>(y)) % 9u) -
+          4;
+      int v = melody[static_cast<size_t>(y)] + columnBias + noise;
+      v = std::clamp(v, 0, 255);
+      bitmap.pixels[static_cast<size_t>(y) * width + x] =
+          (0xFFu << 24) | (static_cast<uint32_t>(v) << 16) | (static_cast<uint32_t>(v) << 8) |
+          static_cast<uint32_t>(v);
+    }
+  }
+  return bitmap;
+}
+
+xcap::Bitmap CropRows(const xcap::Bitmap& source, int y0, int height) {
+  xcap::Bitmap out;
+  out.width = source.width;
+  out.height = height;
+  out.pixels.resize(static_cast<size_t>(source.width) * height);
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < source.width; ++x) {
+      out.pixels[static_cast<size_t>(y) * source.width + x] =
+          source.pixels[static_cast<size_t>(y0 + y) * source.width + x];
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(ncc_gray_uses_standard_luma_weights) {
+  // 0xAARRGGBB：纯红/纯绿/纯蓝/白/黑
+  EXPECT_EQ(76, static_cast<int>(xcap::LumaOf(0xFFFF0000u)));   // 红 0.299
+  EXPECT_EQ(150, static_cast<int>(xcap::LumaOf(0xFF00FF00u)));  // 绿 0.587（四舍五入）
+  EXPECT_EQ(29, static_cast<int>(xcap::LumaOf(0xFF0000FFu)));   // 蓝 0.114
+  EXPECT_EQ(255, static_cast<int>(xcap::LumaOf(0xFFFFFFFFu)));
+  EXPECT_EQ(0, static_cast<int>(xcap::LumaOf(0xFF000000u)));
+}
+
+TEST(ncc_downsample_averages_two_by_two_blocks) {
+  xcap::Bitmap bitmap;
+  bitmap.width = 4;
+  bitmap.height = 4;
+  bitmap.pixels.assign(16, 0xFF000000u);
+  // 左上 2×2 = 白（255），其余黑（0）
+  bitmap.pixels[0] = bitmap.pixels[1] = bitmap.pixels[4] = bitmap.pixels[5] = 0xFFFFFFFFu;
+  const xcap::GrayImage gray = xcap::ToGray(bitmap, 2);
+  ASSERT_EQ(2, gray.width);
+  ASSERT_EQ(2, gray.height);
+  EXPECT_EQ(255, static_cast<int>(gray.At(0, 0)));
+  EXPECT_EQ(0, static_cast<int>(gray.At(1, 0)));
+  EXPECT_EQ(0, static_cast<int>(gray.At(0, 1)));
+}
+
+TEST(ncc_matches_known_vertical_shift) {
+  const xcap::Bitmap tall = MakeTallImage(96, 400);
+  const xcap::Bitmap prev = CropRows(tall, 0, 160);
+  const xcap::Bitmap next = CropRows(tall, 37, 160);
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, next);
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(37, result.offset);
+  EXPECT_TRUE(result.score >= 0.92);
+}
+
+TEST(ncc_identical_frames_match_at_zero_offset) {
+  const xcap::Bitmap prev = CropRows(MakeTallImage(64, 300), 0, 120);
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, prev);
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(0, result.offset);
+  EXPECT_TRUE(result.score >= 0.99);
+}
+
+TEST(ncc_rejects_unrelated_frames) {
+  const xcap::Bitmap prev = CropRows(MakeTallImage(64, 300, 1), 0, 120);
+  const xcap::Bitmap other = CropRows(MakeTallImage(64, 300, 2), 71, 120);
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, other);
+  EXPECT_FALSE(result.matched);
+  EXPECT_TRUE(result.score < 0.92);
+}
+
+TEST(ncc_excludes_sticky_header_from_voting) {
+  // 两帧顶部 64 行是固定的页头（内容相同），正文滚动 24px：
+  // 不排除页头会被“页头完全重合”误导成 0 位移
+  xcap::Bitmap prev = CropRows(MakeTallImage(80, 400), 0, 180);
+  xcap::Bitmap next = CropRows(MakeTallImage(80, 400), 24, 180);
+  for (int y = 0; y < 64; ++y) {
+    for (int x = 0; x < 80; ++x) {
+      prev.pixels[static_cast<size_t>(y) * 80 + x] = 0xFF204060u;
+      next.pixels[static_cast<size_t>(y) * 80 + x] = 0xFF204060u;
+    }
+  }
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, next);
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(24, result.offset);
+}
