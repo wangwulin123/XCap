@@ -165,7 +165,11 @@ c:\github\xcap\
 | C-26 | T0.9d | 每次启动一个日志文件会累积，1.0 不删旧文件 | 排查需要保留历次启动记录 | 暂不做清理/轮转，登记为已知取舍，后续版本再定 | 技术方案 §3.5 | 已同步 |
 | C-27 | T1.12a | 原型 `.outline` 有外侧光晕（4px 16%）与蓝辉（24px 22%），验收截图里表现为"框选有非预期蓝色阴影" | 人工验收要求"没有蓝色阴影"；原型为最高基准但此项被明确否决 | 只保留 1px 品牌蓝实线，删除两圈半透明描边与对应令牌 | PRD F05；技术方案 §4.1 | 已同步 |
 | C-28 | T1.12b | 遮罩 `Show` 用 `SetWindowPos(HWND_TOPMOST)` 置顶，只 `ShowWindow` 的悬浮条/决策条被整屏遮罩盖住 → 用户看到"顶部悬浮栏缺失" | PRD §7.1/F08：唤起后必须有悬浮条、决策态必须有决策条 | 三个分层浮层 `Show` 结尾显式 `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)`；E2E 用 Z 序断言 | 技术方案 §4.1 | 已同步 |
-| C-29 | T1.12c | PRD 原写"1.0 启动不直接进遮罩，仅常驻托盘"，验收要求首次启动直接唤起 | 验收问题 3：首次启动检查热键无冲突后直接进遮罩 | 新增 `core/StartupPolicy` 纯函数判定（首次启动＋热键可用＋非测试模式），成立时落默认配置再唤起；`--test-mode` 下不自动唤起 | PRD F01/§7.1；技术方案 §3.1 | 已同步 |
+| C-30 | T1.12d | 遮罩按下时先清空 hover/选区，`AppController` 在命中回调之后才读 hover → 单击瞬间拿到的是空目标，"单击未拖动＝选中光标下窗口"走不到 | 验收问题 5：单击悬停窗口必须进决策态（框选是正常的） | `OverlayHost::WM_LBUTTONDOWN` 先存 `hoverAtDown_`，`AppController` 用按下前的命中矩形判定单击目标；E2E 用真实鼠标单击回归（测试通道 `click` 绕过该路径，抓不到） | 技术方案 §4.1；PRD F05 | 已同步 |
+| C-31 | T1.12e | 遮罩把"按下即清选区"当通用行为：已有确定选区时按下会清掉选区，松手因位移 <4px 走"误触回退"，把用户打回悬停等待抓取；决策条窗口的透明留白（气泡带）仍接受命中，吞掉本应落到遮罩的点击 | 验收问题 6：决策态左键点非按钮区应无响应（不重新框选、不回退悬停） | 决策态按下不进框选分支（选区内＝移动候选、选区外＝忽略）；`DecisionBar::WM_NCHITTEST` 在卡片外返回 `HTTRANSPARENT` | 技术方案 §4.1；PRD §7.4 | 已同步 |
+| C-32 | T1.12f | 决策条窗口自己吞掉右键；遮罩与决策条都未注册 `CS_DBLCLKS`，双击退不出来（左键双击还被"决策态屏蔽左键"吃掉）；PRD/原型原写"双击不退出" | 验收问题 7：决策态右键（及左键双击、右键双击）＝直接退出截图（同 Esc），需重新唤起；原始 v1 PRD 的退出条件本就含左键双击 | 两窗加 `CS_DBLCLKS`，处理 `WM_*BUTTONDBLCLK` 与 `WM_RBUTTONUP` → 取消会话；不给单击加等待，双击只在第二下生效；测试通道加 `bar` 便于精确点到决策条 | 技术方案 §10.1；PRD §5.3/§7.3/§7.4 | 已同步 |
+| C-33 | T1.12g | 决策态没有任何移动入口：选区框偏了、决策条挡住了要截的内容，只能 Esc 重来一次框选 | 验收问题 8：长按透明矩形拖动＝选区与决策条同步移动；拖决策条非按钮区＝只移动决策条（在矩形内时防遮挡） | `OverlayHost` 决策态选区内按下进入移动候选（4px 阈值、夹在虚拟桌面内）；`DecisionBar` 卡片非按钮区可拖动（夹在锚定屏内）；选区变化经 `SetOnSelectionChanged` 让决策条回到布局锚点跟随 | 技术方案 §4.1；PRD §7.4 | 已同步 |
+
 
 ---
 
@@ -717,6 +721,17 @@ LayoutOutput Solve(const LayoutInput&);   // 严格降级顺序，见原型 L187
 | T1.12a | `win/ui/OverlayWindow.cpp` 去掉外侧光晕/蓝辉；`core/DesignTokens.h` 删除 `kOutlineGlow/kOutlineHalo` | `visual_p01_outline_has_no_glow`：描边外 2 DIP 与 28 DIP 像素一致且 B-R<20；描边仍为品牌蓝 | `修复: 去掉选区描边外侧的蓝色阴影` |
 | T1.12b | `FloatBar/DecisionBar/Toast::Show` 结尾 `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)` | E2E `overlay-invoke`：EnumWindows 里 FloatBar/DecisionBar 的 Z 序号小于 Overlay | `修复: 悬浮条与决策条被遮罩盖住` |
 | T1.12c | `core/StartupPolicy.*` + `AppController::Initialize` 首次启动判定与自动唤起 | 单测四组（首次/已配置/热键冲突/测试模式）；真机首次启动日志出现"首次启动：直接进入截图遮罩"，第二次启动仅托盘 | `需求: 首次启动直接进入截图遮罩` |
+
+### 验收修复（第 3 轮，2026-11-30 追加）｜分支 `fix/T1.12-acceptance-round3`
+
+> 来源：`xcap验收.xlsx` 第 5–8 行四个问题（单击悬停窗口不进决策态、决策态左键行为、决策态右键/双击不退出、决策态无法拖动移动）。每项独立提交、按父任务 `--no-ff` 合并。
+
+| 小任务 | 做什么（文件） | 测试先行（断言） | 提交主题 |
+|---|---|---|---|
+| T1.12d | `win/ui/OverlayHost.*` 按下时先存命中目标（`hoverAtDown_`）；`win/app/AppController.cpp` 用按下前的命中矩形判定单击 | E2E `overlay-invoke`：真实鼠标单击悬停窗口 → `state=Decision` | `修复: 鼠标左键单击悬停窗口无法进入决策态` |
+| T1.12e | `OverlayHost::HandlePointer` 决策态按下分支；`win/ui/DecisionBar.cpp` 的 `WM_NCHITTEST`（卡片外 `HTTRANSPARENT`） | E2E：决策态真实左键点选区内空白 → 状态与选区都不变 | `修复: 决策态左键点击不再回退到悬停等待抓取` |
+| T1.12f | 遮罩/决策条类注册 `CS_DBLCLKS`，处理双击与右键消息 → 取消会话；测试通道 `bar` 命令 | E2E：决策条上右键退出、选区内右键退出、左键双击退出 | `修复: 决策态右键与双击不退出截图` |
+| T1.12g | `OverlayHost` 决策态选区内拖动平移选区（夹在虚拟桌面内）；`DecisionBar` 卡片非按钮区拖动（夹在锚定屏内）；`AppController` 选区变化时重摆决策条 | E2E：选区内拖动 (+100,+80) → 选区平移且决策条同步；决策条单独拖 (+60,+40) → 选区不变；选区拖回原点 → 决策条回锚点 | `修复: 决策态可拖动移动选区与决策条` |
 
 ### Phase 2 · 长截图（目标：真滚轮、真拼接、真长图输出）
 
