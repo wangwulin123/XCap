@@ -1,0 +1,16 @@
+需求: 初始化 XCap 工程骨架与 CMake 构建
+
+为什么做：
+XCap 此前只有原型与文档，没有一行可编译的代码。想要一步步把原型交付成真应用，先得有一个能构建、能跑测试的空壳工程，后面每个功能都挂在这个骨架上并有测试兜底。
+
+做了什么：
+- 建立 core（纯 C++）/ pal（接口）/ win（Win32 实现）/ tests 四层目录与对应 CMake 目标
+- 产物 XCap.exe 使用 /MT 静态运行库，免安装运行库；core 与测试开启 /WX 严格告警
+- 版本库初始化，docs/ 与 .trae/ 入库，构建产物、并行 worktree、临时产物不入库
+
+验证：
+- cmake -S . -B build -G "Visual Studio 18 2026" -A x64 → 配置成功
+- cmake --build build --config Debug → 成功，产出 build\bin\XCap.exe 与 xcap_core_tests.exe
+
+同步文档：无
+任务：T0.1a
