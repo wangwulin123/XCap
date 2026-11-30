@@ -1143,6 +1143,172 @@ void ScenarioTrayMenu() {
   Check(exitCode == 0, "点「退出」进程正常结束");
 }
 
+// 真机点击（物理坐标）
+void ClickScreen(int x, int y) {
+  ::SetCursorPos(x, y);
+  SleepMs(120);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  SleepMs(50);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  SleepMs(350);
+}
+
+std::wstring TempPathWithSuffix(const wchar_t* suffix) {
+  wchar_t temp[MAX_PATH] = {};
+  ::GetTempPathW(MAX_PATH, temp);
+  return std::wstring(temp) + L"xcap-e2e-" + std::to_wstring(::GetCurrentProcessId()) + L"-" +
+         suffix;
+}
+
+bool WriteUtf8File(const std::wstring& path, const std::string& content) {
+  HANDLE handle = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  DWORD written = 0;
+  const BOOL ok = ::WriteFile(handle, content.data(), static_cast<DWORD>(content.size()), &written,
+                              nullptr);
+  ::CloseHandle(handle);
+  return ok != 0 && written == content.size();
+}
+
+// 读 HKCU 下某个 Run 值；不存在返回空串
+std::wstring ReadRunValue(const std::wstring& keyPath, const std::wstring& valueName) {
+  HKEY key = nullptr;
+  if (::RegOpenKeyExW(HKEY_CURRENT_USER, keyPath.c_str(), 0, KEY_QUERY_VALUE, &key) !=
+      ERROR_SUCCESS) {
+    return std::wstring();
+  }
+  wchar_t buffer[1024] = {};
+  DWORD bytes = sizeof(buffer);
+  DWORD type = 0;
+  const LSTATUS status = ::RegQueryValueExW(
+      key, valueName.c_str(), nullptr, &type, reinterpret_cast<LPBYTE>(buffer), &bytes);
+  ::RegCloseKey(key);
+  return status == ERROR_SUCCESS ? std::wstring(buffer) : std::wstring();
+}
+
+// 资源管理器里是否有标题含 folderName 的文件夹窗口（不可见/其他窗口不算）
+bool ExplorerShowsFolder(const std::wstring& folderName) {
+  struct Collector {
+    const std::wstring* needle = nullptr;
+    bool found = false;
+  } collector;
+  collector.needle = &folderName;
+  ::EnumWindows(
+      [](HWND hwnd, LPARAM context) -> BOOL {
+        auto* state = reinterpret_cast<Collector*>(context);
+        if (!::IsWindowVisible(hwnd)) {
+          return TRUE;
+        }
+        wchar_t cls[128] = {};
+        ::GetClassNameW(hwnd, cls, 128);
+        if (::wcscmp(cls, L"CabinetWClass") != 0) {
+          return TRUE;
+        }
+        wchar_t title[512] = {};
+        ::GetWindowTextW(hwnd, title, 512);
+        if (std::wstring(title).find(*state->needle) != std::wstring::npos) {
+          state->found = true;
+          return FALSE;
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&collector));
+  return collector.found;
+}
+
+// 设置页（T3.2～T3.6）：真实点击开关/关闭，验证注册表落库与「打开截图文件夹」
+void ScenarioSettings() {
+  const std::wstring configPath = TempPathWithSuffix(L"config.json");
+  const std::wstring shotsDir = TempPathWithSuffix(L"shots");
+  ::CreateDirectoryW(shotsDir.c_str(), nullptr);
+  // 路径用正斜杠，避免 JSON 转义；解析链接受 / 形式
+  std::wstring shotsJson = shotsDir;
+  for (wchar_t& ch : shotsJson) {
+    if (ch == L'\\') {
+      ch = L'/';
+    }
+  }
+  const std::string configJson =
+      std::string("{\"hotkey\":\"Ctrl+Shift+A\",\"autoStart\":false,\"format\":\"png\",") +
+      "\"namePrefix\":\"e2e\",\"suffix\":\"date\",\"lastSaveDir\":\"" + ToNarrow(shotsJson) + "\"}";
+  Check(WriteUtf8File(configPath, configJson), "写入临时配置");
+
+  const std::wstring runKey = L"Software\\XCap\\Tests\\E2E-Run";
+  const std::wstring runValue = L"XCapE2E";
+  ::RegDeleteTreeW(HKEY_CURRENT_USER, runKey.c_str());
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", configPath.c_str());
+  ::SetEnvironmentVariableW(L"XCAP_AUTOSTART_KEY", runKey.c_str());
+  ::SetEnvironmentVariableW(L"XCAP_AUTOSTART_VALUE", runValue.c_str());
+
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath), "应用启动成功");
+  Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+
+  const std::string reply = xcap_e2e::PipeClient::Send("settings");
+  std::printf("    %s", reply.c_str());
+  Check(reply.find("visible=1") != std::string::npos, "设置窗打开");
+  const xcap::Rect window = RectOfClass(app.pid(), L"XCap.Settings");
+  std::printf("    设置窗 rect=%d,%d %dx%d\n", window.x, window.y, window.w, window.h);
+  Check(!window.Empty(), "设置窗可见");
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  const uint32_t dpi = static_cast<uint32_t>(monitor.scale * 96.f + 0.5f);
+  Check(window.w == xcap::tok::RoundToPx(xcap::tok::kSettingsW, dpi), "设置窗宽 620 DIP");
+
+  bool controlsInside = true;
+  for (int i = 0; i < 5; ++i) {
+    const xcap::Rect control = ParseItemRect(reply, "control" + std::to_string(i));
+    if (control.Empty() || control.x < window.x || control.y < window.y ||
+        control.x + control.w > window.x + window.w ||
+        control.y + control.h > window.y + window.h) {
+      controlsInside = false;
+    }
+  }
+  Check(controlsInside, "五个控件矩形都在窗口内");
+
+  // 开机自启：点开关 → 写 HKCU\Run（带 --minimized）；再点一次 → 删除
+  const xcap::Rect toggle = ParseItemRect(reply, "control1");
+  ClickScreen(toggle.x + toggle.w / 2, toggle.y + toggle.h / 2);
+  SleepMs(600);
+  const std::wstring enabledValue = ReadRunValue(runKey, runValue);
+  std::printf("    注册表值=%s\n", ToNarrow(enabledValue).c_str());
+  Check(enabledValue.find(L"--minimized") != std::wstring::npos,
+        "开关打开后写入 Run 值且带 --minimized");
+  ClickScreen(toggle.x + toggle.w / 2, toggle.y + toggle.h / 2);
+  SleepMs(600);
+  Check(ReadRunValue(runKey, runValue).empty(), "再点一次从注册表移除自启项");
+
+  // 关闭按钮 → 设置窗收起
+  const xcap::Rect close = ParseItemRect(reply, "close");
+  Check(!close.Empty(), "回传关闭按钮矩形");
+  ClickScreen(close.x + close.w / 2, close.y + close.h / 2);
+  SleepMs(500);
+  Check(RectOfClass(app.pid(), L"XCap.Settings").Empty(), "点关闭收起设置窗");
+
+  // 打开截图文件夹：托盘第 3 项 → 资源管理器打开临时目录
+  const std::string trayReply = xcap_e2e::PipeClient::Send("tray");
+  const xcap::Rect openItem = ParseItemRect(trayReply, "item2");
+  ClickScreen(openItem.x + openItem.w / 2, openItem.y + openItem.h / 2);
+  SleepMs(1500);
+  std::wstring folderName = shotsDir.substr(shotsDir.find_last_of(L"\\/") + 1);
+  const bool opened = ExplorerShowsFolder(folderName);
+  std::printf("    资源管理器打开=%s\n", opened ? "1" : "0");
+  Check(opened, "托盘「打开截图文件夹」打开记忆目录");
+
+  xcap_e2e::PipeClient::Send("quit");
+  const int exitCode = app.WaitForExit(4000);
+  Check(exitCode == 0, "收尾：进程正常退出");
+
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", nullptr);
+  ::SetEnvironmentVariableW(L"XCAP_AUTOSTART_KEY", nullptr);
+  ::SetEnvironmentVariableW(L"XCAP_AUTOSTART_VALUE", nullptr);
+  ::RegDeleteTreeW(HKEY_CURRENT_USER, runKey.c_str());
+  ::DeleteFileW(configPath.c_str());
+  ::RemoveDirectoryW(shotsDir.c_str());
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -1156,6 +1322,7 @@ const Scenario kScenarios[] = {
     {L"overlay-invoke", ScenarioOverlayInvoke},
     {L"hotkey-conflict", ScenarioHotkeyConflict},
     {L"tray-menu", ScenarioTrayMenu},
+    {L"settings", ScenarioSettings},
 };
 }  // namespace
 

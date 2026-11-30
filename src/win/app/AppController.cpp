@@ -9,6 +9,7 @@
 #include "infra/ConfigStoreWin.h"
 #include "infra/Log.h"
 #include "infra/PathsWin.h"
+#include "infra/ShellOpen.h"
 #include "output/ImageCodecWic.h"
 #include "output/SaveService.h"
 
@@ -246,10 +247,11 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     conflictDialog_.Hide();
   });
   conflictDialog_.SetOnModify([this]() {
-    // 改键落到设置页：设置窗会先挂起自身热键，录制时可直接试注册新组合
+    // 改键落到设置页：直接进入录制态，用户按一下新组合就能试占（PRD §7.7 / T3.6b）
     SPDLOG_INFO("快捷键冲突：用户选择修改快捷键");
     conflictDialog_.Hide();
     ShowSettings();
+    settingsWindow_.StartRecording();
   });
 
   // 托盘菜单（原型 P06）：右键图标弹出，六项动作在这里分发
@@ -901,8 +903,10 @@ void AppController::ShowTrayMenu() {
     return;
   }
   const RectF workArea = PhysicalToDip(anchor->physicalWork, *anchor);
-  trayMenu_.Show(*anchor, workArea, config_.autoStart);
-  SPDLOG_INFO("弹出托盘菜单 屏={} 自启勾选={}", anchor->id, config_.autoStart);
+  // 勾选态取注册表实际值（用户手改/删除 Run 项后菜单不能骗人）
+  const bool autoStart = autoStart_.IsEnabledFor(executablePath_);
+  trayMenu_.Show(*anchor, workArea, autoStart);
+  SPDLOG_INFO("弹出托盘菜单 屏={} 自启勾选={}", anchor->id, autoStart ? 1 : 0);
 }
 
 void AppController::HandleTrayCommand(TrayCommand command) {
@@ -915,17 +919,34 @@ void AppController::HandleTrayCommand(TrayCommand command) {
       SPDLOG_INFO("托盘菜单选择长截图（采集尚未交付）");
       ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
       return;
-    case TrayCommand::OpenFolder:
-      SPDLOG_INFO("托盘菜单选择打开截图文件夹（T3.5 交付）");
-      ShowToast(ToastKind::Info, L"打开截图文件夹", L"将在下一步提供");
+    case TrayCommand::OpenFolder: {
+      // 成功不打扰用户（资源管理器自己会跳出来）；失败才提示（T3.5b）
+      const OpenFolderResult opened = OpenScreenshotFolder(config_);
+      if (!opened.opened) {
+        ShowToast(ToastKind::Failed, L"打开截图文件夹失败", L"找不到可打开的本地目录");
+      }
       return;
+    }
     case TrayCommand::Settings:
       ShowSettings();
       return;
-    case TrayCommand::ToggleAutoStart:
-      SPDLOG_INFO("托盘菜单切换开机自启（T3.4 交付）");
-      ShowToast(ToastKind::Info, L"开机自启", L"将在下一步提供");
+    case TrayCommand::ToggleAutoStart: {
+      // 托盘项同样直接改注册表（与设置页开关一套逻辑），失败提示并保持原状
+      const bool enabling = !autoStart_.IsEnabledFor(executablePath_);
+      const Result<void> applied =
+          enabling ? autoStart_.Enable(executablePath_) : autoStart_.Disable();
+      if (applied.IsErr()) {
+        SPDLOG_WARN("托盘切换开机自启失败 开启={} 错误码={}", enabling ? 1 : 0,
+                    static_cast<int>(applied.error()));
+        ShowToast(ToastKind::Failed, enabling ? L"开机自启未能开启" : L"开机自启未能关闭",
+                  L"注册表写入被系统拒绝");
+        return;
+      }
+      config_.autoStart = enabling;
+      PersistConfig();
+      SPDLOG_INFO("托盘菜单切换开机自启 {}", enabling ? "开启" : "关闭");
       return;
+    }
     case TrayCommand::Exit:
       Quit();
       return;

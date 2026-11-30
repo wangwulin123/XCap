@@ -26,4 +26,11 @@ std::string ResolveScreenshotDir(std::string_view picturesDir,
 std::string PickSaveDirectory(std::string_view rememberedDir, std::string_view defaultDir,
                               const std::function<bool(const std::string&)>& dirExists);
 
+// 「打开截图文件夹」的目标目录：
+// - 记忆目录安全且存在 → 用它
+// - 记忆目录是 UNC/相对/含 ..（不安全）或不存在 → 视为无记录，用 图片\Screenshots
+// - 图片目录本身不安全 → 返回空串（调用方提示失败，绝不打开网络路径）
+std::string ResolveOpenFolderTarget(std::string_view rememberedDir, std::string_view picturesDir,
+                                    const std::function<bool(const std::string&)>& dirExists);
+
 }  // namespace xcap
