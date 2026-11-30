@@ -1,4 +1,4 @@
-﻿// E2E 驱动：显式场景运行器（不进 ctest，由 scripts/e2e.ps1 调用）
+// E2E 驱动：显式场景运行器（不进 ctest，由 scripts/e2e.ps1 调用）
 //
 // 用法：xcap_e2e --scenario=<名称>|all [--exe=path\to\XCap.exe] [--list]
 // 输出：每条断言一行 [PASS]/[FAIL]，末尾汇总；有失败则进程退出码 1。
@@ -661,9 +661,8 @@ void ScenarioOverlayHover() {
   host.Destroy();
 }
 
-// 内存稳定性轮次：开发调试期用 5 轮（100 轮单场景就要十几秒，改一次代码等太久）；
-// 发版前做完整稳定性回归时把这里改回 100 跑一次即可，断言全部按该常量计算
-constexpr int kLoopIterations = 5;
+// 内存稳定性轮次：默认 5 轮（开发反馈快）；发版前用 --rounds=100 跑完整回归（T4.3a）
+int g_loopIterations = 5;
 
 // 内存稳定性：连续多轮唤起/框选/收起，工作集与 GDI/USER 句柄不得持续增长（T1.10d）
 void ScenarioOverlayLoop() {
@@ -682,7 +681,7 @@ void ScenarioOverlayLoop() {
   DWORD handlesEnd = 0;
   int copied = 0;
 
-  for (int iteration = 0; iteration < kLoopIterations; ++iteration) {
+  for (int iteration = 0; iteration < g_loopIterations; ++iteration) {
     host.Show();
     const xcap::Rect bounds = host.monitors()[firstMonitor].physicalBounds;
     const xcap::Rect selection{bounds.x + 100, bounds.y + 100, 320, 200};
@@ -697,7 +696,7 @@ void ScenarioOverlayLoop() {
     host.SetDimAlpha(0.54f);
     host.Hide();
 
-    if (iteration == 1 || iteration == kLoopIterations - 1) {
+    if (iteration == 1 || iteration == g_loopIterations - 1) {
       PROCESS_MEMORY_COUNTERS_EX counters{};
       counters.cb = sizeof(counters);
       ::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
@@ -724,11 +723,11 @@ void ScenarioOverlayLoop() {
   const long long growth = static_cast<long long>(workingSetEnd) - static_cast<long long>(workingSetStart);
   std::printf("    %d 轮复制会话成功 %d 次；工作集 %lld KB → %lld KB（增长 %lld KB），"
               "GDI %lu→%lu，USER %lu→%lu，句柄 %lu→%lu\n",
-              kLoopIterations, copied, static_cast<long long>(workingSetStart / 1024),
+              g_loopIterations, copied, static_cast<long long>(workingSetStart / 1024),
               static_cast<long long>(workingSetEnd / 1024), growth / 1024, gdiStart, gdiEnd, userStart,
               userEnd, handlesStart, handlesEnd);
   // 剪贴板偶发被占用，允许 1 次失败；完整 100 轮回归时同样按"几乎全成功"判定
-  Check(copied >= kLoopIterations - 1, "复制会话绝大多数成功（剪贴板偶发占用允许少量失败）");
+  Check(copied >= g_loopIterations - 1, "复制会话绝大多数成功（剪贴板偶发占用允许少量失败）");
   Check(growth <= 5LL * 1024 * 1024, "会话后工作集增长 ≤5MB");
   const long long gdiDelta = static_cast<long long>(gdiEnd) - static_cast<long long>(gdiStart);
   const long long userDelta = static_cast<long long>(userEnd) - static_cast<long long>(userStart);
@@ -1547,6 +1546,11 @@ int wmain(int argc, wchar_t** argv) {
       scenario = argument.substr(11);
     } else if (argument.rfind(L"--exe=", 0) == 0) {
       g_exePath = argument.substr(6);
+    } else if (argument.rfind(L"--rounds=", 0) == 0) {
+      g_loopIterations = _wtoi(argument.substr(9).c_str());
+      if (g_loopIterations < 2) {
+        g_loopIterations = 2;
+      }
     } else if (argument == L"--list") {
       for (const Scenario& item : kScenarios) {
         std::printf("%s\n", ToNarrow(item.name).c_str());
