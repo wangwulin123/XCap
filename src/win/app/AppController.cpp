@@ -199,13 +199,33 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   settingsWindow_.SetOnHotkeyRecorded([](const std::wstring& text) {
     SPDLOG_INFO("录制到新快捷键 {}（保存与试注册待 T3.3 接线）", xcap::ToUtf8(text));
   });
-  // 开关与分段：先改内存配置（落盘在 T3.2e，自启读写注册表在 T3.4）
-  settingsWindow_.SetOnAutoStartToggled([this](bool enabled) { config_.autoStart = enabled; });
-  settingsWindow_.SetOnFormatChanged([this](SaveFormat format) { config_.format = format; });
-  settingsWindow_.SetOnSuffixChanged([this](SuffixMode mode) { config_.suffix = mode; });
+  // 开关与分段：改内存配置后立刻落盘（自启的注册表读写在 T3.4）
+  settingsWindow_.SetOnAutoStartToggled([this](bool enabled) {
+    config_.autoStart = enabled;
+    PersistConfig();
+  });
+  settingsWindow_.SetOnFormatChanged([this](SaveFormat format) {
+    config_.format = format;
+    PersistConfig();
+  });
+  settingsWindow_.SetOnSuffixChanged([this](SuffixMode mode) {
+    config_.suffix = mode;
+    PersistConfig();
+  });
   // 前缀：窗口已清洗（非法/空回退默认、截断 20 字符），这里只收最终值
   settingsWindow_.SetOnPrefixCommitted([this](const std::wstring& text) {
     config_.namePrefix = ToUtf8(text);
+    PersistConfig();
+  });
+  // 恢复默认（原型 P07 页脚按钮）：五项回默认并立即保存；自启的注册表撤销在 T3.4
+  settingsWindow_.SetOnResetDefaults([this]() {
+    config_ = ResetConfigToDefaults(config_);  // 保留上次保存目录
+    hotkeyMods_ = kModControl | kModShift;
+    hotkeyVk_ = static_cast<UINT>('A');
+    settingsWindow_.CancelRecording();
+    settingsWindow_.Update(MakeSettingsViewState());
+    PersistConfig();
+    SPDLOG_INFO("设置：已恢复默认并保存");
   });
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
@@ -672,6 +692,18 @@ const MonitorInfo* MonitorUnderCursor(const std::vector<MonitorInfo>& monitors) 
     }
   }
   return &monitors.front();
+}
+
+void AppController::PersistConfig() {
+  const Result<void> saved = SaveConfigToFile(configPath_, config_);
+  if (saved.IsErr()) {
+    SPDLOG_WARN("保存配置失败 路径={} 错误码={}", xcap::ToUtf8(configPath_),
+                static_cast<int>(saved.error()));
+    ShowToast(ToastKind::Failed, L"设置未能保存", L"配置文件写入失败");
+    return;
+  }
+  SPDLOG_INFO("配置已保存 格式={} 前缀={} 后缀={} 自启={}", SaveFormatExtension(config_.format),
+              config_.namePrefix, SuffixModeName(config_.suffix), config_.autoStart ? 1 : 0);
 }
 
 SettingsViewState AppController::MakeSettingsViewState() {

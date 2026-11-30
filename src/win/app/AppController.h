@@ -72,6 +72,8 @@ class AppController {
   void ShowSettings();
   void CloseSettings();
   SettingsViewState MakeSettingsViewState();
+  // 设置改动即时落盘（PRD §7.7「所有修改即时生效并自动保存」）
+  void PersistConfig();
 
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
