@@ -252,6 +252,7 @@ void SettingsWindow::Show(const MonitorInfo& anchorMonitor, const SettingsViewSt
   tipText_.clear();
   prefixInvalid_ = false;
   prefixFocused_ = false;
+  committedPrefix_ = state.prefix;
   SetPrefixEditText(state_.prefix);
   visible_ = true;
   positioned_ = false;
@@ -263,6 +264,7 @@ void SettingsWindow::Show(const MonitorInfo& anchorMonitor, const SettingsViewSt
 
 void SettingsWindow::Update(const SettingsViewState& state) {
   state_ = state;
+  committedPrefix_ = state.prefix;
   if (!visible_) {
     return;
   }
@@ -285,6 +287,9 @@ void SettingsWindow::StartRecording() {
   if (!visible_) {
     return;
   }
+  // 键盘焦点必须在父窗上：前缀 EDIT 有焦点时按什么键都会打进输入框
+  // （真机验收：点过名称前缀后再点快捷键框，组合键录不进去）
+  ::SetFocus(hwnd_);
   recording_ = true;
   pendingVk_ = 0;
   recordHeld_ = HotkeySpec{};
@@ -531,15 +536,17 @@ void SettingsWindow::OnPrefixChanged() {
   ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-// 失焦兜底：清洗非法字符/超长，空则回退「截图」，清掉红框并把最终值交回上层
+// 失焦/关闭时定稿：清洗非法字符/超长，空则回退「截图」，清掉红框；
+// 与已落库值不同才回调上层（输入过程中 state_ 已跟着变，不能拿它当基准）
 void SettingsWindow::CommitPrefixOnBlur() {
   const std::wstring typed = PrefixEditText();
   const std::wstring sanitized = Utf8ToWide(SanitizeNamePrefix(ToUtf8(typed)));
   if (sanitized != typed) {
     SetPrefixEditText(sanitized);
   }
-  const bool changed = sanitized != state_.prefix;
+  const bool changed = sanitized != committedPrefix_;
   state_.prefix = sanitized;
+  committedPrefix_ = sanitized;
   RebuildExample();
   if (prefixInvalid_) {
     prefixInvalid_ = false;
@@ -649,6 +656,11 @@ SettingsWindow::HitResult SettingsWindow::HitTest(int screenX, int screenY) cons
 }
 
 void SettingsWindow::Hide() {
+  // 关闭前把前缀定稿：隐藏窗口不一定会给 EDIT 发 EN_KILLFOCUS，
+  // 用户刚改的名字会丢（真机验收：关闭设置页后前缀回弹成默认值）
+  if (visible_) {
+    CommitPrefixOnBlur();
+  }
   // 先落可见标志再收窗：ShowWindow 会立刻派发 WM_KILLFOCUS，否则会二次收起/重复回调
   visible_ = false;
   closeHover_ = false;
@@ -1114,6 +1126,10 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
       }
       break;
     }
+    case WM_LBUTTONDOWN:
+      // 点父窗任何位置＝离开原生 EDIT：焦点抢回父窗，否则录制的组合键会继续打进输入框
+      ::SetFocus(hwnd_);
+      break;
     case WM_LBUTTONUP: {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
       ::ClientToScreen(hwnd_, &pt);

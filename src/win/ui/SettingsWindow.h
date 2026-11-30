@@ -213,6 +213,7 @@ class SettingsWindow {
   bool prefixInvalid_ = false;
   bool prefixFocused_ = false;
   bool prefixSyncing_ = false;   // 程序回写 EDIT 文本时抑制 EN_CHANGE 联动
+  std::wstring committedPrefix_;  // 已落库的前缀：失焦/关闭时只在这两者不同才回调上层
   int prefixFontPx_ = 0;
   HFONT prefixFont_ = nullptr;
   WNDPROC prefixEditOldProc_ = nullptr;

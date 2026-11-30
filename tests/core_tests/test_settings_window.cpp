@@ -223,32 +223,121 @@ TEST(settings_prefix_edit_validates_and_example_follows) {
   EXPECT_TRUE(window.layout().sections[2].tip.w > 0.f);
   EXPECT_TRUE(window.viewState().prefix == L"照片/");
 
-  // 失焦兜底：非法 → 回退默认「截图」，提示消失，并把最终值交回上层
+  // 失焦兜底：非法 → 回退默认「截图」，提示消失；
+  // 清洗结果与已落库值相同，就不回调上层（避免无意义的写盘）
   std::wstring committed;
-  window.SetOnPrefixCommitted([&committed](const std::wstring& text) { committed = text; });
+  bool commitFired = false;
+  window.SetOnPrefixCommitted([&](const std::wstring& text) {
+    committed = text;
+    commitFired = true;
+  });
   ::SendMessageW(window.hwnd(), WM_COMMAND,
                  MAKEWPARAM(::GetDlgCtrlID(edit), EN_KILLFOCUS), reinterpret_cast<LPARAM>(edit));
   EXPECT_FALSE(window.prefixInvalid());
   EXPECT_TRUE(window.layout().sections[2].tip.w == 0.f);
   EXPECT_TRUE(window.viewState().prefix == L"截图");
-  EXPECT_TRUE(committed == L"截图");
+  EXPECT_FALSE(commitFired);
   ::GetWindowTextW(edit, buffer, 64);
   EXPECT_TRUE(std::wstring(buffer) == L"截图");
   EXPECT_TRUE(window.viewState().example == L"截图_0001.jpg");
+
+  // 真实的改名：失焦时定稿并交回上层落库
+  ::SetWindowTextW(edit, L"");
+  ::SendMessageW(edit, WM_CHAR, L'工', 0);
+  ::SendMessageW(edit, WM_CHAR, L'作', 0);
+  ::SendMessageW(window.hwnd(), WM_COMMAND,
+                 MAKEWPARAM(::GetDlgCtrlID(edit), EN_KILLFOCUS), reinterpret_cast<LPARAM>(edit));
+  EXPECT_TRUE(commitFired);
+  EXPECT_TRUE(committed == L"工作");
+  EXPECT_TRUE(window.viewState().prefix == L"工作");
+  EXPECT_TRUE(window.viewState().example == L"工作_0001.jpg");
 
   // 示例随保存格式与后缀方式实时变化
   const xcap::Rect format = window.ControlRectForTest(1, 1);
   ClickAt(window, format.x + format.w / 4, CenterY(format));  // JPG → PNG
   EXPECT_TRUE(window.viewState().format == xcap::SaveFormat::Png);
-  EXPECT_TRUE(window.viewState().example == L"截图_0001.png");
+  EXPECT_TRUE(window.viewState().example == L"工作_0001.png");
   const xcap::Rect suffix = window.ControlRectForTest(2, 1);
   ClickAt(window, suffix.x + suffix.w / 4, CenterY(suffix));  // 数字自增 → 日期
   const std::wstring dated = window.viewState().example;
-  EXPECT_TRUE(dated.rfind(L"截图_", 0) == 0);
+  EXPECT_TRUE(dated.rfind(L"工作_", 0) == 0);
   EXPECT_TRUE(dated.size() == 2 + 1 + 15 + 4);  // 前缀_ + 20261129_173512 + .png
   EXPECT_TRUE(dated.substr(dated.size() - 4) == L".png");
   ClickAt(window, suffix.x + suffix.w * 3 / 4, CenterY(suffix));  // 切回数字自增
-  EXPECT_TRUE(window.viewState().example == L"截图_0001.png");
+  EXPECT_TRUE(window.viewState().example == L"工作_0001.png");
+
+  window.Hide();
+}
+
+// 关闭设置窗时也要定稿：Hide 不换焦点，EDIT 收不到 EN_KILLFOCUS（真机验收：改完前缀直接
+// 关闭窗口，重开回弹成默认值），所以由 Hide 自己提交一次
+TEST(settings_prefix_commits_when_window_hides) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());
+
+  HWND edit = window.prefixEditForTest();
+  ASSERT_TRUE(edit != nullptr);
+  std::wstring committed;
+  int commitCount = 0;
+  window.SetOnPrefixCommitted([&](const std::wstring& text) {
+    committed = text;
+    ++commitCount;
+  });
+
+  ::SetWindowTextW(edit, L"");
+  ::SendMessageW(edit, WM_CHAR, L'工', 0);
+  ::SendMessageW(edit, WM_CHAR, L'作', 0);
+  EXPECT_TRUE(commitCount == 0);  // 输入过程中不落库
+  EXPECT_TRUE(window.viewState().prefix == L"工作");
+
+  window.Hide();
+  EXPECT_TRUE(commitCount == 1);
+  EXPECT_TRUE(committed == L"工作");
+  EXPECT_TRUE(window.viewState().prefix == L"工作");
+  EXPECT_TRUE(window.viewState().example == L"工作_0001.jpg");
+
+  // 用落库值重开：输入框不回弹默认值
+  xcap::SettingsViewState next = window.viewState();
+  window.Show(monitor, next);
+  wchar_t buffer[64]{};
+  ::GetWindowTextW(window.prefixEditForTest(), buffer, 64);
+  EXPECT_TRUE(std::wstring(buffer) == L"工作");
+  // 未改动直接关闭：不重复回调
+  window.Hide();
+  EXPECT_TRUE(commitCount == 1);
+  EXPECT_TRUE(committed == L"工作");
+}
+
+// 焦点抢回：点过名称前缀输入框后再点快捷键框，键盘焦点必须回到父窗，
+// 否则组合键继续打进 EDIT，录制什么都收不到（真机验收）
+TEST(settings_hotkey_recording_takes_focus_from_prefix_edit) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());
+
+  HWND edit = window.prefixEditForTest();
+  ASSERT_TRUE(edit != nullptr);
+  ::SetFocus(edit);
+  ASSERT_TRUE(::GetFocus() == edit);
+
+  // 点父窗任意位置：焦点离开 EDIT
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+  EXPECT_TRUE(::GetFocus() == window.hwnd());
+
+  // 再点快捷键框：进入录制且焦点在父窗（组合键才收得到）
+  ::SetFocus(edit);
+  ASSERT_TRUE(::GetFocus() == edit);
+  const xcap::Rect field = window.ControlRectForTest(0, 0);
+  ClickAt(window, CenterX(field), CenterY(field));
+  EXPECT_TRUE(window.IsRecording());
+  EXPECT_TRUE(::GetFocus() == window.hwnd());
 
   window.Hide();
 }
