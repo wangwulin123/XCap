@@ -31,6 +31,9 @@ ToastLayout SolveToastLayout(const RectF& workAreaDip, float toastWidthDip, floa
 
 class Toast {
  public:
+  // 可注入时钟：默认 GetTickCount64，测试里换成假时钟驱动 3s 计时
+  using Clock = std::function<ULONGLONG()>;
+
   Toast() = default;
   ~Toast();
 
@@ -44,6 +47,12 @@ class Toast {
   void Hide();
   bool IsVisible() const { return visible_; }
   HWND hwnd() const { return hwnd_; }
+
+  // 由外部（消息循环/定时器/测试）驱动：到点自动消失，否则按剩余时间重绘进度条
+  void Update();
+  // 剩余时间比例：1 = 刚开始，0 = 已到点（未显示时为 0）
+  float ProgressRatio() const;
+  void SetClockForTest(Clock clock) { clock_ = std::move(clock); }
 
   ToastKind kind() const { return kind_; }
   tok::Color iconColor() const;
@@ -63,10 +72,13 @@ class Toast {
   void EnsureSurface();
   void Paint();
   void ReleaseSurface();
+  ULONGLONG Now() const;
 
   HWND hwnd_ = nullptr;
   HINSTANCE instance_ = nullptr;
   D2DRenderer* renderer_ = nullptr;
+  Clock clock_;
+  ULONGLONG shownAtMs_ = 0;
   ToastKind kind_ = ToastKind::Success;
   std::wstring title_;
   std::wstring subtitle_;
@@ -77,7 +89,6 @@ class Toast {
   float widthDip_ = 0.f;
   float heightDip_ = 0.f;
   int subtitleLines_ = 0;
-  float progressRatio_ = 1.f;
 
   HDC memoryDc_ = nullptr;
   HBITMAP bitmap_ = nullptr;

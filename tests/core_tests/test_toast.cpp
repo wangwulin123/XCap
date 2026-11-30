@@ -133,3 +133,105 @@ TEST(toast_hide_makes_window_invisible) {
   EXPECT_FALSE(toast.IsVisible());
   EXPECT_TRUE(!::IsWindowVisible(toast.hwnd()));
 }
+
+TEST(toast_stays_visible_until_duration_elapsed) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+
+  ULONGLONG now = 1000;
+  xcap::Toast toast;
+  ASSERT_TRUE(toast.Create(::GetModuleHandleW(nullptr), &renderer));
+  toast.SetClockForTest([&now]() { return now; });
+
+  toast.Show(xcap::EnumerateMonitors().front(), ToastKind::Success, L"已复制", L"1920 × 1080");
+
+  now += 2999;  // 差 1ms 未到点
+  toast.Update();
+  EXPECT_TRUE(toast.IsVisible());
+  EXPECT_TRUE(::IsWindowVisible(toast.hwnd()) != FALSE);
+
+  now += 1;  // 正好 3000ms
+  toast.Update();
+  EXPECT_FALSE(toast.IsVisible());
+  EXPECT_TRUE(!::IsWindowVisible(toast.hwnd()));
+}
+
+TEST(toast_hover_does_not_pause_countdown) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+
+  ULONGLONG now = 0;
+  xcap::Toast toast;
+  ASSERT_TRUE(toast.Create(::GetModuleHandleW(nullptr), &renderer));
+  toast.SetClockForTest([&now]() { return now; });
+  toast.Show(xcap::EnumerateMonitors().front(), ToastKind::Failed, L"复制失败", L"剪贴板被占用");
+
+  // 纯通知：鼠标移入不移入都不影响计时
+  ::SendMessageW(toast.hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
+  ::SendMessageW(toast.hwnd(), WM_MOUSEHOVER, 0, MAKELPARAM(10, 10));
+  now += xcap::tok::kToastDurationMs - 1;
+  toast.Update();
+  EXPECT_TRUE(toast.IsVisible());
+
+  now += 1;
+  toast.Update();
+  EXPECT_FALSE(toast.IsVisible());
+}
+
+TEST(toast_new_show_replaces_previous) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+
+  ULONGLONG now = 0;
+  xcap::Toast toast;
+  ASSERT_TRUE(toast.Create(::GetModuleHandleW(nullptr), &renderer));
+  toast.SetClockForTest([&now]() { return now; });
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+
+  toast.Show(monitor, ToastKind::Success, L"已复制", L"1920 × 1080");
+  const HWND first = toast.hwnd();
+  now += 2000;
+  toast.Update();
+  EXPECT_TRUE(toast.ProgressRatio() < 0.5f);
+
+  // 第二条提示替换第一条：只保留最新文案，并重新计时
+  toast.Show(monitor, ToastKind::Failed, L"保存失败", L"D:\\Pictures 不可写");
+  EXPECT_EQ(first, toast.hwnd());  // 只有一条提示窗
+  EXPECT_TRUE(toast.title() == L"保存失败");
+  EXPECT_TRUE(toast.subtitle() == L"D:\\Pictures 不可写");
+  EXPECT_TRUE(toast.kind() == ToastKind::Failed);
+  EXPECT_NEAR(1.0, toast.ProgressRatio(), 0.001);
+
+  now += 2999;  // 重新计时后仍是完整的 3s
+  toast.Update();
+  EXPECT_TRUE(toast.IsVisible());
+
+  now += 1;
+  toast.Update();
+  EXPECT_FALSE(toast.IsVisible());
+}
+
+TEST(toast_progress_shrinks_with_elapsed_time) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+
+  ULONGLONG now = 500;
+  xcap::Toast toast;
+  ASSERT_TRUE(toast.Create(::GetModuleHandleW(nullptr), &renderer));
+  toast.SetClockForTest([&now]() { return now; });
+  toast.Show(xcap::EnumerateMonitors().front(), ToastKind::Success, L"已复制", L"1920 × 1080");
+  EXPECT_NEAR(1.0, toast.ProgressRatio(), 0.001);
+
+  now += 1500;  // 走过一半
+  toast.Update();
+  EXPECT_NEAR(0.5, toast.ProgressRatio(), 0.01);
+
+  now += 1000;  // 走过 2500/3000
+  toast.Update();
+  EXPECT_NEAR(1.0 / 6.0, toast.ProgressRatio(), 0.01);
+
+  now += 500;
+  toast.Update();
+  EXPECT_NEAR(0.0, toast.ProgressRatio(), 0.001);
+  EXPECT_FALSE(toast.IsVisible());
+}

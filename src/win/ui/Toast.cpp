@@ -194,7 +194,7 @@ void Toast::Paint() {
 
     // 底部进度条（原型为蓝渐变，先用品牌蓝实色近似）
     const float barHeight = tok::kToastProgressH * scale;
-    renderer_->FillRect(0.f, height - barHeight, width * progressRatio_, barHeight, tok::kAccent);
+    renderer_->FillRect(0.f, height - barHeight, width * ProgressRatio(), barHeight, tok::kAccent);
 
     renderer_->EndFrame();
   }
@@ -209,6 +209,32 @@ void Toast::Paint() {
   ::ReleaseDC(nullptr, screenDc);
 }
 
+ULONGLONG Toast::Now() const {
+  return clock_ ? clock_() : ::GetTickCount64();
+}
+
+float Toast::ProgressRatio() const {
+  if (!visible_) {
+    return 0.f;
+  }
+  const ULONGLONG elapsed = Now() - shownAtMs_;
+  if (elapsed >= static_cast<ULONGLONG>(tok::kToastDurationMs)) {
+    return 0.f;
+  }
+  return 1.f - static_cast<float>(elapsed) / static_cast<float>(tok::kToastDurationMs);
+}
+
+void Toast::Update() {
+  if (!visible_) {
+    return;
+  }
+  if (Now() - shownAtMs_ >= static_cast<ULONGLONG>(tok::kToastDurationMs)) {
+    Hide();
+    return;
+  }
+  Paint();  // 进度条按剩余时间缩短
+}
+
 void Toast::Show(const MonitorInfo& monitor, ToastKind kind, const std::wstring& title,
                  const std::wstring& subtitle) {
   if (hwnd_ == nullptr) {
@@ -218,8 +244,9 @@ void Toast::Show(const MonitorInfo& monitor, ToastKind kind, const std::wstring&
   kind_ = kind;
   title_ = title;
   subtitle_ = subtitle;
-  progressRatio_ = 1.f;
   workAreaDip_ = PhysicalToDip(monitor_.physicalWork, monitor_);
+  // 后到的提示直接替换前一条，并重新计时（无排队、无按钮）
+  shownAtMs_ = Now();
 
   MeasureContent();
   const ToastLayout layout = SolveToastLayout(workAreaDip_, widthDip_, heightDip_);
