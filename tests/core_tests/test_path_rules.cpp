@@ -87,3 +87,19 @@ TEST(open_folder_normalizes_trailing_separator_and_rejects_unsafe_pictures) {
   EXPECT_EQ(std::string(""), xcap::ResolveOpenFolderTarget("", "\\\\evil\\share", existsAlways));
   EXPECT_EQ(std::string(""), xcap::ResolveOpenFolderTarget("", "", existsAlways));
 }
+
+// T3.5c 零联网：配置被写成网络路径（哪怕共享当前可访问）也只能落到本地目录
+TEST(open_folder_never_targets_network_share_from_config) {
+  const std::string pictures = "C:\\Users\\张三\\Pictures";
+  const std::string expected = pictures + "\\Screenshots";
+  // 故意让"存在性"永远为真：模拟共享可达，解析也不该选它
+  const auto reachable = [](const std::string&) { return true; };
+  const char* hostile[] = {"\\\\evil\\share\\xcap", "\\\\10.0.0.5\\d$", "\\\\?\\UNC\\evil\\share",
+                           "//evil/share"};
+  for (const char* path : hostile) {
+    const std::string target = xcap::ResolveOpenFolderTarget(path, pictures, reachable);
+    EXPECT_EQ(expected, target);
+    EXPECT_TRUE(target.rfind("\\\\", 0) != 0);
+    EXPECT_TRUE(target.rfind("//", 0) != 0);
+  }
+}
