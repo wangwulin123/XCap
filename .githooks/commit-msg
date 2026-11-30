@@ -28,6 +28,15 @@ sed '1s/^\xEF\xBB\xBF//' "$msg_file" > "$clean_msg" || fail "无法读取提交�
 subject=$(sed -n '1p' "$clean_msg" | tr -d '\r')
 [ -n "$subject" ] || fail "首行为空，请按模板写「类型: 简述」"
 
+# 合并提交有独立约定（实施计划 §3.4）：`合并 <父任务ID>：<简述>`，不套用四节正文
+git_dir=$(git rev-parse --git-dir 2>/dev/null)
+if [ -n "$git_dir" ] && [ -f "$git_dir/MERGE_HEAD" ]; then
+  case "$subject" in
+    "合并 "*) exit 0 ;;
+    *) fail "合并提交首行须为「合并 <父任务ID>：<简述>」；当前为：$subject" ;;
+  esac
+fi
+
 case "$subject" in
   "需求: "*) ;;
   "修复: "*) ;;
