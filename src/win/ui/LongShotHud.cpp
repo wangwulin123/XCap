@@ -82,7 +82,7 @@ void RegisterIfNeeded(const wchar_t* cls, WNDPROC proc) {
 // GuideCard
 // ---------------------------------------------------------------------------
 
-const wchar_t* GuideCard::Title() { return L"滚动鼠标滚轮，向下拼长图"; }
+const wchar_t* GuideCard::Title() { return L"滚动鼠标滚轮，向下拼接长图"; }
 const wchar_t* GuideCard::Subtitle() { return L"内容会实时追加到预览，无需按住任何按键"; }
 
 GuideCard::~GuideCard() {
@@ -160,7 +160,8 @@ void GuideCard::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysic
     renderer_->DrawText(Subtitle(), 0.f, y, w, subH, subFont,
                         tok::kGlassText.WithAlpha(0.58f), 1);
     y += subH + tok::Scale(4.f, dpi);
-    DrawIcon(*renderer_, IconId::Confirm, cx - arrow * 0.35f, y, arrow * 0.7f, tok::kPillDot);
+    // 原型 .lg-arrow：16×16 向下的 chevron，颜色 #7AA6FF
+    DrawIcon(*renderer_, IconId::ChevronDown, cx - arrow / 2.f, y, arrow, tok::kAccentSoft);
     renderer_->EndFrame();
   }
   ::ShowWindow(hwnd_, SW_SHOWNOACTIVATE);

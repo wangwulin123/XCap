@@ -136,7 +136,8 @@ TEST(icons_render_non_empty_inside_24_grid) {
     EXPECT_TRUE(box.y1 <= 6 + 24 + 2);
     // 非空且不是退化成一两个像素：图标本身要有实际体量
     EXPECT_TRUE(box.W() >= 10);
-    EXPECT_TRUE(box.H() >= 10);
+    // 向下 chevron 在 24 网格里只有 6 高（原型引导卡箭头），是扁宽字形
+    EXPECT_TRUE(box.H() >= (id == xcap::IconId::ChevronDown ? 7 : 10));
   }
 }
 
@@ -163,8 +164,13 @@ TEST(icons_render_at_18_and_24) {
   }
 }
 
-TEST(icon_unknown_name_does_not_draw) {
-  EXPECT_TRUE(xcap::IconFromName(L"没有这个图标") == xcap::IconId::Unknown);
+TEST(icon_chevron_down_for_guide_card) {
+  // 引导卡底部是向下的 chevron（原型 L1107），不是确认勾
+  EXPECT_TRUE(xcap::IconFromName(L"chevron-down") == xcap::IconId::ChevronDown);
+  EXPECT_TRUE(xcap::IconIdAt(xcap::kIconCount - 1) == xcap::IconId::ChevronDown);
+}
+
+TEST(icon_unknown_name_does_not_draw) {  EXPECT_TRUE(xcap::IconFromName(L"没有这个图标") == xcap::IconId::Unknown);
   EXPECT_TRUE(xcap::IconIdAt(-1) == xcap::IconId::Unknown);
   EXPECT_TRUE(xcap::IconIdAt(xcap::kIconCount) == xcap::IconId::Unknown);
 

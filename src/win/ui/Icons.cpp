@@ -270,6 +270,14 @@ void BuildBrandMark(Pen& pen) {
   pen.End();
 }
 
+// 向下 chevron（长截图引导卡底部箭头）：原型 L1107，stroke-width 2
+void BuildChevronDown(Pen& pen) {
+  pen.Begin(6.f, 9.f);
+  pen.LineTo(12.f, 15.f);
+  pen.LineTo(18.f, 9.f);
+  pen.End();
+}
+
 struct IconShape {
   void (*build)(Pen&);
   float strokeWidth;  // 24 网格下的描边宽度（原型 stroke-width）
@@ -290,11 +298,12 @@ constexpr IconShape kShapes[kIconCount + 1] = {
     {&BuildExit, 1.75f},        // Exit
     {&BuildCheck, 2.4f},        // Check
     {&BuildBrandMark, 2.6f},    // BrandMark
+    {&BuildChevronDown, 2.f},   // ChevronDown
 };
 
 constexpr const wchar_t* kNames[kIconCount + 1] = {
     L"unknown", L"capture",    L"longshot", L"save",     L"cancel",  L"confirm", L"to-normal",
-    L"folder",  L"settings",   L"autostart", L"exit",    L"check",   L"brand"};
+    L"folder",  L"settings",   L"autostart", L"exit",    L"check",   L"brand",   L"chevron-down"};
 
 int IndexOf(IconId id) {
   const int index = static_cast<int>(id);

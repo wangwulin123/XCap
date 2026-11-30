@@ -29,9 +29,10 @@ enum class IconId {
   Exit,      // 门 + 右箭头：托盘菜单「退出」，原型 L1170
   Check,     // ✓ 粗描边：菜单勾选标记，原型 L1191
   BrandMark, // 双折角标记：菜单头部应用图标，原型 L1138
+  ChevronDown, // 向下 chevron：长截图引导卡底部提示，原型 L1107
 };
 
-inline constexpr int kIconCount = 12;
+inline constexpr int kIconCount = 13;
 
 // 按序号取图标（0..kIconCount-1）；越界返回 Unknown，供测试穷举
 IconId IconIdAt(int index);

@@ -24,7 +24,7 @@ TEST(guide_card_centers_on_capture_area) {
   EXPECT_TRUE(rect.x >= area.x && rect.x + rect.w <= area.x + area.w);
   EXPECT_TRUE(rect.y >= area.y && rect.y + rect.h <= area.y + area.h);
   // 文案逐字对齐原型
-  EXPECT_TRUE(std::wstring(xcap::GuideCard::Title()) == L"滚动鼠标滚轮，向下拼长图");
+  EXPECT_TRUE(std::wstring(xcap::GuideCard::Title()) == L"滚动鼠标滚轮，向下拼接长图");
   EXPECT_TRUE(std::wstring(xcap::GuideCard::Subtitle()) == L"内容会实时追加到预览，无需按住任何按键");
   card.Hide();
   EXPECT_FALSE(card.IsVisible());
