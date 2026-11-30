@@ -9,6 +9,9 @@ namespace {
 double RectRight(const RectD& r) { return r.x + r.w; }
 double RectBottom(const RectD& r) { return r.y + r.h; }
 
+// 尺寸标签贴顶时改画在选区内部：距选区上边 8（原型 L1689 的 rect.y + 8 内缩值）
+constexpr double kSizeTagInsideGap = tok::kPreviewSafe;
+
 double Clamp(double value, double lo, double hi) {
   return value < lo ? lo : (value > hi ? hi : value);
 }
@@ -72,6 +75,22 @@ LayoutOutput Solve(const LayoutInput& in) {
   }
 
   out.decisionPos = PointD{left, top};
+
+  // ---------------- 尺寸标签（原型 L1681-L1692 + P11 L1467）----------------
+  const double tagW = in.sizeTag.w > 0.0 ? in.sizeTag.w : 0.0;
+  const double tagH = tok::kSizeTagH;
+  double tagX = in.sel.x;
+  double tagY = in.sel.y - tok::kSizeTagGap - tagH;
+  if (in.selectionIsFullScreen) {
+    // 整屏选中：移入内部并左移 76，避开左上桌面图标（原型 L1688）
+    tagX = in.sel.x + tok::kSizeTagInsideShift;
+    tagY = in.sel.y + tok::kDecisionInset;
+  } else if (tagY < workT) {
+    // 贴顶：改画在选区内部上方（原型 L1689）
+    tagY = in.sel.y + kSizeTagInsideGap;
+  }
+  out.sizeTagPos = PointD{FitStart(tagX, workL, workR, tagW), FitStart(tagY, workT, workB, tagH)};
+
   return out;
 }
 
