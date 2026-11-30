@@ -66,8 +66,8 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 }
 
 bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLine) {
-  (void)commandLine;
   instance_ = instance != nullptr ? instance : ::GetModuleHandleW(nullptr);
+  testMode_ = commandLine.find(L"--test-mode") != std::wstring::npos;
   if (!RegisterWindowClass()) {
     return false;
   }
@@ -86,10 +86,31 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     hotkey_.SetOnPressed([this]() { overlay_.Show(); });
     hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
   }
+
+  // 测试模式才开启控制通道：正常使用时不监听任何 IPC
+  if (testMode_) {
+    testChannel_.Start([this](const std::string& command) { return HandleTestCommand(command); });
+  }
   return true;
 }
 
+std::string AppController::HandleTestCommand(const std::string& command) {
+  if (command == "ping") {
+    return "pong\n";
+  }
+  if (command == "state") {
+    // T0.7 阶段只有"待机 / 占位遮罩可见"两种状态，T1.10 接入真实状态机
+    return std::string("state=") + (overlay_.IsVisible() ? "Overlay" : "Idle") + "\n";
+  }
+  if (command == "quit") {
+    Quit();
+    return "ok\n";
+  }
+  return "unknown\n";
+}
+
 void AppController::DestroyMessageWindow() {
+  testChannel_.Stop();
   hotkey_.Unregister();
   tray_.Destroy();
   if (messageWindow_ != nullptr) {
