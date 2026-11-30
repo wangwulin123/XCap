@@ -121,3 +121,69 @@ TEST(session_event_names_are_stable) {
             std::string(xcap::SessionEventName(SessionEvent::PrimaryDown)));
   EXPECT_EQ(std::string("Cancel"), std::string(xcap::SessionEventName(SessionEvent::Cancel)));
 }
+
+TEST(session_key_gating_covers_all_states) {
+  using xcap::SessionKey;
+  const SessionState all[] = {SessionState::Idle,     SessionState::Overlay,
+                              SessionState::HoverSelect, SessionState::Selecting,
+                              SessionState::Decision, SessionState::ScrollSelect,
+                              SessionState::CapLong,  SessionState::Scrolling};
+
+  for (const SessionState state : all) {
+    // Enter 只在决策/长截图三态有效
+    const bool enterExpected = state == SessionState::Decision || state == SessionState::CapLong ||
+                               state == SessionState::Scrolling;
+    EXPECT_EQ(enterExpected, xcap::KeyAllowed(state, SessionKey::Enter));
+    // Esc / 右键：除待机外都有效
+    const bool cancelExpected = state != SessionState::Idle;
+    EXPECT_EQ(cancelExpected, xcap::KeyAllowed(state, SessionKey::Esc));
+    EXPECT_EQ(cancelExpected, xcap::KeyAllowed(state, SessionKey::RightClick));
+    // Ctrl+S 只在决策态有效（保存）
+    EXPECT_EQ(state == SessionState::Decision, xcap::KeyAllowed(state, SessionKey::CtrlS));
+  }
+}
+
+TEST(session_controller_gates_keys_by_state) {
+  using xcap::SessionKey;
+  SessionController controller;
+  controller.Dispatch(SessionEvent::Activate);  // Overlay
+
+  // Overlay 下 Enter 不改状态
+  EXPECT_FALSE(controller.DispatchKey(SessionKey::Enter));
+  EXPECT_TRUE(controller.state() == SessionState::Overlay);
+
+  controller.Dispatch(SessionEvent::HoverMove);
+  controller.Dispatch(SessionEvent::PrimaryDown);  // Selecting
+  EXPECT_FALSE(controller.DispatchKey(SessionKey::Enter));
+  EXPECT_TRUE(controller.state() == SessionState::Selecting);
+
+  controller.Dispatch(SessionEvent::PrimaryUpLarge);  // Decision
+  EXPECT_TRUE(controller.DispatchKey(SessionKey::Enter));
+  EXPECT_TRUE(controller.state() == SessionState::Idle);
+}
+
+TEST(session_ctrl_s_saves_without_leaving_decision) {
+  SessionController controller;
+  controller.Dispatch(SessionEvent::Activate);
+  controller.Dispatch(SessionEvent::PrimaryDown);
+  controller.Dispatch(SessionEvent::PrimaryUpLarge);
+  ASSERT_TRUE(controller.state() == SessionState::Decision);
+
+  // 保存不结束会话：仍然停在决策态，可继续复制或进长截图
+  EXPECT_TRUE(controller.DispatchKey(xcap::SessionKey::CtrlS));
+  EXPECT_TRUE(controller.state() == SessionState::Decision);
+
+  // 待机下 Ctrl+S 无效
+  controller.Dispatch(SessionEvent::Cancel);
+  EXPECT_TRUE(controller.state() == SessionState::Idle);
+  EXPECT_FALSE(controller.DispatchKey(xcap::SessionKey::CtrlS));
+}
+
+TEST(session_right_click_cancels_any_active_state) {
+  SessionController controller;
+  controller.Dispatch(SessionEvent::Activate);  // Overlay
+  EXPECT_TRUE(controller.DispatchKey(xcap::SessionKey::RightClick));
+  EXPECT_TRUE(controller.state() == SessionState::Idle);
+  // 待机下右键无效
+  EXPECT_FALSE(controller.DispatchKey(xcap::SessionKey::RightClick));
+}
