@@ -75,6 +75,8 @@ if(XCAP_E2E_ENABLED)
     add_executable(xcap_e2e ${XCAP_E2E_SOURCES})
     target_include_directories(xcap_e2e PRIVATE "${XCAP_TESTS}" "${XCAP_SRC}/win")
     target_link_libraries(xcap_e2e PRIVATE xcap_win)
+    # 内存稳定性场景要读工作集（GetProcessMemoryInfo）
+    target_link_libraries(xcap_e2e PRIVATE psapi)
     target_link_libraries(xcap_e2e PRIVATE xcap_warnings_win)
   endif()
 endif()

@@ -4,6 +4,8 @@
 // 输出：每条断言一行 [PASS]/[FAIL]，末尾汇总；有失败则进程退出码 1。
 #include <windows.h>
 
+#include <psapi.h>
+
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -506,6 +508,68 @@ void ScenarioOverlayHover() {
   host.Destroy();
 }
 
+// 内存稳定性：连续 100 次唤起/框选/收起，工作集与 GDI/USER 句柄不得持续增长（T1.10d）
+void ScenarioOverlayLoop() {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+
+  const size_t firstMonitor = 0;
+  size_t workingSetStart = 0;
+  size_t workingSetEnd = 0;
+  DWORD gdiStart = 0;
+  DWORD gdiEnd = 0;
+  DWORD userStart = 0;
+  DWORD userEnd = 0;
+  DWORD handlesStart = 0;
+  DWORD handlesEnd = 0;
+
+  for (int iteration = 0; iteration < 100; ++iteration) {
+    host.Show();
+    const xcap::Rect bounds = host.monitors()[firstMonitor].physicalBounds;
+    host.SetSelection(xcap::Rect{bounds.x + 100, bounds.y + 100, 320, 200});
+    host.SetDimAlpha(0.62f);
+    host.SetSelection(xcap::Rect{});
+    host.SetDimAlpha(0.54f);
+    host.Hide();
+
+    if (iteration == 1 || iteration == 99) {
+      PROCESS_MEMORY_COUNTERS_EX counters{};
+      counters.cb = sizeof(counters);
+      ::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                             sizeof(counters));
+      const size_t workingSet = static_cast<size_t>(counters.WorkingSetSize);
+      const DWORD gdi = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
+      const DWORD user = ::GetGuiResources(::GetCurrentProcess(), GR_USEROBJECTS);
+      DWORD handles = 0;
+      ::GetProcessHandleCount(::GetCurrentProcess(), &handles);
+      if (iteration == 1) {
+        workingSetStart = workingSet;
+        gdiStart = gdi;
+        userStart = user;
+        handlesStart = handles;
+      } else {
+        workingSetEnd = workingSet;
+        gdiEnd = gdi;
+        userEnd = user;
+        handlesEnd = handles;
+      }
+    }
+  }
+
+  const long long growth = static_cast<long long>(workingSetEnd) - static_cast<long long>(workingSetStart);
+  std::printf("    工作集 %lld KB → %lld KB（增长 %lld KB），GDI %lu→%lu，USER %lu→%lu，句柄 %lu→%lu\n",
+              static_cast<long long>(workingSetStart / 1024), static_cast<long long>(workingSetEnd / 1024),
+              growth / 1024, gdiStart, gdiEnd, userStart, userEnd, handlesStart, handlesEnd);
+  Check(growth <= 5LL * 1024 * 1024, "100 次会话后工作集增长 ≤5MB");
+  const long long gdiDelta = static_cast<long long>(gdiEnd) - static_cast<long long>(gdiStart);
+  const long long userDelta = static_cast<long long>(userEnd) - static_cast<long long>(userStart);
+  const long long handleDelta = static_cast<long long>(handlesEnd) - static_cast<long long>(handlesStart);
+  Check(gdiDelta <= 50 && userDelta <= 50 && handleDelta <= 50, "句柄波动 ≤50");
+
+  host.Destroy();
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -514,6 +578,7 @@ const Scenario kScenarios[] = {
     {L"overlay-dim", ScenarioOverlayDim},
     {L"overlay-chrome", ScenarioOverlayChrome},
     {L"overlay-hover", ScenarioOverlayHover},
+    {L"overlay-loop", ScenarioOverlayLoop},
 };
 }  // namespace
 
