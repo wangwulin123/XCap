@@ -146,6 +146,12 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
       session_.Dispatch(SessionEvent::HoverMove);
     }
   });
+  // 决策态下拖动选区：决策条按新选区重新摆位（回到布局锚点后跟随移动）
+  overlayHost_.SetOnSelectionChanged([this](const Rect& selection) {
+    if (session_.state() == SessionState::Decision && !selection.Empty()) {
+      ShowDecisionBar();
+    }
+  });
   overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
     // 决策态下遮罩不接收指针事件（验收问题 6）：既不能重新框选，也不能把选区清掉退回悬停
     if (session_.state() == SessionState::Decision) {
@@ -339,7 +345,10 @@ void AppController::ShowDecisionBar() {
   if (selection.Empty() || anchor == nullptr) {
     return;
   }
-  SPDLOG_INFO("进入决策态 选区=({},{},{}x{})", selection.x, selection.y, selection.w, selection.h);
+  // 决策态拖动选区时这里会被逐次调用，只在首次进入决策态记一行
+  if (!decisionBar_.IsVisible()) {
+    SPDLOG_INFO("进入决策态 选区=({},{},{}x{})", selection.x, selection.y, selection.w, selection.h);
+  }
   decisionBar_.Show(*anchor, selection,
                     std::to_wstring(selection.w) + L" × " + std::to_wstring(selection.h));
 }

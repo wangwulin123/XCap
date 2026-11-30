@@ -167,6 +167,11 @@ void DecisionBar::Show(const MonitorInfo& anchorMonitor, const Rect& selectionPh
   }
   monitor_ = anchorMonitor;
   scale_ = monitor_.scale > 0.f ? monitor_.scale : 1.f;
+  // 重新摆位（选区移动/重进决策态）时取消"用户拖走"的偏移，让决策条回到布局锚点
+  dragging_ = false;
+  if (hwnd_ != nullptr && ::GetCapture() == hwnd_) {
+    ::ReleaseCapture();
+  }
   MeasureContent(sizeText);
 
   // 摆位交给布局仲裁：下方 8 → 上方 8 → 选区内右下内缩 10
@@ -402,7 +407,11 @@ Rect DecisionBar::BubbleRectForTest(int index) const {
 }
 
 void DecisionBar::Hide() {
+  dragging_ = false;
   if (hwnd_ != nullptr) {
+    if (::GetCapture() == hwnd_) {
+      ::ReleaseCapture();
+    }
     ::ShowWindow(hwnd_, SW_HIDE);
   }
   visible_ = false;
@@ -436,7 +445,36 @@ LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
       }
       return HTCLIENT;
     }
+    case WM_LBUTTONDOWN: {
+      // 非按钮区按下＝准备拖动决策条（验收问题 8）；按钮区交给 LBUTTONUP 的命中判定
+      POINT downPoint{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      ::ClientToScreen(window, &downPoint);
+      if (HitTest(Point{downPoint.x, downPoint.y}) < 0) {
+        dragging_ = true;
+        dragOrigin_ = downPoint;
+        dragOriginCard_ = cardRect_;
+        dragOriginWindow_ = windowRect_;
+        ::SetCapture(window);
+      }
+      return 0;
+    }
     case WM_MOUSEMOVE: {
+      if (dragging_) {
+        POINT movePoint{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+        ::ClientToScreen(window, &movePoint);
+        int dx = movePoint.x - dragOrigin_.x;
+        int dy = movePoint.y - dragOrigin_.y;
+        // 夹在锚定屏内：拖出屏幕外就再也抓不回来了
+        const Rect& bounds = monitor_.physicalBounds;
+        dx = std::clamp(dx, bounds.x - dragOriginCard_.x, bounds.Right() - dragOriginCard_.Right());
+        dy = std::clamp(dy, bounds.y - dragOriginCard_.y, bounds.Bottom() - dragOriginCard_.Bottom());
+        cardRect_ = Rect{dragOriginCard_.x + dx, dragOriginCard_.y + dy, dragOriginCard_.w,
+                         dragOriginCard_.h};
+        windowRect_ = Rect{dragOriginWindow_.x + dx, dragOriginWindow_.y + dy,
+                           dragOriginWindow_.w, dragOriginWindow_.h};
+        Paint();
+        return 0;
+      }
       // 首次进入窗口时订阅离开事件，否则鼠标移出后气泡会一直挂着
       TRACKMOUSEEVENT track{};
       track.cbSize = sizeof(track);
@@ -480,6 +518,13 @@ LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
       return 0;
     }
     case WM_LBUTTONUP: {
+      if (dragging_) {
+        dragging_ = false;
+        if (::GetCapture() == window) {
+          ::ReleaseCapture();
+        }
+        return 0;  // 拖动结束不算点按钮
+      }
       POINT point{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
       ::ClientToScreen(window, &point);
       const int index = HitTest(Point{point.x, point.y});
@@ -488,6 +533,9 @@ LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
       }
       return 0;
     }
+    case WM_CAPTURECHANGED:
+      dragging_ = false;
+      return 0;
     default:
       break;
   }

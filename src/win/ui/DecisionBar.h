@@ -130,6 +130,12 @@ class DecisionBar {
 
   std::function<void(int)> onButton_;
   std::function<void()> onDismiss_;
+
+  // 拖拽移动（验收问题 8）：非按钮区按下时记录起点，移动时整体平移分层窗
+  bool dragging_ = false;
+  POINT dragOrigin_{};        // 按下时的屏幕坐标
+  Rect dragOriginCard_;       // 按下时的卡片矩形（物理像素）
+  Rect dragOriginWindow_;     // 按下时的分层窗矩形（物理像素）
 };
 
 }  // namespace xcap

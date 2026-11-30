@@ -120,6 +120,12 @@ class OverlayHost {
   DragPhase dragPhase_ = DragPhase::None;
   Point dragAnchor_{};
   Rect dragBounds_;
+  // 决策态整体移动选区（验收问题 8）：按下候选 → 超过阈值才真正移动
+  bool moveCandidate_ = false;
+  bool movingSelection_ = false;
+  Point moveStart_{};
+  Rect moveStartSelection_;
+  Rect moveBounds_;
   HWND captureWindow_ = nullptr;
   // 拖拽起始屏：跨屏拖拽时坐标连续、锚定屏在起始屏与最大交集屏之间切换
   int dragStartMonitor_ = 0;

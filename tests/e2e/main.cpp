@@ -103,6 +103,22 @@ void RightClickAt(int x, int y) {
   SleepMs(250);
 }
 
+// 真实鼠标拖动：按下 → 分步移动 → 松开
+void DragMouseTo(int fromX, int fromY, int toX, int toY) {
+  ::SetCursorPos(fromX, fromY);
+  SleepMs(120);
+  ::mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+  SleepMs(60);
+  for (int step = 1; step <= 8; ++step) {
+    ::SetCursorPos(fromX + (toX - fromX) * step / 8, fromY + (toY - fromY) * step / 8);
+    SleepMs(25);
+  }
+  SleepMs(60);
+  ::mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+  SleepMs(300);
+}
+
+// 真实鼠标双击：两次按下/抬起间隔 60ms（落在系统双击时限内）
 void DoubleClickAt(int x, int y) {
   ::SetCursorPos(x, y);
   SleepMs(100);
@@ -778,6 +794,67 @@ void ScenarioOverlayInvoke() {
   Check(xcap_e2e::PipeClient::Send("drag=1200,600,600,400") == "state=Decision\n", "双击用例：进入决策态");
   DoubleClickAt(1250, 650);
   Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "决策态左键双击退出截图");
+
+  // 决策态：拖动移动（验收问题 8）
+  // 选区内拖动＝选区整体平移、决策条跟随；决策条非按钮区拖动＝只挪决策条、选区不动
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "拖动用例：重新唤起");
+  Check(xcap_e2e::PipeClient::Send("drag=1200,600,600,400") == "state=Decision\n",
+        "拖动用例：进入决策态");
+  int mSel0[4] = {};
+  int mBar0[4] = {};
+  int mSel1[4] = {};
+  int mBar1[4] = {};
+  Check(::sscanf_s(xcap_e2e::PipeClient::Send("selection").c_str(), "selection=%d,%d,%d,%d", &mSel0[0],
+                   &mSel0[1], &mSel0[2], &mSel0[3]) == 4 &&
+            ::sscanf_s(xcap_e2e::PipeClient::Send("bar").c_str(), "bar=%d,%d,%d,%d", &mBar0[0],
+                       &mBar0[1], &mBar0[2], &mBar0[3]) == 4,
+        "拖动用例：取到选区与决策条矩形");
+
+  // 选区内按住拖动 (+100,+80)
+  DragMouseTo(mSel0[0] + 50, mSel0[1] + 50, mSel0[0] + 150, mSel0[1] + 130);
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Decision\n", "拖动选区后仍是决策态");
+  const std::string movedSelLine = xcap_e2e::PipeClient::Send("selection");
+  const std::string movedBarLine = xcap_e2e::PipeClient::Send("bar");
+  std::printf("    拖动后选区 %s决策条 %s", movedSelLine.c_str(), movedBarLine.c_str());
+  Check(::sscanf_s(movedSelLine.c_str(), "selection=%d,%d,%d,%d", &mSel1[0], &mSel1[1], &mSel1[2],
+                   &mSel1[3]) == 4 &&
+            ::sscanf_s(movedBarLine.c_str(), "bar=%d,%d,%d,%d", &mBar1[0], &mBar1[1], &mBar1[2],
+                       &mBar1[3]) == 4,
+        "拖动用例：取到拖动后的矩形");
+  Check(std::abs(mSel1[0] - (mSel0[0] + 100)) <= 2 && std::abs(mSel1[1] - (mSel0[1] + 80)) <= 2 &&
+            mSel1[2] == mSel0[2] && mSel1[3] == mSel0[3],
+        "选区内拖动整体平移选区（尺寸不变）");
+  Check(std::abs(mBar1[0] - (mBar0[0] + 100)) <= 2 && std::abs(mBar1[1] - (mBar0[1] + 80)) <= 2,
+        "决策条随选区一起移动");
+
+  // 决策条非按钮区（尺寸文字处）按住拖动 (+60,+40)：只有决策条动
+  const int barDragY = mBar1[1] + mBar1[3] / 2;
+  DragMouseTo(mBar1[0] + 8, barDragY, mBar1[0] + 68, barDragY + 40);
+  int mBar2[4] = {};
+  const std::string barDraggedLine = xcap_e2e::PipeClient::Send("bar");
+  std::printf("    拖动决策条后 %s", barDraggedLine.c_str());
+  Check(::sscanf_s(barDraggedLine.c_str(), "bar=%d,%d,%d,%d", &mBar2[0], &mBar2[1], &mBar2[2],
+                   &mBar2[3]) == 4,
+        "拖动用例：取到决策条拖动后的矩形");
+  Check(std::abs(mBar2[0] - (mBar1[0] + 60)) <= 3 && std::abs(mBar2[1] - (mBar1[1] + 40)) <= 3,
+        "决策条非按钮区可单独拖动");
+  Check(xcap_e2e::PipeClient::Send("selection") == movedSelLine, "拖动决策条不改变选区");
+
+  // 再拖选区 (-100,-80) 回到原位：决策条不保留用户拖走的偏移，回到布局锚点
+  DragMouseTo(mSel1[0] + 50, mSel1[1] + 50, mSel1[0] - 50, mSel1[1] - 30);
+  const std::string backSelLine = xcap_e2e::PipeClient::Send("selection");
+  int mBar3[4] = {};
+  const std::string backBarLine = xcap_e2e::PipeClient::Send("bar");
+  std::printf("    选区拖回后 %s决策条 %s", backSelLine.c_str(), backBarLine.c_str());
+  Check(::sscanf_s(backSelLine.c_str(), "selection=%d,%d,%d,%d", &mSel1[0], &mSel1[1], &mSel1[2],
+                   &mSel1[3]) == 4 &&
+            std::abs(mSel1[0] - mSel0[0]) <= 2 && std::abs(mSel1[1] - mSel0[1]) <= 2,
+        "选区内拖动可反向拖回原位");
+  Check(::sscanf_s(backBarLine.c_str(), "bar=%d,%d,%d,%d", &mBar3[0], &mBar3[1], &mBar3[2],
+                   &mBar3[3]) == 4 &&
+            std::abs(mBar3[0] - mBar0[0]) <= 2 && std::abs(mBar3[1] - mBar0[1]) <= 2,
+        "决策条跟随时回到布局锚点（不保留拖走的偏移）");
+  Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "拖动用例收尾回待机");
 
   // 回到决策态，交给后面的 Esc 收尾断言
   Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "Esc 用例：重新唤起");
