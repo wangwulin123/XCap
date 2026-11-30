@@ -17,6 +17,7 @@
 #include "ui/ConflictDialog.h"
 #include "ui/DecisionBar.h"
 #include "ui/OverlayHost.h"
+#include "ui/SettingsWindow.h"
 #include "ui/Toast.h"
 
 namespace xcap {
@@ -67,6 +68,9 @@ class AppController {
   void ShowTrayMenu();
   void HandleTrayCommand(TrayCommand command);
   void RequestQuit();
+  // 设置窗（T3.2）：托盘「设置」与冲突弹窗「修改」共用；内容取自当前配置
+  void ShowSettings();
+  SettingsViewState MakeSettingsViewState();
 
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
@@ -86,10 +90,12 @@ class AppController {
   D2DRenderer toastRenderer_;
   D2DRenderer conflictRenderer_;
   D2DRenderer menuRenderer_;
+  D2DRenderer settingsRenderer_;
   DecisionBar decisionBar_;
   Toast toast_;
   ConflictDialog conflictDialog_;
   TrayMenuWindow trayMenu_;
+  SettingsWindow settingsWindow_;
   Config config_;
   std::wstring configPath_;
   TestChannel testChannel_;

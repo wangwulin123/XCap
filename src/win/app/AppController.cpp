@@ -187,6 +187,15 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   trayMenu_.SetOnActivate([this](TrayCommand command) { HandleTrayCommand(command); });
   trayMenu_.SetOnDismiss([]() { SPDLOG_INFO("托盘菜单收起"); });
 
+  // 设置窗（原型 P07）：不透明窗 + 独立渲染器（后续放原生 EDIT 输入前缀，分层窗做不到）
+  if (!settingsRenderer_.Initialize(D2D1_ALPHA_MODE_IGNORE)) {
+    SPDLOG_ERROR("初始化设置窗渲染器失败");
+  }
+  if (!settingsWindow_.Create(instance_, &settingsRenderer_)) {
+    SPDLOG_ERROR("创建设置窗失败");
+  }
+  settingsWindow_.SetOnClose([]() { SPDLOG_INFO("设置窗关闭"); });
+
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });
   overlayHost_.SetOnHoverChanged([this](const Rect& hover) {
@@ -378,6 +387,31 @@ std::string AppController::HandleTestCommand(const std::string& command) {
   }
   if (command == "tray-hide") {
     trayMenu_.Hide();
+    return "ok\n";
+  }
+  if (command == "settings") {
+    // 打开设置窗并回传关键矩形：E2E 用真实鼠标点关闭按钮/控件
+    ShowSettings();
+    std::string reply = "visible=" + std::to_string(settingsWindow_.IsVisible() ? 1 : 0) + "\n";
+    const RectF& windowRect = settingsWindow_.physicalRect();
+    reply += "window=" + std::to_string(static_cast<int>(windowRect.x)) + "," +
+             std::to_string(static_cast<int>(windowRect.y)) + "," +
+             std::to_string(static_cast<int>(windowRect.w)) + "," +
+             std::to_string(static_cast<int>(windowRect.h)) + "\n";
+    const Rect close = settingsWindow_.CloseButtonRectForTest();
+    reply += "close=" + std::to_string(close.x) + "," + std::to_string(close.y) + "," +
+             std::to_string(close.w) + "," + std::to_string(close.h) + "\n";
+    const int rows[5][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}};
+    for (int i = 0; i < 5; ++i) {
+      const Rect control = settingsWindow_.ControlRectForTest(rows[i][0], rows[i][1]);
+      reply += "control" + std::to_string(i) + "=" + std::to_string(control.x) + "," +
+               std::to_string(control.y) + "," + std::to_string(control.w) + "," +
+               std::to_string(control.h) + "\n";
+    }
+    return reply;
+  }
+  if (command == "settings-close") {
+    settingsWindow_.Hide();
     return "ok\n";
   }
   return "unknown\n";
@@ -606,26 +640,55 @@ void AppController::RequestQuit() {
   EventLoop::PostQuitToCurrentThread(0);
 }
 
+// 取光标所在屏；取不到就用第一块屏（托盘菜单与设置窗共用）
+const MonitorInfo* MonitorUnderCursor(const std::vector<MonitorInfo>& monitors) {
+  if (monitors.empty()) {
+    return nullptr;
+  }
+  POINT cursor{};
+  ::GetCursorPos(&cursor);
+  for (const MonitorInfo& monitor : monitors) {
+    const Rect& bounds = monitor.physicalBounds;
+    if (cursor.x >= bounds.x && cursor.x < bounds.Right() && cursor.y >= bounds.y &&
+        cursor.y < bounds.Bottom()) {
+      return &monitor;
+    }
+  }
+  return &monitors.front();
+}
+
+SettingsViewState AppController::MakeSettingsViewState() {
+  SettingsViewState state;
+  state.hotkey = Utf8ToWide(config_.hotkey);
+  state.autoStart = config_.autoStart;
+  state.format = config_.format;
+  state.prefix = Utf8ToWide(config_.namePrefix);
+  state.suffix = config_.suffix;
+  // 示例＝"现在按保存会得到的名字"：自增模式下也取真实的下一个序号，而不是写死样例
+  state.example = CreateDefaultSaveName();
+  return state;
+}
+
+void AppController::ShowSettings() {
+  const MonitorInfo* anchor = MonitorUnderCursor(overlayHost_.monitors());
+  if (anchor == nullptr) {
+    SPDLOG_WARN("设置窗：没有可用显示器");
+    return;
+  }
+  settingsWindow_.Show(*anchor, MakeSettingsViewState());
+  SPDLOG_INFO("打开设置窗 屏={}", anchor->id);
+}
+
 void AppController::ShowTrayMenu() {
   const std::vector<MonitorInfo>& monitors = overlayHost_.monitors();
   if (monitors.empty()) {
     SPDLOG_WARN("托盘菜单：没有可用显示器");
     return;
   }
-  // 菜单弹在托盘图标所在的屏：按光标位置挑屏，取不到就用主屏
-  POINT cursor{};
-  ::GetCursorPos(&cursor);
-  const MonitorInfo* anchor = nullptr;
-  for (const MonitorInfo& monitor : monitors) {
-    const Rect& bounds = monitor.physicalBounds;
-    if (cursor.x >= bounds.x && cursor.x < bounds.Right() && cursor.y >= bounds.y &&
-        cursor.y < bounds.Bottom()) {
-      anchor = &monitor;
-      break;
-    }
-  }
+  // 菜单弹在托盘图标所在的屏（按光标位置挑屏）
+  const MonitorInfo* anchor = MonitorUnderCursor(monitors);
   if (anchor == nullptr) {
-    anchor = &monitors.front();
+    return;
   }
   const RectF workArea = PhysicalToDip(anchor->physicalWork, *anchor);
   trayMenu_.Show(*anchor, workArea, config_.autoStart);
@@ -647,8 +710,7 @@ void AppController::HandleTrayCommand(TrayCommand command) {
       ShowToast(ToastKind::Info, L"打开截图文件夹", L"将在下一步提供");
       return;
     case TrayCommand::Settings:
-      SPDLOG_INFO("托盘菜单选择设置（T3.2 交付）");
-      ShowToast(ToastKind::Info, L"设置", L"将在下一步提供");
+      ShowSettings();
       return;
     case TrayCommand::ToggleAutoStart:
       SPDLOG_INFO("托盘菜单切换开机自启（T3.4 交付）");
