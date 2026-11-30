@@ -60,8 +60,18 @@ TEST(png_encode_4k_within_budget) {
   EXPECT_TRUE(elapsed < 500);
 }
 
-TEST(png_written_to_clipboard_alongside_dib) {
-  const xcap::CapturedBitmap source = MakeGradientBitmap(40, 30);
+// 4K 剪贴板预算（T4.1c）：写 DIBV5 + PNG 双格式耗时 <500ms
+TEST(clipboard_copy_4k_within_budget) {
+  const xcap::CapturedBitmap source = MakeGradientBitmap(3840, 2160);
+  const ULONGLONG start = ::GetTickCount64();
+  const xcap::Result<void> copied = xcap::CopyBitmapToClipboard(source);
+  const ULONGLONG elapsed = ::GetTickCount64() - start;
+  std::printf("    4K 写剪贴板耗时 %llu ms\n", static_cast<unsigned long long>(elapsed));
+  ASSERT_TRUE(copied.IsOk());
+  EXPECT_TRUE(elapsed < 500);
+}
+
+TEST(png_written_to_clipboard_alongside_dib) {  const xcap::CapturedBitmap source = MakeGradientBitmap(40, 30);
   ASSERT_TRUE(xcap::CopyBitmapToClipboard(source).IsOk());
 
   ASSERT_TRUE(::OpenClipboard(nullptr) != 0);

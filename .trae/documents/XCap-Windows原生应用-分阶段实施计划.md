@@ -192,6 +192,8 @@ c:\github\xcap\
 | C-51 | T2.4/T2.5 | 长截图要求"采集区实时可见、抓到的帧不含任何浮层"：遮罩不透明会挡住背后内容，整窗透明又看不到选区边界；隐藏浮层后立即 BitBlt，DWM 尚未合成，抓到的仍是上一帧（含浮层），拼接直接 Broken | 用户要求：进入长截图后选区内必须是实时内容；帧里不能有 UI | `OverlayWindow::SetHoleRect` 用 `SetWindowRgn` 在遮罩上挖出采集区（外扩 2px 去描边）；抓帧前隐藏浮层并显式 `DwmFlush()`，等合成完成再 BitBlt | 技术方案 §4.2 | 已同步 |
 | C-52 | T2.3 | 技术方案只给 NCC 阈值 0.92；实测纯色/条纹页面（表格、色块网页）NCC 方差极小，真实位移的相关度只有 0.44 被判失败，长截图直接中断 | 拼接不能因为页面"没纹理"就失败 | `NccMatcher` 增加行剖面平均差兜底：候选位移上平均绝对差 ≤6.0 灰度级同样判为匹配；NCC 仍负责有纹理页面 | 技术方案 §4.3 | 已同步 |
 | C-53 | T2.1b | 计划写"区内 `PostMessage(WM_MOUSEWHEEL)` 转发，失败回退 `SendInput`"。实测焦点在遮罩，`PostMessage` 到顶层窗口对自绘/子控件滚动程序（记事本、浏览器）一律无效；直接 `SendInput` 又按焦点窗口投递，滚动落在遮罩上 | 真滚轮必须像用户手动一样滚到目标窗口的深层子窗口 | 目标改 `WindowFromPoint` 取深层子窗口；真机路径为「临时 `SetForegroundWindow(目标顶层)` → SendInput → 还原前台」，注入事件写 `dwExtraInfo='XCAP'` 让钩子只跳自己注入的事件；`--test-mode` 保留 PostMessage 保证 E2E 可重复 | 技术方案 §4.2/§4.4 | 已同步 |
+| C-54 | T4.1b | Release 常驻工作集实测 65.6MB，超 60MB 预算：长截图三个浮层在启动时就各建一套 D2D 渲染器与窗口，未进长截图的用户也要承担 | 常驻内存必须落回 60MB 内 | 预览条/引导卡/状态胶囊改为首次进入长截图时创建（`EnsureLongShotUi`）；实测 65.6MB→54.5MB，线程 97→70，句柄 877→691 | 本计划 T4.1b、技术方案 §4.5 | 已同步 |
+| C-55 | T4.1/T4.6 | Debug 与 Release 共用 `build\bin` 输出目录：切换配置后 MSBuild 可能认为产物已最新而不重链接，导致性能/打包拿到另一配置的 exe（曾把 5.02MB 的 Debug 产物当成 Release） | 性能与打包必须以真实 Release 产物为准 | `scripts/package.ps1` 发现 exe >3MB 直接报错并提示重链；`scripts/perf.ps1` 要求先构建 Release；后续如改 per-config 输出目录需同步全部脚本路径 | 本计划 §4 测试策略 | 已同步 |
 
 
 ---
@@ -961,6 +963,12 @@ LayoutOutput Solve(const LayoutInput&);   // 严格降级顺序，见原型 L187
 | T2.8b | 走查 9–11 项完整复跑 | 三项全通过并留截图 | `需求: 完成长截图走查项` |
 
 ### Phase 4 · 加固与验收
+
+> **进度（2026-12-01）**：T4.1–T4.3、T4.4、T4.6 已完成，T4.5 主路径与异常路径已按留存截图/断言复核（见 `artifacts/perf.md`、
+> `artifacts/package-report.md`、`artifacts/compat-checklist.md`、`artifacts/walkthrough.md`）。
+> 性能：唤起中位 78ms / p95 79ms、常驻 54.5MB、exe 0.96MB、4K 剪贴板 94ms、1080p 匹配 8.1ms（≈123 帧/秒）。
+> 打包：`scripts/package.ps1` 产出 0.43MB 便携包，解压后 app-smoke 23/23；安装包脚本 `installer/xcap.iss` 为可选。
+> 未覆盖项：真实系统「另存为」中文输入、Win10/双屏混合/RDP/ARM64 需按兼容性清单在对应机器复核。
 
 **T4.x 统一走分支 `qa/phase4-hardening`（只允许改测试、脚本、`artifacts/` 与文档，不改产品代码；产品问题回到 Phase 1–3 用 `fix/*` 分支修）**
 
