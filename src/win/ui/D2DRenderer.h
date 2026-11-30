@@ -31,6 +31,9 @@ class D2DRenderer {
   void StrokeRoundRect(float x, float y, float w, float h, float radius, tok::Color color,
                        float strokeWidth);
   void FillRect(float x, float y, float w, float h, tok::Color color);
+  // 填充任意几何：图标这类复杂轮廓先由调用方 Widen 成填充几何再交进来
+  // （DC 渲染目标上 D2D 的描边原语不落像素，见 StrokeRoundRect 注释）
+  void FillGeometry(ID2D1Geometry* geometry, tok::Color color);
   // align: 0 = 左, 1 = 居中, 2 = 右
   void DrawText(const std::wstring& text, float x, float y, float w, float h, float fontSize,
                 tok::Color color, int align);

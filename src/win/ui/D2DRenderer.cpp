@@ -114,6 +114,14 @@ void D2DRenderer::FillRect(float x, float y, float w, float h, tok::Color color)
   renderTarget_->FillRectangle(D2D1::RectF(x, y, x + w, y + h), brush_);
 }
 
+void D2DRenderer::FillGeometry(ID2D1Geometry* geometry, tok::Color color) {
+  if (!initialized_ || brush_ == nullptr || geometry == nullptr) {
+    return;
+  }
+  brush_->SetColor(ToD2DColor(color));
+  renderTarget_->FillGeometry(geometry, brush_);
+}
+
 void D2DRenderer::DrawText(const std::wstring& text, float x, float y, float w, float h, float fontSize,
                            tok::Color color, int align) {
   if (!initialized_ || writeFactory_ == nullptr || text.empty()) {
