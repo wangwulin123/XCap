@@ -16,6 +16,7 @@
 #include "TargetWindow.h"
 #include "capture/CaptureRouter.h"
 #include "capture/MonitorManager.h"
+#include "capture/WindowHitTest.h"
 #include "output/ImageCodecWic.h"
 #include "ui/OverlayHost.h"
 
@@ -244,8 +245,9 @@ void ScenarioOverlayDim() {
   // 选区取客户区内缩 80px，保证选区内外都有白色可取样
   const xcap::Rect selection{clientPhysical.x + 80, clientPhysical.y + 80, clientPhysical.w - 160,
                              clientPhysical.h - 160};
-  host.SetSelection(selection);
+  // Show 会清空上一次会话的选区（唤起不记忆上次框选），因此选区必须在显示之后设置
   Check(host.Show(), "遮罩显示成功");
+  host.SetSelection(selection);
   PumpFor(250);
 
   // 抓遮罩之后的屏幕（遮罩窗是普通弹出窗，BitBlt 能抓到）
@@ -587,7 +589,7 @@ void ScenarioOverlayCopy() {
   Check(app.Launch(g_exePath), "应用启动成功");
   Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
 
-  Check(xcap_e2e::PipeClient::Send("activate") == "state=Overlay\n", "唤起后进入遮罩态");
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "唤起后进入遮罩态（已有高亮目标）");
 
   // 选区取主屏内一块确定区域；命令直接驱动与鼠标框选相同的会话路径
   const std::vector<xcap::MonitorInfo> monitors = xcap::EnumerateMonitors();
@@ -609,9 +611,74 @@ void ScenarioOverlayCopy() {
   Check(clipboard.width == w && clipboard.height == h, "剪贴板图像尺寸与选区一致");
 
   // Esc 取消：不写剪贴板，直接回待机
-  Check(xcap_e2e::PipeClient::Send("activate") == "state=Overlay\n", "再次唤起进入遮罩态");
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "再次唤起进入遮罩态（已有高亮目标）");
   Check(xcap_e2e::PipeClient::Send(dragCommand) == "state=Decision\n", "再次框选进入决策态");
   Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 取消回到待机");
+
+  Check(xcap_e2e::PipeClient::Send("quit") == "ok\n", "quit 被接受");
+  Check(app.WaitForExit(5000) == 0, "进程正常退出");
+}
+
+// 唤起即命中：唤起后立即按光标选中目标，且不记忆上次框选（问题 1 的回归场景）
+// 唤起后立即有高亮目标，状态是 HoverSelect（悬停候选态），不是裸 Overlay
+void ScenarioOverlayInvoke() {
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath), "应用启动成功");
+  Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "唤起后进入遮罩态（已有高亮目标）");
+  const std::string selectionAfterActivate = xcap_e2e::PipeClient::Send("selection");
+  std::printf("    唤起后选区 %s", selectionAfterActivate.c_str());
+  Check(selectionAfterActivate == "selection=0,0,0,0\n", "唤起后不残留上次选区");
+
+  const std::string hover = xcap_e2e::PipeClient::Send("hover");
+  std::printf("    唤起即命中 %s", hover.c_str());
+  int hx = 0;
+  int hy = 0;
+  int hw = 0;
+  int hh = 0;
+  Check(::sscanf_s(hover.c_str(), "hover=%d,%d,%d,%d", &hx, &hy, &hw, &hh) == 4,
+        "hover 命令返回矩形");
+  Check(hw > 0 && hh > 0, "唤起瞬间就命中了窗口/桌面/任务栏（不是空）");
+
+  // 框选 → 取消 → 再唤起：选区必须清空
+  Check(xcap_e2e::PipeClient::Send("drag=0,0,120,90") == "state=Decision\n", "框选进入决策态");
+  Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 取消回待机");
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "再次唤起进入遮罩态");
+  const std::string selectionAfterSecond = xcap_e2e::PipeClient::Send("selection");
+  std::printf("    再次唤起后选区 %s", selectionAfterSecond.c_str());
+  Check(selectionAfterSecond == "selection=0,0,0,0\n", "再次唤起不记忆上次框选");
+
+  // 单击未拖动：按命中目标直接进入决策态
+  const std::string clickState = xcap_e2e::PipeClient::Send("click");
+  std::printf("    单击后 %s", clickState.c_str());
+  Check(clickState == "state=Decision\n", "单击未拖动按命中目标进入决策态");
+
+  Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 收尾回待机");
+
+  // 光标停在任务栏上唤起：只选中任务栏，不能退化成整个虚拟桌面
+  HWND tray = ::FindWindowW(L"Shell_TrayWnd", nullptr);
+  const xcap::Rect trayFrame = tray != nullptr ? xcap::WindowFrameRect(tray) : xcap::Rect{};
+  if (!trayFrame.Empty()) {
+    ::SetCursorPos(trayFrame.x + trayFrame.w / 2, trayFrame.y + trayFrame.h / 2);
+    xcap_e2e::PipeClient::Send("activate");
+    const std::string trayHover = xcap_e2e::PipeClient::Send("hover");
+    std::printf("    任务栏悬停 %s", trayHover.c_str());
+    int tx = 0;
+    int ty = 0;
+    int tw = 0;
+    int th = 0;
+    Check(::sscanf_s(trayHover.c_str(), "hover=%d,%d,%d,%d", &tx, &ty, &tw, &th) == 4,
+          "任务栏悬停返回矩形");
+    Check(tw > 0 && th > 0 && tw <= trayFrame.w && th <= trayFrame.h && ty >= trayFrame.y,
+          "悬停任务栏只选中任务栏区域");
+    const std::string trayClick = xcap_e2e::PipeClient::Send("click");
+    Check(trayClick == "state=Decision\n", "单击任务栏进入决策态");
+    const std::string traySelection = xcap_e2e::PipeClient::Send("selection");
+    std::printf("    任务栏选区 %s", traySelection.c_str());
+    Check(traySelection != "selection=0,0,0,0\n", "单击任务栏后选区就是任务栏");
+    Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "任务栏用例收尾回待机");
+  }
 
   Check(xcap_e2e::PipeClient::Send("quit") == "ok\n", "quit 被接受");
   Check(app.WaitForExit(5000) == 0, "进程正常退出");
@@ -627,6 +694,7 @@ const Scenario kScenarios[] = {
     {L"overlay-hover", ScenarioOverlayHover},
     {L"overlay-loop", ScenarioOverlayLoop},
     {L"overlay-copy", ScenarioOverlayCopy},
+    {L"overlay-invoke", ScenarioOverlayInvoke},
 };
 }  // namespace
 

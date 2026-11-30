@@ -117,11 +117,10 @@ void OverlayHost::UpdateHover(Point physical) {
   lastHitTestMs_ = ElapsedMs(begin, end);
 
   Rect next;
-  if (!hit.isDesktop && !hit.physicalRect.Empty()) {
-    next = hit.physicalRect;
-    if (!monitors_.empty()) {
-      next = next.Intersect(VirtualDesktopBounds(monitors_));
-    }
+  if (!monitors_.empty()) {
+    const Rect desktop = VirtualDesktopBounds(monitors_);
+    // 命中窗口 → 只选该窗口；命中桌面/任务栏等整屏层 → 选中整个虚拟桌面（含任务栏）
+    next = hit.physicalRect.Empty() || hit.isDesktop ? desktop : hit.physicalRect.Intersect(desktop);
   }
   if (next == hover_) {
     return;
@@ -137,6 +136,21 @@ void OverlayHost::SetHover(const Rect& hover) {
   if (onHoverChanged_) {
     onHoverChanged_(hover);
   }
+}
+
+void OverlayHost::RefreshHoverAt(Point physical) {
+  // 唤起/单击的瞬间必须拿到目标：把节流窗口清零，强制做一次命中
+  lastHitTick_ = 0;
+  UpdateHover(physical);
+}
+
+bool OverlayHost::RefreshHoverFromCursor() {
+  POINT cursor{};
+  if (::GetCursorPos(&cursor) == 0) {
+    return false;
+  }
+  RefreshHoverAt(Point{cursor.x, cursor.y});
+  return true;
 }
 
 Rect OverlayHost::SelectionFromDrag(Point current) const {
@@ -237,9 +251,12 @@ bool OverlayHost::Show() {
   }
 
   bool allCaptured = true;
-  // 每次唤起都从"无高亮"开始，避免沿用上一次会话的窗口框
+  // 每次唤起都不沿用上次会话的选区与高亮：选中目标由唤起瞬间的鼠标命中决定
   if (!hover_.Empty()) {
     SetHover(Rect{});
+  }
+  if (!selection_.Empty()) {
+    SetSelection(Rect{});
   }
   for (size_t i = 0; i < windows_.size() && i < monitors_.size(); ++i) {
     const Result<CapturedScreen> captured = router_->capture().CaptureScreen(monitors_[i].physicalBounds);

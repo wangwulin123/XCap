@@ -2,6 +2,7 @@
 #include "TestRunner.h"
 #include "LayoutArbiter.h"
 #include "capture/DpiHelper.h"
+#include "capture/MonitorManager.h"
 #include "ui/OverlayHost.h"
 
 #include <windows.h>
@@ -108,7 +109,7 @@ TEST(hover_recompute_is_throttled) {
   host.Destroy();
 }
 
-TEST(hover_over_desktop_clears_highlight) {
+TEST(hover_over_desktop_selects_whole_desktop) {
   xcap::CaptureRouter router;
   xcap::OverlayHost host;
   host.Initialize(::GetModuleHandleW(nullptr), &router);
@@ -129,11 +130,10 @@ TEST(hover_over_desktop_clears_highlight) {
   EXPECT_TRUE(WaitForHover(host, window, monitor, xcap::Point{300, 300}, target));
 
   onDesktop = true;
-  EXPECT_TRUE(
-      WaitForHover(host, window, monitor, xcap::Point{310, 300}, xcap::Rect{}));
-  // 悬停桌面＝没有高亮（整屏压暗），不能把桌面矩形当窗口框
-  EXPECT_TRUE(host.hover().Empty());
-  EXPECT_TRUE(host.windowAt(0)->displayRect().Empty());
+  // 悬停桌面＝选中整个虚拟桌面（含任务栏），不是"没有高亮"
+  EXPECT_TRUE(WaitForHover(host, window, monitor, xcap::Point{310, 300},
+                           xcap::VirtualDesktopBounds(host.monitors())));
+  EXPECT_EQ(xcap::VirtualDesktopBounds(host.monitors()), host.windowAt(0)->displayRect());
 
   host.Hide();
   host.Destroy();
@@ -208,6 +208,59 @@ TEST(hover_size_tag_follows_hit_rect) {
   EXPECT_TRUE(WaitForHover(host, window, monitor, xcap::Point{420, 280}, hit));
   EXPECT_EQ(hit, host.hover());
   EXPECT_EQ(hit, host.windowAt(0)->displayRect());
+
+  host.Hide();
+  host.Destroy();
+}
+
+TEST(overlay_show_clears_previous_selection_and_hover) {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  ASSERT_TRUE(host.Show());
+
+  const xcap::Rect monitor = host.monitors().front().physicalBounds;
+  host.SetSelection(xcap::Rect{monitor.x + 100, monitor.y + 100, 300, 200});
+  host.SetHover(xcap::Rect{monitor.x + 50, monitor.y + 50, 200, 150});
+  host.Hide();
+
+  // 再次唤起：不能沿用上次的框选与高亮（选中目标由唤起瞬间的鼠标命中决定）
+  ASSERT_TRUE(host.Show());
+  EXPECT_TRUE(host.selection().Empty());
+  EXPECT_TRUE(host.hover().Empty());
+  EXPECT_TRUE(host.windowAt(0)->displayRect().Empty());
+
+  host.Hide();
+  host.Destroy();
+}
+
+TEST(refresh_hover_ignores_throttle_and_uses_cursor) {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  ASSERT_TRUE(host.Show());
+
+  const xcap::Rect monitor = host.monitors().front().physicalBounds;
+  const xcap::Rect target{monitor.x + 100, monitor.y + 100, 320, 240};
+  xcap::Point lastPoint{-1, -1};
+  int hits = 0;
+  host.SetHitTest([target, &lastPoint, &hits](xcap::Point point) {
+    lastPoint = point;
+    ++hits;
+    return xcap::WindowHit{target, false};
+  });
+
+  // 背靠背两次强制刷新都必须真正重算（唤起瞬间不能被 16ms 节流吞掉）
+  host.RefreshHoverAt(xcap::Point{monitor.x + 120, monitor.y + 120});
+  host.RefreshHoverAt(xcap::Point{monitor.x + 140, monitor.y + 140});
+  EXPECT_EQ(2, hits);
+  EXPECT_EQ(target, host.hover());
+
+  // 按光标刷新：注入点应等于光标位置
+  ::SetCursorPos(monitor.x + 260, monitor.y + 180);
+  ASSERT_TRUE(host.RefreshHoverFromCursor());
+  EXPECT_EQ(monitor.x + 260, lastPoint.x);
+  EXPECT_EQ(monitor.y + 180, lastPoint.y);
 
   host.Hide();
   host.Destroy();
