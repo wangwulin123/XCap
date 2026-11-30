@@ -1,18 +1,26 @@
-#include "output/ClipboardService.h"
+﻿#include "output/ClipboardService.h"
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstring>
 #include <vector>
 
 namespace xcap {
 namespace {
 
+// 测试注入：>0 时下一次 OpenClipboard 直接判为"被占用"
+std::atomic<int> g_injectedBusy{0};
+
 // 打开剪贴板：被其它程序占用时失败
 bool OpenClipboardWithRetry(const ClipboardWriteOptions& options, bool* outBusy) {
   *outBusy = false;
   for (int attempt = 0; attempt <= options.retries; ++attempt) {
-    if (::OpenClipboard(nullptr) != 0) {
+    int expected = g_injectedBusy.load();
+    while (expected > 0 && !g_injectedBusy.compare_exchange_weak(expected, expected - 1)) {
+    }
+    const bool injectedBusy = expected > 0;
+    if (!injectedBusy && ::OpenClipboard(nullptr) != 0) {
       return true;
     }
     *outBusy = true;
@@ -24,6 +32,8 @@ bool OpenClipboardWithRetry(const ClipboardWriteOptions& options, bool* outBusy)
 }
 
 }  // namespace
+
+void SetClipboardBusyInjectionForTest(int failures) { g_injectedBusy.store(failures); }
 
 Result<void> WriteBitmapToClipboard(const CapturedBitmap& bitmap, const ClipboardWriteOptions& options) {
   if (!bitmap.IsValid()) {
@@ -144,3 +154,4 @@ CapturedBitmap ReadBitmapFromClipboard() {
 }
 
 }  // namespace xcap
+

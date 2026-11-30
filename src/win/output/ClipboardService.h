@@ -20,4 +20,7 @@ Result<void> WriteBitmapToClipboard(const CapturedBitmap& bitmap,
 // 读取剪贴板位图（用于测试与"粘贴校验"）；无图片返回空位图
 CapturedBitmap ReadBitmapFromClipboard();
 
+// 仅测试用：模拟"剪贴板被别的程序占用" N 次（每次 OpenClipboard 失败一次后递减）
+void SetClipboardBusyInjectionForTest(int failures);
+
 }  // namespace xcap
