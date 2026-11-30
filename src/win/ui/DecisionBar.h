@@ -35,6 +35,8 @@ struct DecisionButtonRect {
 struct DecisionBarLayout {
   float width = 0.f;               // 卡片宽（DIP，由实测文本决定）
   float height = tok::kDecisionH;  // 卡片高（DIP）
+  float labelX = 0.f;              // 长截图标识胶囊起点（DIP）；0 宽表示不显示
+  float labelWidth = 0.f;
   float metaX = 0.f;               // 尺寸元信息文本外框起点（DIP，含左右内边距）
   float metaWidth = 0.f;
   float dividerX = 0.f;  // 分隔线 1×20（DIP）
@@ -42,15 +44,17 @@ struct DecisionBarLayout {
 };
 
 // 纯函数：原型 .decisionbar 的横排（内边距 5、元素间距 2、元信息左右内边距 8/10、
-// 分隔线 1 宽并带 2/4 外边距、按钮 34/34/34/38）
-DecisionBarLayout SolveDecisionBarLayout(float metaTextWidthDip);
+// 分隔线 1 宽并带 2/4 外边距、按钮 34/34/34/38）；
+// longLabelTextWidthDip > 0 时长截图标识胶囊排在最左（原型 .db-label）
+DecisionBarLayout SolveDecisionBarLayout(float metaTextWidthDip,
+                                         float longLabelTextWidthDip = 0.f);
 
-const wchar_t* DecisionActionLabel(DecisionAction action);
+const wchar_t* DecisionActionLabel(DecisionAction action, bool longMode = false);
 // 原型气泡里的快捷键（保存 Ctrl S / 取消 Esc / 确认 Enter；长截图无键位）
 const wchar_t* DecisionActionShortcut(DecisionAction action);
-IconId DecisionActionIcon(DecisionAction action);
+IconId DecisionActionIcon(DecisionAction action, bool longMode = false);
 // 气泡文案：名称 + 快捷键（无键位时只有名称）
-std::wstring DecisionActionBubbleText(DecisionAction action);
+std::wstring DecisionActionBubbleText(DecisionAction action, bool longMode = false);
 
 // 分层窗渲染的决策条（与 FloatBar 同一套 UpdateLayeredWindow 提交范式）
 class DecisionBar {
@@ -66,6 +70,9 @@ class DecisionBar {
   // 摆位并显示：selectionPhysical 为虚拟桌面物理像素选区，sizeText 为「宽 × 高」
   void Show(const MonitorInfo& anchorMonitor, const Rect& selectionPhysical,
             const std::wstring& sizeText);
+  // 长截图变体（T2.4d）：最左「长截图中」标识，首键换成「普通截图」；改完需重新 Show
+  void SetLongMode(bool longMode) { longMode_ = longMode; }
+  bool longMode() const { return longMode_; }
   void Hide();
   bool IsVisible() const { return visible_; }
   HWND hwnd() const { return hwnd_; }
@@ -117,6 +124,7 @@ class DecisionBar {
   DecisionBarLayout layout_;
   std::wstring sizeText_;
   float scale_ = 1.f;
+  bool longMode_ = false;
   // 卡片在分层窗表面内的纵向偏移（DIP）：气泡在上方时表面向上让出气泡带
   float bandTopDip_ = 0.f;
   int hoverIndex_ = -1;

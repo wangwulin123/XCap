@@ -187,6 +187,31 @@ void OverlayWindow::SetSelection(const Rect& selection) {
   Repaint();
 }
 
+void OverlayWindow::SetHoleRect(const Rect& holePhysical) {
+  if (hwnd_ == nullptr) {
+    return;
+  }
+  const Rect local = holePhysical.Intersect(monitor_.physicalBounds);
+  if (local.Empty()) {
+    ::SetWindowRgn(hwnd_, nullptr, TRUE);
+    return;
+  }
+  // 把采集区内缩 1px：外轮廓线仍由本窗绘制，内部完全透明（露出实时内容）
+  RECT hole{local.x - monitor_.physicalBounds.x, local.y - monitor_.physicalBounds.y,
+            local.x - monitor_.physicalBounds.x + local.w,
+            local.y - monitor_.physicalBounds.y + local.h};
+  ::InflateRect(&hole, -1, -1);
+  if (hole.right <= hole.left || hole.bottom <= hole.top) {
+    ::SetWindowRgn(hwnd_, nullptr, TRUE);
+    return;
+  }
+  HRGN windowRegion = ::CreateRectRgn(0, 0, monitor_.physicalBounds.w, monitor_.physicalBounds.h);
+  HRGN holeRegion = ::CreateRectRgn(hole.left, hole.top, hole.right, hole.bottom);
+  ::CombineRgn(windowRegion, windowRegion, holeRegion, RGN_DIFF);
+  ::DeleteObject(holeRegion);
+  ::SetWindowRgn(hwnd_, windowRegion, TRUE);  // 成功后区域归系统所有
+}
+
 void OverlayWindow::Invalidate() {
   if (hwnd_ != nullptr) {
     ::InvalidateRect(hwnd_, nullptr, FALSE);

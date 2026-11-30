@@ -29,6 +29,10 @@ class OverlayWindow {
   // 冻结快照：与显示器物理尺寸一致，绘制时 1:1 不缩放
   void SetSnapshot(CapturedBitmap snapshot);
   // 压暗强度（0 = 不压暗，1 = 全黑）；T1.1d 使用
+  // 长截图态挖洞（T2.4/T2.7）：采集区从遮罩里扣掉，屏幕上露出目标窗口的实时内容，
+  // GDI 抓屏才能抓到滚动的画面而不是冻结的快照。传空矩形取消挖洞。
+  void SetHoleRect(const Rect& holePhysical);
+
   void SetDimAlpha(float alpha) { dimAlpha_ = alpha; }
   // 选区（虚拟桌面物理坐标）；空表示无选区
   void SetSelection(const Rect& selection);

@@ -33,14 +33,23 @@ float ClampFloat(float value, float lo, float hi) {
 
 }  // namespace
 
-DecisionBarLayout SolveDecisionBarLayout(float metaTextWidthDip) {
+DecisionBarLayout SolveDecisionBarLayout(float metaTextWidthDip, float longLabelTextWidthDip) {
   DecisionBarLayout layout;
   const float textWidth = metaTextWidthDip > 0.f ? metaTextWidthDip : 0.f;
-  layout.metaX = tok::kDecisionPadX;
-  layout.metaWidth = kMetaPadLeft + textWidth + kMetaPadRight;
   layout.height = tok::kDecisionH;
 
-  float x = layout.metaX + layout.metaWidth;
+  float x = tok::kDecisionPadX;
+  if (longLabelTextWidthDip > 0.f) {
+    // 「长截图中」胶囊：margin-left 3 + 内边距 11 + 圆点 6 + 间距 7 + 文字 + 内边距 11 + margin-right 4
+    layout.labelX = x + tok::kPillMarginLeft;
+    layout.labelWidth = tok::kPillPadX * 2.f + tok::kPillDotSize + tok::kPillDotGap +
+                        longLabelTextWidthDip;
+    x = layout.labelX + layout.labelWidth + tok::kPillMarginRight;
+  }
+  layout.metaX = x;
+  layout.metaWidth = kMetaPadLeft + textWidth + kMetaPadRight;
+
+  x = layout.metaX + layout.metaWidth;
   x += kButtonGap + kDividerMarginLeft;
   layout.dividerX = x;
   x += kDividerWidth + kDividerMarginRight;
@@ -62,10 +71,10 @@ DecisionBarLayout SolveDecisionBarLayout(float metaTextWidthDip) {
   return layout;
 }
 
-const wchar_t* DecisionActionLabel(DecisionAction action) {
+const wchar_t* DecisionActionLabel(DecisionAction action, bool longMode) {
   switch (action) {
     case DecisionAction::LongShot:
-      return L"长截图";
+      return longMode ? L"普通截图" : L"长截图";
     case DecisionAction::Save:
       return L"保存";
     case DecisionAction::Cancel:
@@ -91,10 +100,10 @@ const wchar_t* DecisionActionShortcut(DecisionAction action) {
   return L"";
 }
 
-IconId DecisionActionIcon(DecisionAction action) {
+IconId DecisionActionIcon(DecisionAction action, bool longMode) {
   switch (action) {
     case DecisionAction::LongShot:
-      return IconId::LongShot;
+      return longMode ? IconId::ToNormal : IconId::LongShot;
     case DecisionAction::Save:
       return IconId::Save;
     case DecisionAction::Cancel:
@@ -105,8 +114,8 @@ IconId DecisionActionIcon(DecisionAction action) {
   return IconId::Unknown;
 }
 
-std::wstring DecisionActionBubbleText(DecisionAction action) {
-  std::wstring text = DecisionActionLabel(action);
+std::wstring DecisionActionBubbleText(DecisionAction action, bool longMode) {
+  std::wstring text = DecisionActionLabel(action, longMode);
   const std::wstring shortcut = DecisionActionShortcut(action);
   if (!shortcut.empty()) {
     text += L" ";
@@ -157,7 +166,9 @@ void DecisionBar::MeasureContent(const std::wstring& sizeText) {
   // 宽度由实测文本决定（不同尺寸数字宽不同，写死会在 150% 下偏）
   const float textWidth =
       renderer_ != nullptr ? renderer_->MeasureText(sizeText, tok::kFontDecisionMeta) : 60.f;
-  layout_ = SolveDecisionBarLayout(textWidth);
+  const float labelWidth =
+      (longMode_ && renderer_ != nullptr) ? renderer_->MeasureText(L"长截图中", tok::kPillFont) : 0.f;
+  layout_ = SolveDecisionBarLayout(textWidth, labelWidth);
 }
 
 void DecisionBar::Show(const MonitorInfo& anchorMonitor, const Rect& selectionPhysical,
@@ -273,6 +284,27 @@ void DecisionBar::Paint() {
     renderer_->StrokeRoundRect(0.f, cardTop, cardWidth, cardHeight, radius,
                                tok::kCard.WithAlpha(tok::kGlassBorderAlpha), 1.f);
 
+    // 长截图标识胶囊（原型 .db-label）：蓝底 20% + 圆点 + 「长截图中」
+    if (layout_.labelWidth > 0.f) {
+      const float lx = tok::Scale(layout_.labelX, dpi);
+      const float lw = tok::Scale(layout_.labelWidth, dpi);
+      const float lh = tok::Scale(tok::kPillLabelH, dpi);
+      const float ly = cardTop + (cardHeight - lh) / 2.f;
+      const float labelRadius = lh / 2.f;
+      renderer_->FillRoundRect(lx, ly, lw, lh, labelRadius,
+                               tok::kAccent.WithAlpha(tok::kPillBgAlpha));
+      renderer_->StrokeRoundRect(lx, ly, lw, lh, labelRadius,
+                                 tok::kPillDot.WithAlpha(tok::kPillBorderAlpha),
+                                 tok::Scale(1.f, dpi));
+      const float dot = tok::Scale(tok::kPillDotSize, dpi);
+      const float dotX = lx + tok::Scale(tok::kPillPadX, dpi);
+      renderer_->FillRoundRect(dotX, ly + (lh - dot) / 2.f, dot, dot, dot / 2.f, tok::kPillDot);
+      const float textX = dotX + dot + tok::Scale(tok::kPillDotGap, dpi);
+      renderer_->DrawText(L"长截图中", textX, ly,
+                          lx + lw - tok::Scale(tok::kPillPadX, dpi) - textX, lh,
+                          tok::Scale(tok::kPillFont, dpi), tok::kPillText, 0);
+    }
+
     // 尺寸元信息：mono 12、白 60%（原型 .db-meta）
     renderer_->DrawText(
         sizeText_, tok::Scale(layout_.metaX + kMetaPadLeft, dpi), cardTop,
@@ -301,8 +333,9 @@ void DecisionBar::Paint() {
                                  tok::kCard.WithAlpha(kHoverAlpha));
       }
       const float iconSize = tok::Scale(tok::kDecisionIcon, dpi);
-      DrawIcon(*renderer_, DecisionActionIcon(static_cast<DecisionAction>(i)), x + (w - iconSize) / 2.f,
-               y + (h - iconSize) / 2.f, iconSize, primary ? tok::kCard : tok::kGlassText);
+      DrawIcon(*renderer_, DecisionActionIcon(static_cast<DecisionAction>(i), longMode_),
+               x + (w - iconSize) / 2.f, y + (h - iconSize) / 2.f, iconSize,
+               primary ? tok::kCard : tok::kGlassText);
     }
 
     if (hoverIndex_ >= 0 && hoverIndex_ < kDecisionButtonCount) {
@@ -326,7 +359,7 @@ bool DecisionBar::BubbleGeometry(DecisionAction action, float& x, float& y, floa
   if (renderer_ == nullptr) {
     return false;
   }
-  const std::wstring text = DecisionActionBubbleText(action);
+  const std::wstring text = DecisionActionBubbleText(action, longMode_);
   w = renderer_->MeasureText(text, tok::kFontSizeTag) + 2.f * kBubblePadX;
   h = kBubbleHeight;
   const DecisionButtonRect& rect = layout_.buttons[static_cast<int>(action)];

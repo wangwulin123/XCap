@@ -196,6 +196,33 @@ inline constexpr float kGuidePadY = 16.f;
 inline constexpr float kPillH = 28.f;
 inline constexpr float kPillTopOffset = 14.f;
 
+// 决策条「长截图中」标识（原型 .db-label L395）：高 26、左右内边距 11、圆点 6 + 间距 7
+inline constexpr Color kPillDot = Color::FromRgb(0x7AA6FF);
+inline constexpr Color kPillText = Color::FromRgb(0xC7DAFF);
+inline constexpr float kPillLabelH = 26.f;
+inline constexpr float kPillPadX = 11.f;
+inline constexpr float kPillDotSize = 6.f;
+inline constexpr float kPillDotGap = 7.f;
+inline constexpr float kPillMarginLeft = 3.f;
+inline constexpr float kPillMarginRight = 4.f;
+inline constexpr float kPillFont = 11.5f;
+inline constexpr float kPillBgAlpha = 0.20f;
+inline constexpr float kPillBorderAlpha = 0.45f;
+
+// 长截图引导卡（原型 .lf-guide L425）与状态提示（.lf-tip L450）
+inline constexpr float kGuideBgAlpha = 0.82f;
+inline constexpr float kGuideBorderAlpha = 0.32f;
+inline constexpr float kGuideTitleFont = 13.f;
+inline constexpr float kGuideSubFont = 11.f;
+inline constexpr float kGuideIconSize = 26.f;
+inline constexpr float kGuideGap = 6.f;
+inline constexpr Color kTipText = Color::FromRgb(0xCFE0FF);
+inline constexpr float kTipFont = 11.5f;
+inline constexpr float kTipPadX = 12.f;
+inline constexpr Color kWarnColor = Color::FromRgb(0xF59E0B);
+inline constexpr Color kWarnText = Color::FromRgb(0xFDE2A8);
+inline constexpr float kWarnBorderAlpha = 0.45f;
+
 // ---------------------------------------------------------------------------
 // 托盘菜单
 // ---------------------------------------------------------------------------
