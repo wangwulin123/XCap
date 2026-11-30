@@ -481,6 +481,15 @@ LayoutOutput Solve(const LayoutInput&);   // 严格降级顺序，见原型 L187
 
 ### Phase 0 · 基座（目标：能构建、能测、能起托盘、能注册热键）
 
+> **Phase 0 完成情况（2026-11-30）**：T0.1–T0.8 全部小任务 ✅ 完成并按 §3.4 逐小任务提交、按父任务 `--no-ff` 合并回 `main`。门禁：`scripts\test.ps1` → 144/144 通过；`scripts\e2e.ps1` 三个场景（target-window 6、app-smoke 23、pixel-diff 8）全通过；标签 `phase0-base`。
+>
+> 落地时的结构性补充（不改变契约语义，仅补齐实现所需文件）：
+> - `src/core/Utf8.h`：按字符计数的截断工具（前缀 20 字符限制需要，`ConfigModel` 与 `FileNameGenerator` 共用）。
+> - `src/win/app/AppMessages.h`、`src/win/app/ResourceIds.h`：窗口类名/自定义消息/图标 ID 常量，供 E2E 与组件测试定位。
+> - 组件层测试与纯函数测试同二进制（`xcap_core_tests` 链接 `xcap_win`），对应 §6.2 的 L2「同 exe 内组件用例」。
+> - 快捷键字符串解析（`Ctrl+Shift+A` → 修饰键+虚拟键）推迟到 T3.3a `HotkeyRules` 实现；T0.7d 只提供修饰键+虚拟键的注册接口，避免两处解析逻辑。
+> - T0.7 的 E2E 断言以组件用例 + `app-smoke` 场景覆盖（真实进程、真实托盘、真实热键注册），`E2E-01` 的完整时延断言留到 T1.1/T4.1。
+
 **T0.1 仓库骨架与构建｜分支 `main`（首个提交直接落主线，此后才有分支）**
 
 | 小任务 | 做什么（文件） | 测试先行（断言） | 提交主题 |
