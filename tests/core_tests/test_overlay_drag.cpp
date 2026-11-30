@@ -84,6 +84,60 @@ TEST(drag_reverse_direction_is_normalized) {
   host.Destroy();
 }
 
+TEST(drag_below_threshold_reverts_silently) {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  ASSERT_TRUE(host.Show());
+  PumpOnce();
+
+  const xcap::Rect monitor = host.monitors().front().physicalBounds;
+  const HWND window = host.windowAt(0)->hwnd();
+  const xcap::Point start{monitor.x + 300, monitor.y + 300};
+  const xcap::Point tiny{monitor.x + 302, monitor.y + 301};  // 2px
+
+  ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, ToClientLParam(monitor, start));
+  ::PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, ToClientLParam(monitor, tiny));
+  ::PostMessageW(window, WM_LBUTTONUP, 0, ToClientLParam(monitor, tiny));
+  PumpOnce();
+
+  // 误触：静默回到悬停态，没有选区、没有决策态
+  EXPECT_TRUE(host.dragPhase() == xcap::OverlayHost::DragPhase::None);
+  EXPECT_TRUE(host.selection().Empty());
+  EXPECT_TRUE(host.IsVisible());
+
+  host.Hide();
+  host.Destroy();
+}
+TEST(drag_selection_is_clipped_to_virtual_desktop) {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  ASSERT_TRUE(host.Show());
+  PumpOnce();
+
+  const xcap::Rect monitor = host.monitors().front().physicalBounds;
+  const HWND window = host.windowAt(0)->hwnd();
+
+  // 起点在屏内，终点拖到屏幕外很远
+  const xcap::Point start{monitor.x + 50, monitor.y + 50};
+  const xcap::Point farOutside{monitor.x + monitor.w + 5000, monitor.y + monitor.h + 5000};
+
+  ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, ToClientLParam(monitor, start));
+  ::PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, ToClientLParam(monitor, farOutside));
+  ::PostMessageW(window, WM_LBUTTONUP, 0, ToClientLParam(monitor, farOutside));
+  PumpOnce();
+
+  // 选区必须被裁到虚拟桌面以内
+  EXPECT_TRUE(host.selection().x >= monitor.x);
+  EXPECT_TRUE(host.selection().y >= monitor.y);
+  EXPECT_TRUE(host.selection().Right() <= monitor.Right());
+  EXPECT_TRUE(host.selection().Bottom() <= monitor.Bottom());
+
+  host.Hide();
+  host.Destroy();
+}
+
 TEST(drag_reports_selection_changes) {
   xcap::CaptureRouter router;
   xcap::OverlayHost host;

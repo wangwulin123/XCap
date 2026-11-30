@@ -67,7 +67,7 @@ class OverlayHost {
   const MonitorInfo& PrimaryOrFirstMonitor() const;
   // 遮罩窗鼠标事件：按下起框、移动更新、松开定选（T1.3）
   void HandlePointer(OverlayWindow* window, UINT message, WPARAM wParam, Point physical);
-  // 以拖拽锚点与当前点求归一矩形
+  // 以拖拽锚点与当前点求归一矩形，并按虚拟桌面裁剪
   Rect SelectionFromDrag(Point current) const;
   void EndDrag();
 
@@ -83,6 +83,7 @@ class OverlayHost {
   std::function<void(const Rect&)> onSelectionChanged_;
   DragPhase dragPhase_ = DragPhase::None;
   Point dragAnchor_{};
+  Rect dragBounds_;
   HWND captureWindow_ = nullptr;
   D2DRenderer renderer_;
   FloatBar floatBar_;

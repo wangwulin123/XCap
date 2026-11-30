@@ -52,8 +52,19 @@ void OverlayHost::ApplyCallbacks() {
   }
 }
 
+namespace {
+
+// 误触阈值：小于该边长的拖拽视为点击，静默退回悬停态（原型 4px）
+constexpr int kMinDragPx = 4;
+
+}  // namespace
+
 Rect OverlayHost::SelectionFromDrag(Point current) const {
-  return Rect::FromPoints(dragAnchor_, current);
+  Rect rect = Rect::FromPoints(dragAnchor_, current);
+  if (!dragBounds_.Empty()) {
+    rect = rect.Intersect(dragBounds_);
+  }
+  return rect;
 }
 
 void OverlayHost::EndDrag() {
@@ -74,6 +85,7 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       }
       dragPhase_ = DragPhase::Dragging;
       dragAnchor_ = physical;
+      dragBounds_ = VirtualDesktopBounds(monitors_);
       captureWindow_ = window->hwnd();
       ::SetCapture(captureWindow_);
       SetSelection(Rect{});
@@ -93,6 +105,12 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       }
       const Rect rect = SelectionFromDrag(physical);
       EndDrag();
+      if (rect.w < kMinDragPx || rect.h < kMinDragPx) {
+        // 误触：静默回到悬停态，不弹提示、不进入决策态
+        dragPhase_ = DragPhase::None;
+        SetSelection(Rect{});
+        break;
+      }
       dragPhase_ = DragPhase::Decided;
       SetSelection(rect);
       if (onSelectionChanged_) {
