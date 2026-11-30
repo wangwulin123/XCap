@@ -107,3 +107,22 @@ TEST(config_empty_hotkey_falls_back_to_default) {
   ASSERT_TRUE(parsed.IsOk());
   EXPECT_EQ(std::string("Ctrl+Shift+A"), parsed.value().hotkey);
 }
+
+// 设置页「恢复默认」：五项回默认，但保留上次保存目录
+TEST(config_reset_to_defaults_keeps_last_save_dir) {
+  xcap::Config current;
+  current.hotkey = "Ctrl+Alt+S";
+  current.autoStart = true;
+  current.format = xcap::SaveFormat::Jpg;
+  current.namePrefix = "工作截图";
+  current.suffix = xcap::SuffixMode::Sequence;
+  current.lastSaveDir = "E:\\截图目录";
+
+  const xcap::Config reset = xcap::ResetConfigToDefaults(current);
+  EXPECT_EQ(std::string("Ctrl+Shift+A"), reset.hotkey);
+  EXPECT_FALSE(reset.autoStart);
+  EXPECT_TRUE(reset.format == xcap::SaveFormat::Png);
+  EXPECT_EQ(std::string("截图"), reset.namePrefix);
+  EXPECT_TRUE(reset.suffix == xcap::SuffixMode::Date);
+  EXPECT_EQ(std::string("E:\\截图目录"), reset.lastSaveDir);
+}

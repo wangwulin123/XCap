@@ -32,6 +32,12 @@ bool IsBlank(std::string_view text) {
 
 Config ConfigDefaults() { return Config{}; }
 
+Config ResetConfigToDefaults(const Config& current) {
+  Config defaults = ConfigDefaults();
+  defaults.lastSaveDir = current.lastSaveDir;
+  return defaults;
+}
+
 std::string ConfigToJson(const Config& config) {
   JsonValue root = JsonValue::MakeObject();
   root.Set("hotkey", JsonValue::MakeString(config.hotkey));

@@ -229,9 +229,79 @@ inline constexpr Color kMenuDangerInk = Color::FromRgb(0xB42318);
 inline constexpr float kSettingsW = 620.f;  // 原型实渲染 620（规格表写 600，以渲染为准）
 inline constexpr float kSettingsTitleH = 44.f;
 inline constexpr float kSettingsBodyPadX = 22.f;
+inline constexpr float kSettingsBodyPadBottom = 8.f;
 inline constexpr float kSettingsFootH = 56.f;
 inline constexpr float kSettingsRadius = kRadiusXl;
+// PRD §7.7 写 84%、原型 .settings 写 max-height:90%，取中间值并在超限时改为滚动
 inline constexpr float kSettingsMaxHeightRatio = 0.86f;
+
+// 分组（.set-sec / .pane-t / .pane-d）
+inline constexpr float kSectionPadTop = 12.f;
+inline constexpr float kSectionPadBottom = 8.f;
+inline constexpr float kSectionPadBottomLast = 2.f;
+inline constexpr float kPaneTitleH = 18.f;
+inline constexpr float kPaneDescGapTop = 5.f;
+inline constexpr float kPaneDescGapBottom = 2.f;
+inline constexpr float kPaneDescLineH = 18.f;
+inline constexpr int kPaneDescLines = 2;  // 快捷键组的说明文案在 576px 宽下固定两行
+inline constexpr float kPaneBadgePadX = 5.f;
+inline constexpr float kPaneBadgeH = 15.f;
+
+// 行（.row）：min-height 44、上下 padding 7
+inline constexpr float kSettingsRowMinH = 44.f;
+inline constexpr float kSettingsRowPadY = 7.f;
+inline constexpr float kSettingsRowGap = 16.f;
+inline constexpr float kRowTitleGap = 3.f;   // .row-l b 与 span 的间距
+inline constexpr float kRowTitleLineH = 17.f;
+inline constexpr float kRowSubLineH = 16.f;
+
+// 控件
+inline constexpr float kHotkeyFieldW = 172.f;   // .hkfield min-width
+inline constexpr float kHotkeyFieldH = 34.f;
+inline constexpr float kHotkeyFieldPadX = 10.f;  // .hkfield padding 0 10px
+inline constexpr float kKeycapPadY = 2.f;
+inline constexpr float kKeycapGap = 4.f;
+inline constexpr float kKeycapMinW = 22.f;
+inline constexpr float kKeycapRadius = 5.f;
+inline constexpr float kSegPad = 3.f;
+inline constexpr float kSegItemPadX = 15.f;
+inline constexpr float kSegItemRadius = 7.f;
+inline constexpr float kSegGap = 2.f;
+inline constexpr float kInputW = 150.f;         // style="width:150px"
+inline constexpr float kInputH = 32.f;
+inline constexpr float kInputPadX = 10.f;
+inline constexpr float kFnameCardH = 40.f;
+inline constexpr float kFnameCardGapTop = 8.f;
+inline constexpr float kFnameCardPadX = 12.f;
+// 行下方的校验提示（原型 .err-tip / .ok-tip）：图标 13 + 间距 6、单行 18、与上一行隔 8
+inline constexpr float kSettingsTipIcon = 13.f;
+inline constexpr float kSettingsTipGapTop = 8.f;
+inline constexpr float kSettingsTipGap = 6.f;
+inline constexpr float kSettingsTipH = 18.f;
+inline constexpr float kCloseButtonSize = 30.f;
+inline constexpr float kTitlePadLeft = 18.f;
+inline constexpr float kTitlePadRight = 10.f;
+inline constexpr float kTitleIcon = 16.f;
+inline constexpr float kTitleIconGap = 8.f;
+
+// 设置页字体（.pane-t 13 / .row-l b 12.5 / span 11 / .pane-d 11.5 / .badge-n 9.5 / .seg 12）
+inline constexpr float kFontSettingsSection = 13.f;
+inline constexpr float kFontSettingsRow = 12.5f;
+inline constexpr float kFontSettingsSub = 11.f;
+inline constexpr float kFontSettingsDesc = 11.5f;
+inline constexpr float kFontSettingsBadge = 9.5f;
+inline constexpr float kFontSegItem = 12.f;
+inline constexpr float kFontFnameLabel = 10.f;
+inline constexpr float kFontFnameValue = 12.5f;
+
+// 设置页配色（原型 .row 分隔线 / .toggle 关闭态 / 错误与成功文案）
+inline constexpr Color kRowLine = Color::FromRgb(0xF2F4F8);
+inline constexpr Color kToggleOff = Color::FromRgb(0xCFD6E2);
+inline constexpr Color kDangerLine = Color::FromRgb(0xF9B6B6);  // .hkfield.err / .input.err 边框
+inline constexpr Color kDangerText = Color::FromRgb(0xD92D20);
+inline constexpr Color kOkText = Color::FromRgb(0x087443);
+inline constexpr Color kFnameCardBg = Color::FromRgb(0xF7F9FC);
+inline constexpr Color kKeycapBg = Color::FromRgb(0xFAFBFD);
 
 // ---------------------------------------------------------------------------
 // Toast

@@ -173,3 +173,14 @@ TEST(config_store_path_helper_points_to_appdata) {
   EXPECT_TRUE(path.find(L"XCap") != std::wstring::npos);
   EXPECT_TRUE(path.find(L"config.json") != std::wstring::npos);
 }
+
+// XCAP_CONFIG_PATH 优先：E2E 用它把配置写到临时目录，不碰用户真实配置
+TEST(config_store_path_helper_honors_override) {
+  const std::wstring dir = MakeTempDir(L"override");
+  const std::wstring path = dir + L"\\custom.json";
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", path.c_str());
+  EXPECT_TRUE(xcap::DefaultConfigPath() == path);
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", nullptr);
+  EXPECT_TRUE(xcap::DefaultConfigPath().find(L"config.json") != std::wstring::npos);
+  RemoveDirQuietly(dir);
+}

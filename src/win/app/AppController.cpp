@@ -187,6 +187,47 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   trayMenu_.SetOnActivate([this](TrayCommand command) { HandleTrayCommand(command); });
   trayMenu_.SetOnDismiss([]() { SPDLOG_INFO("托盘菜单收起"); });
 
+  // 设置窗（原型 P07）：不透明窗 + 独立渲染器（后续放原生 EDIT 输入前缀，分层窗做不到）
+  if (!settingsRenderer_.Initialize(D2D1_ALPHA_MODE_IGNORE)) {
+    SPDLOG_ERROR("初始化设置窗渲染器失败");
+  }
+  if (!settingsWindow_.Create(instance_, &settingsRenderer_)) {
+    SPDLOG_ERROR("创建设置窗失败");
+  }
+  settingsWindow_.SetOnClose([this]() { CloseSettings(); });
+  // 录制到新组合：落库与试注册在 T3.2e / T3.3 接线，这里先记录
+  settingsWindow_.SetOnHotkeyRecorded([](const std::wstring& text) {
+    SPDLOG_INFO("录制到新快捷键 {}（保存与试注册待 T3.3 接线）", xcap::ToUtf8(text));
+  });
+  // 开关与分段：改内存配置后立刻落盘（自启的注册表读写在 T3.4）
+  settingsWindow_.SetOnAutoStartToggled([this](bool enabled) {
+    config_.autoStart = enabled;
+    PersistConfig();
+  });
+  settingsWindow_.SetOnFormatChanged([this](SaveFormat format) {
+    config_.format = format;
+    PersistConfig();
+  });
+  settingsWindow_.SetOnSuffixChanged([this](SuffixMode mode) {
+    config_.suffix = mode;
+    PersistConfig();
+  });
+  // 前缀：窗口已清洗（非法/空回退默认、截断 20 字符），这里只收最终值
+  settingsWindow_.SetOnPrefixCommitted([this](const std::wstring& text) {
+    config_.namePrefix = ToUtf8(text);
+    PersistConfig();
+  });
+  // 恢复默认（原型 P07 页脚按钮）：五项回默认并立即保存；自启的注册表撤销在 T3.4
+  settingsWindow_.SetOnResetDefaults([this]() {
+    config_ = ResetConfigToDefaults(config_);  // 保留上次保存目录
+    hotkeyMods_ = kModControl | kModShift;
+    hotkeyVk_ = static_cast<UINT>('A');
+    settingsWindow_.CancelRecording();
+    settingsWindow_.Update(MakeSettingsViewState());
+    PersistConfig();
+    SPDLOG_INFO("设置：已恢复默认并保存");
+  });
+
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });
   overlayHost_.SetOnHoverChanged([this](const Rect& hover) {
@@ -237,7 +278,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
         ActivateOverlay();
       }
     });
-    const Result<void> registered = hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
+    const Result<void> registered = hotkey_.Register(hotkeyMods_, hotkeyVk_);
     hotkeyRegistered_ = registered.IsOk();
     if (registered.IsErr()) {
       // F03：热键被别人占用时托盘仍可用，因此只告警不阻断启动
@@ -379,6 +420,36 @@ std::string AppController::HandleTestCommand(const std::string& command) {
   if (command == "tray-hide") {
     trayMenu_.Hide();
     return "ok\n";
+  }
+  if (command == "settings") {
+    // 打开设置窗并回传关键矩形：E2E 用真实鼠标点关闭按钮/控件
+    ShowSettings();
+    std::string reply = "visible=" + std::to_string(settingsWindow_.IsVisible() ? 1 : 0) + "\n";
+    const RectF& windowRect = settingsWindow_.physicalRect();
+    reply += "window=" + std::to_string(static_cast<int>(windowRect.x)) + "," +
+             std::to_string(static_cast<int>(windowRect.y)) + "," +
+             std::to_string(static_cast<int>(windowRect.w)) + "," +
+             std::to_string(static_cast<int>(windowRect.h)) + "\n";
+    const Rect close = settingsWindow_.CloseButtonRectForTest();
+    reply += "close=" + std::to_string(close.x) + "," + std::to_string(close.y) + "," +
+             std::to_string(close.w) + "," + std::to_string(close.h) + "\n";
+    const int rows[5][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}};
+    for (int i = 0; i < 5; ++i) {
+      const Rect control = settingsWindow_.ControlRectForTest(rows[i][0], rows[i][1]);
+      reply += "control" + std::to_string(i) + "=" + std::to_string(control.x) + "," +
+               std::to_string(control.y) + "," + std::to_string(control.w) + "," +
+               std::to_string(control.h) + "\n";
+    }
+    return reply;
+  }
+  if (command == "settings-close") {
+    CloseSettings();
+    return "ok\n";
+  }
+  if (command == "settings-record") {
+    // E2E/真机脚本用：直接进入录制态（真实点击在后台进程上会被系统当成"激活窗口"吃掉）
+    settingsWindow_.StartRecording();
+    return std::string("recording=") + (settingsWindow_.IsRecording() ? "1" : "0") + "\n";
   }
   return "unknown\n";
 }
@@ -606,26 +677,90 @@ void AppController::RequestQuit() {
   EventLoop::PostQuitToCurrentThread(0);
 }
 
+// 取光标所在屏；取不到就用第一块屏（托盘菜单与设置窗共用）
+const MonitorInfo* MonitorUnderCursor(const std::vector<MonitorInfo>& monitors) {
+  if (monitors.empty()) {
+    return nullptr;
+  }
+  POINT cursor{};
+  ::GetCursorPos(&cursor);
+  for (const MonitorInfo& monitor : monitors) {
+    const Rect& bounds = monitor.physicalBounds;
+    if (cursor.x >= bounds.x && cursor.x < bounds.Right() && cursor.y >= bounds.y &&
+        cursor.y < bounds.Bottom()) {
+      return &monitor;
+    }
+  }
+  return &monitors.front();
+}
+
+void AppController::PersistConfig() {
+  const Result<void> saved = SaveConfigToFile(configPath_, config_);
+  if (saved.IsErr()) {
+    SPDLOG_WARN("保存配置失败 路径={} 错误码={}", xcap::ToUtf8(configPath_),
+                static_cast<int>(saved.error()));
+    ShowToast(ToastKind::Failed, L"设置未能保存", L"配置文件写入失败");
+    return;
+  }
+  SPDLOG_INFO("配置已保存 格式={} 前缀={} 后缀={} 自启={}", SaveFormatExtension(config_.format),
+              config_.namePrefix, SuffixModeName(config_.suffix), config_.autoStart ? 1 : 0);
+}
+
+SettingsViewState AppController::MakeSettingsViewState() {
+  SettingsViewState state;
+  state.hotkey = Utf8ToWide(config_.hotkey);
+  state.autoStart = config_.autoStart;
+  state.format = config_.format;
+  state.prefix = Utf8ToWide(config_.namePrefix);
+  state.suffix = config_.suffix;
+  // 示例＝"现在按保存会得到的名字"：自增模式下也取真实的下一个序号，而不是写死样例
+  state.example = CreateDefaultSaveName();
+  return state;
+}
+
+void AppController::ShowSettings() {
+  const MonitorInfo* anchor = MonitorUnderCursor(overlayHost_.monitors());
+  if (anchor == nullptr) {
+    SPDLOG_WARN("设置窗：没有可用显示器");
+    return;
+  }
+  // PRD §7.7：设置窗打开期间暂停自身快捷键，否则按到当前组合会把遮罩盖到设置窗上、
+  // 录制时还会抢走按键
+  if (hotkeyRegistered_) {
+    hotkey_.Unregister();
+    hotkeyRegistered_ = false;
+    SPDLOG_INFO("设置窗打开：暂停全局快捷键");
+  }
+  settingsWindow_.Show(*anchor, MakeSettingsViewState());
+  SPDLOG_INFO("打开设置窗 屏={}", anchor->id);
+}
+
+void AppController::CloseSettings() {
+  settingsWindow_.Hide();
+  if (hotkeyRegistered_) {
+    return;
+  }
+  const Result<void> restored = hotkey_.Register(hotkeyMods_, hotkeyVk_);
+  hotkeyRegistered_ = restored.IsOk();
+  if (restored.IsErr()) {
+    // T3.3c 会把这里接到 P08 冲突弹窗；当前先明确告知快捷键没恢复
+    SPDLOG_WARN("设置窗关闭：恢复全局快捷键失败 错误码={}", static_cast<int>(restored.error()));
+    ShowToast(ToastKind::Failed, L"快捷键未能恢复", L"该组合已被其他程序占用");
+    return;
+  }
+  SPDLOG_INFO("设置窗关闭：全局快捷键已恢复");
+}
+
 void AppController::ShowTrayMenu() {
   const std::vector<MonitorInfo>& monitors = overlayHost_.monitors();
   if (monitors.empty()) {
     SPDLOG_WARN("托盘菜单：没有可用显示器");
     return;
   }
-  // 菜单弹在托盘图标所在的屏：按光标位置挑屏，取不到就用主屏
-  POINT cursor{};
-  ::GetCursorPos(&cursor);
-  const MonitorInfo* anchor = nullptr;
-  for (const MonitorInfo& monitor : monitors) {
-    const Rect& bounds = monitor.physicalBounds;
-    if (cursor.x >= bounds.x && cursor.x < bounds.Right() && cursor.y >= bounds.y &&
-        cursor.y < bounds.Bottom()) {
-      anchor = &monitor;
-      break;
-    }
-  }
+  // 菜单弹在托盘图标所在的屏（按光标位置挑屏）
+  const MonitorInfo* anchor = MonitorUnderCursor(monitors);
   if (anchor == nullptr) {
-    anchor = &monitors.front();
+    return;
   }
   const RectF workArea = PhysicalToDip(anchor->physicalWork, *anchor);
   trayMenu_.Show(*anchor, workArea, config_.autoStart);
@@ -647,8 +782,7 @@ void AppController::HandleTrayCommand(TrayCommand command) {
       ShowToast(ToastKind::Info, L"打开截图文件夹", L"将在下一步提供");
       return;
     case TrayCommand::Settings:
-      SPDLOG_INFO("托盘菜单选择设置（T3.2 交付）");
-      ShowToast(ToastKind::Info, L"设置", L"将在下一步提供");
+      ShowSettings();
       return;
     case TrayCommand::ToggleAutoStart:
       SPDLOG_INFO("托盘菜单切换开机自启（T3.4 交付）");

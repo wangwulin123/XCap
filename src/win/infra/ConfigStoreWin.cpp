@@ -78,6 +78,14 @@ std::wstring ParentDirectory(const std::wstring& path) {
 }  // namespace
 
 std::wstring DefaultConfigPath() {
+  // 端到端测试/多套配置：XCAP_CONFIG_PATH 指定完整路径时优先，默认仍是
+  // %APPDATA%\XCap\config.json（用户真实配置）
+  wchar_t overridePath[MAX_PATH] = {};
+  const DWORD overrideLength =
+      ::GetEnvironmentVariableW(L"XCAP_CONFIG_PATH", overridePath, MAX_PATH);
+  if (overrideLength > 0 && overrideLength < MAX_PATH) {
+    return overridePath;
+  }
   PWSTR appData = nullptr;
   std::wstring base;
   if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData))) {

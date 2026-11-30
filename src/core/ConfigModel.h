@@ -34,6 +34,10 @@ inline constexpr const char* kDefaultHotkey = "Ctrl+Shift+A";
 
 Config ConfigDefaults();
 
+// 恢复默认（设置页页脚按钮）：五项回默认，保留上次保存目录——
+// 用户点「恢复默认」不该顺带忘掉刚刚存过截图的文件夹
+Config ResetConfigToDefaults(const Config& current);
+
 // 序列化为人类可读 JSON（固定键序，便于 diff）
 std::string ConfigToJson(const Config& config);
 
