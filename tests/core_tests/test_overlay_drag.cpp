@@ -1,4 +1,5 @@
 #include "TestRunner.h"
+#include "capture/MonitorManager.h"
 #include "ui/OverlayHost.h"
 
 #include <windows.h>
@@ -197,6 +198,47 @@ TEST(drag_reports_selection_changes) {
   EXPECT_TRUE(updates >= 2);
   EXPECT_EQ(300, last.w);
   EXPECT_EQ(200, last.h);
+
+  host.Hide();
+  host.Destroy();
+}
+
+// 跨屏拖拽：起始屏接管后坐标连续（允许负客户区坐标），并裁在虚拟桌面内
+TEST(drag_keeps_coordinates_continuous_when_leaving_start_monitor) {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  ASSERT_TRUE(host.Show());
+  PumpOnce();
+
+  const xcap::Rect monitor = host.monitors().front().physicalBounds;
+  const HWND window = host.windowAt(0)->hwnd();
+  const xcap::Point start{monitor.x + 100, monitor.y + 100};
+  // 客户区负坐标＝指针移到起始屏左侧/上方（真实跨屏拖拽就是这样拿到消息的）
+  const xcap::Point outside{monitor.x - 60, monitor.y - 40};
+
+  ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, ToClientLParam(monitor, start));
+  PumpOnce();
+  EXPECT_TRUE(::GetCapture() == window);
+
+  ::PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, ToClientLParam(monitor, outside));
+  PumpOnce();
+
+  // 期望＝两点归一后与虚拟桌面求交，坐标必须连续（不能因为负坐标而翻转/丢失）
+  const xcap::Rect expected =
+      xcap::Rect::FromPoints(start, outside).Intersect(xcap::VirtualDesktopBounds(host.monitors()));
+  EXPECT_EQ(expected.x, host.selection().x);
+  EXPECT_EQ(expected.y, host.selection().y);
+  EXPECT_EQ(expected.w, host.selection().w);
+  EXPECT_EQ(expected.h, host.selection().h);
+  // 起始屏仍是锚定屏（单屏时必然如此；双屏切换由 AnchorMonitorIndex 单测覆盖）
+  EXPECT_EQ(0, host.anchorMonitorIndex());
+  ASSERT_TRUE(host.anchorMonitor() != nullptr);
+  EXPECT_EQ(host.monitors().front().id, host.anchorMonitor()->id);
+
+  ::PostMessageW(window, WM_LBUTTONUP, 0, ToClientLParam(monitor, outside));
+  PumpOnce();
+  EXPECT_TRUE(host.dragPhase() == xcap::OverlayHost::DragPhase::Decided);
 
   host.Hide();
   host.Destroy();

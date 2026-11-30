@@ -90,6 +90,14 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       dragBounds_ = VirtualDesktopBounds(monitors_);
       captureWindow_ = window->hwnd();
       ::SetCapture(captureWindow_);
+      // 起始屏接管：跨屏拖拽期间所有鼠标消息都回到这里，锚定屏以它作为并列基准
+      dragStartMonitor_ = 0;
+      for (size_t i = 0; i < windows_.size(); ++i) {
+        if (windows_[i].get() == window) {
+          dragStartMonitor_ = static_cast<int>(i);
+          break;
+        }
+      }
       // 拖拽态：清空旧选区、压暗加深、收起悬浮条
       SetSelection(Rect{});
       SetDimAlpha(tok::kDimAlphaDrag);
@@ -169,8 +177,22 @@ bool OverlayHost::Show() {
   return allCaptured;
 }
 
-const MonitorInfo& OverlayHost::PrimaryOrFirstMonitor() const {
-  for (const MonitorInfo& monitor : monitors_) {
+int OverlayHost::anchorMonitorIndex() const {
+  if (monitors_.empty()) {
+    return -1;
+  }
+  return AnchorMonitorIndex(monitors_, selection_, dragStartMonitor_);
+}
+
+const MonitorInfo* OverlayHost::anchorMonitor() const {
+  const int index = anchorMonitorIndex();
+  if (index < 0 || index >= static_cast<int>(monitors_.size())) {
+    return monitors_.empty() ? nullptr : &monitors_.front();
+  }
+  return &monitors_[static_cast<size_t>(index)];
+}
+
+const MonitorInfo& OverlayHost::PrimaryOrFirstMonitor() const {  for (const MonitorInfo& monitor : monitors_) {
     if (monitor.primary) {
       return monitor;
     }

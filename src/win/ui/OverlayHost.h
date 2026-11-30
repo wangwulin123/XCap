@@ -54,6 +54,9 @@ class OverlayHost {
   const Rect& selection() const { return selection_; }
 
   DragPhase dragPhase() const { return dragPhase_; }
+  // 锚定屏：与当前选区交集最大的显示器（并列取拖拽起始屏）；用于浮层定位
+  int anchorMonitorIndex() const;
+  const MonitorInfo* anchorMonitor() const;
 
   void SetDimAlpha(float alpha);
   float dimAlpha() const { return dimAlpha_; }
@@ -85,6 +88,8 @@ class OverlayHost {
   Point dragAnchor_{};
   Rect dragBounds_;
   HWND captureWindow_ = nullptr;
+  // 拖拽起始屏：跨屏拖拽时坐标连续、锚定屏在起始屏与最大交集屏之间切换
+  int dragStartMonitor_ = 0;
   D2DRenderer renderer_;
   // 遮罩上的描边/尺寸标签直接画进不透明快照，alpha 用 IGNORE
   D2DRenderer chromeRenderer_;
