@@ -194,6 +194,9 @@ void DecisionBar::Show(const MonitorInfo& anchorMonitor, const Rect& selectionPh
   EnsureSurface();
   Paint();
   ::ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  // 同 FloatBar：遮罩自己会提到置顶层最前，决策条必须显式再置顶一次才看得见
+  ::SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   visible_ = true;
 }
 

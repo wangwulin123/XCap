@@ -62,6 +62,38 @@ void PumpFor(int ms) {
   }
 }
 
+// 某类顶层窗口在 Z 序里的位置（0 ＝ 最上层）；不存在或不可见返回 -1。
+// 用来断言"浮层压在遮罩之上"：遮罩 Show 时会把自己提到置顶层最前，只 ShowWindow 的浮层会被盖住
+int ZIndexOfClass(unsigned long pid, const wchar_t* className) {
+  struct Collector {
+    unsigned long pid = 0;
+    const wchar_t* className = nullptr;
+    int index = -1;
+    int current = 0;
+    bool found = false;
+  } collector;
+  collector.pid = pid;
+  collector.className = className;
+  ::EnumWindows(
+      [](HWND hwnd, LPARAM context) -> BOOL {
+        auto* state = reinterpret_cast<Collector*>(context);
+        DWORD windowPid = 0;
+        ::GetWindowThreadProcessId(hwnd, &windowPid);
+        if (windowPid == state->pid) {
+          wchar_t cls[128] = {};
+          ::GetClassNameW(hwnd, cls, 128);
+          if (::wcscmp(cls, state->className) == 0 && !state->found) {
+            state->found = true;
+            state->index = state->current;
+          }
+        }
+        ++state->current;
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&collector));
+  return collector.found ? collector.index : -1;
+}
+
 void ScenarioTargetWindow() {
   xcap::TargetWindow target;
   xcap::TargetWindow::Options options;
@@ -646,8 +678,19 @@ void ScenarioOverlayInvoke() {
         "hover 命令返回矩形");
   Check(hw > 0 && hh > 0, "唤起瞬间就命中了窗口/桌面/任务栏（不是空）");
 
+  // 悬浮条必须压在遮罩之上（验收问题 2）：遮罩 Show 会把自己提到置顶层最前，
+  // 只 ShowWindow 的浮层会被整屏遮罩盖住 —— 用户看到的就是"悬浮条缺失"
+  const int overlayZ = ZIndexOfClass(app.pid(), L"XCap.Overlay");
+  const int floatBarZ = ZIndexOfClass(app.pid(), L"XCap.FloatBar");
+  std::printf("    Z 序 overlay=%d floatbar=%d\n", overlayZ, floatBarZ);
+  Check(overlayZ >= 0 && floatBarZ >= 0, "唤起后遮罩与悬浮条都存在");
+  Check(floatBarZ < overlayZ, "悬浮条压在遮罩之上（屏幕可见）");
+
   // 框选 → 取消 → 再唤起：选区必须清空
   Check(xcap_e2e::PipeClient::Send("drag=0,0,120,90") == "state=Decision\n", "框选进入决策态");
+  const int decisionBarZ = ZIndexOfClass(app.pid(), L"XCap.DecisionBar");
+  std::printf("    决策条 Z 序=%d\n", decisionBarZ);
+  Check(decisionBarZ >= 0 && decisionBarZ < overlayZ, "决策条压在遮罩之上（屏幕可见）");
   Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 取消回待机");
   Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "再次唤起进入遮罩态");
   const std::string selectionAfterSecond = xcap_e2e::PipeClient::Send("selection");

@@ -255,6 +255,9 @@ void Toast::Show(const MonitorInfo& monitor, ToastKind kind, const std::wstring&
   EnsureSurface();
   Paint();
   ::ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  // 同 FloatBar：决策态下遮罩仍在屏幕上，Toast 必须显式置顶才不会被压住
+  ::SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   visible_ = true;
 }
 
