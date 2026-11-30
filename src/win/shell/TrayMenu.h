@@ -106,6 +106,7 @@ class TrayMenuWindow {
   HWND hwnd_ = nullptr;
   D2DRenderer* renderer_ = nullptr;
   MonitorInfo monitor_;
+  RectF workAreaDip_;  // 弹出时的工作区（DIP）：DPI 变化后按同一锚点重算物理位置
   TrayMenuLayout layout_;
   RectF physicalRect_;
   float scale_ = 1.f;

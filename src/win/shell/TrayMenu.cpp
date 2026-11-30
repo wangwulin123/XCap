@@ -262,6 +262,7 @@ void TrayMenuWindow::Show(const MonitorInfo& anchorMonitor, const RectF& workAre
     return;
   }
   monitor_ = anchorMonitor;
+  workAreaDip_ = workAreaDip;
   autoStartChecked_ = autoStartChecked;
   hoverIndex_ = -1;
   layout_ = SolveTrayMenuLayout();
@@ -355,6 +356,20 @@ LRESULT CALLBACK TrayMenuWindow::WndProcThunk(HWND window, UINT message, WPARAM 
 
 LRESULT TrayMenuWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
   switch (message) {
+    case WM_DPICHANGED: {
+      // 菜单可能开在正被拖动 DPI 的屏上：按新缩放重算表面尺寸与物理位置，DIP 布局不变
+      const float scale = static_cast<float>(HIWORD(wParam)) / 96.f;
+      if (scale > 0.f) {
+        monitor_.scale = scale;
+        const RectF position = SolveTrayMenuPosition(workAreaDip_, layout_);
+        const Rect physical = DipToPhysical(position, monitor_);
+        physicalRect_ = RectF{static_cast<float>(physical.x), static_cast<float>(physical.y),
+                              static_cast<float>(physical.w), static_cast<float>(physical.h)};
+        EnsureSurface();
+        Paint();
+      }
+      return 0;
+    }
     case WM_MOUSEACTIVATE:
       return MA_ACTIVATE;
     case WM_MOUSEMOVE: {

@@ -207,3 +207,28 @@ TEST(tray_menu_hover_keyboard_and_escape) {
   EXPECT_TRUE(activated == xcap::TrayCommand::Screenshot);
   EXPECT_FALSE(menu.IsVisible());
 }
+
+// DPI 变化：DIP 布局不变，物理尺寸/位置按新缩放重算（200% 下宽高翻倍、仍贴右下）
+TEST(tray_menu_adapts_to_dpi_change) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+  xcap::TrayMenuWindow menu;
+  ASSERT_TRUE(menu.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  const xcap::RectF workArea = xcap::PhysicalToDip(monitor.physicalWork, monitor);
+
+  menu.Show(monitor, workArea, false);
+  ::SendMessageW(menu.hwnd(), WM_DPICHANGED, MAKELPARAM(192, 192), 0);  // 192 dpi ＝ 200%
+
+  const xcap::RectF rect = menu.physicalRect();
+  EXPECT_TRUE(rect.w == xcap::tok::RoundToPx(menu.layout().width, 192));
+  EXPECT_TRUE(rect.h == xcap::tok::RoundToPx(menu.layout().height, 192));
+  // 仍贴同一块 DIP 工作区的右下角：右缘距 DIP 工作区右缘 12、下缘距底 8（按 200% 换算）
+  const xcap::RectF expectedPosition = xcap::SolveTrayMenuPosition(workArea, menu.layout());
+  const int expectedRightGap = xcap::tok::RoundToPx(
+      (workArea.x + workArea.w) - (expectedPosition.x + expectedPosition.w), 192);
+  EXPECT_TRUE(std::abs((monitor.physicalBounds.x + xcap::tok::RoundToPx(workArea.w, 192) -
+                        static_cast<int>(rect.x + rect.w)) -
+                       expectedRightGap) <= 2);
+  menu.Hide();
+}
