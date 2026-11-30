@@ -44,6 +44,10 @@ struct SaveDialogOptions {
   std::wstring presetPathForTest;
   // 测试注入：true 时不创建任何窗口，直接返回"用户取消"
   bool simulateCancelForTest = false;
+
+  // 对话框的属主窗口（HWND，避免头文件引入 windows.h 用 void*）：
+  // 遮罩/浮层都是 WS_EX_TOPMOST，不设属主时系统对话框会被压在最下面（用户以为没反应）
+  void* ownerWindow = nullptr;
 };
 
 struct SaveDialogResult {
