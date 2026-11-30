@@ -91,6 +91,50 @@ LayoutOutput Solve(const LayoutInput& in) {
   }
   out.sizeTagPos = PointD{FitStart(tagX, workL, workR, tagW), FitStart(tagY, workT, workB, tagH)};
 
+  // -------------- 长截图预览条（原型 L1932-L1960 + P11 L1468/L1475）--------------
+  const double pw = in.preview.w > 0.0 ? in.preview.w : tok::kPreviewW;
+  // 高度 = 90 + 帧数 × 16；上限＝采集区高（P11 L1468），同时不超过工作区可用高，保证不被裁切
+  double ph = tok::kPreviewBase + static_cast<double>(std::max(0, in.frameCount)) * tok::kPreviewPerFrame;
+  if (in.sel.h > 0.0) {
+    ph = std::min(ph, in.sel.h);
+  }
+  const double availableH = workB - workT - 2.0 * tok::kPreviewSafe;
+  if (availableH > 0.0) {
+    ph = std::min(ph, availableH);
+  }
+
+  const double selR = RectRight(in.sel);
+  const double topLo = workT + tok::kPreviewSafe;
+  const double topHi = workB - tok::kPreviewSafe;
+  double pvX = 0.0;
+  double pvY = 0.0;
+
+  if (selR + tok::kPreviewGap + pw <= workR - tok::kPreviewSafe) {
+    // 档 1：选区右侧 8（原型 L1949）
+    out.pvPlace = LayoutOutput::PVPlace::Right;
+    pvX = selR + tok::kPreviewGap;
+    pvY = FitStart(in.sel.y, topLo, topHi, ph);
+  } else if (in.sel.x - tok::kPreviewGap - pw >= workL + tok::kPreviewSafe) {
+    // 档 2：选区左侧 8（原型 L1950）
+    out.pvPlace = LayoutOutput::PVPlace::Left;
+    pvX = in.sel.x - tok::kPreviewGap - pw;
+    pvY = FitStart(in.sel.y, topLo, topHi, ph);
+  } else if (in.sel.w >= pw + 2.0 * tok::kPreviewSafe && in.sel.h >= ph + tok::kPreviewSafe) {
+    // 档 3：采集区内右上内缩 8（原型 L1952-L1954）
+    out.pvPlace = LayoutOutput::PVPlace::Inside;
+    pvX = selR - pw - tok::kPreviewSafe;
+    pvY = FitStart(in.sel.y + tok::kPreviewSafe, topLo, topHi, ph);
+  } else {
+    // 档 4：迷你徽标 32×32，贴在采集区内右上（P11 L1475）
+    out.pvPlace = LayoutOutput::PVPlace::Mini;
+    ph = tok::kPreviewMiniBadge;
+    pvX = FitStart(selR - ph - tok::kPreviewSafe, workL, workR, ph);
+    pvY = FitStart(in.sel.y + tok::kPreviewSafe, workT, workB, ph);
+  }
+
+  out.previewPos = PointD{pvX, pvY};
+  out.previewHeight = ph;
+
   return out;
 }
 
