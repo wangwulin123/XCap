@@ -8,6 +8,8 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
+#include <utility>
 
 #include "capture/DpiHelper.h"
 #include "session.h"
@@ -83,10 +85,19 @@ class TrayMenuWindow {
   // 第 index 项（0..5）的物理矩形，测试通道与命中判定共用
   Rect ButtonRectForTest(int index) const;
   const TrayMenuLayout& layout() const { return layout_; }
+  int hoverIndex() const { return hoverIndex_; }
+
+  // 点击项 / 按 Enter 触发；Esc、点到菜单外、失去焦点走 dismiss（等价"关掉菜单"）
+  void SetOnActivate(std::function<void(TrayCommand)> callback) { onActivate_ = std::move(callback); }
+  void SetOnDismiss(std::function<void()> callback) { onDismiss_ = std::move(callback); }
 
  private:
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
+
+  int HitTestItem(int screenX, int screenY) const;
+  void SetHover(int index);
+  void Activate(int index);
 
   void EnsureSurface();
   void ReleaseSurface();
@@ -101,6 +112,9 @@ class TrayMenuWindow {
   bool visible_ = false;
   bool autoStartChecked_ = false;
   int hoverIndex_ = -1;
+  bool trackingLeave_ = false;
+  std::function<void(TrayCommand)> onActivate_;
+  std::function<void()> onDismiss_;
 
   HDC memoryDc_ = nullptr;
   HBITMAP bitmap_ = nullptr;

@@ -142,3 +142,68 @@ TEST(tray_menu_window_geometry_matches_layout) {
   menu.Hide();
   EXPECT_FALSE(menu.IsVisible());
 }
+
+// 悬停 / ↑↓ / Enter / Esc：键盘与鼠标走同一套 hover 索引
+TEST(tray_menu_hover_keyboard_and_escape) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+  xcap::TrayMenuWindow menu;
+  ASSERT_TRUE(menu.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  const xcap::RectF workArea = xcap::PhysicalToDip(monitor.physicalWork, monitor);
+
+  menu.Show(monitor, workArea, false);
+  const xcap::RectF origin = menu.physicalRect();
+
+  // 鼠标移到第 3 项（打开截图文件夹）中心
+  const xcap::Rect item2 = menu.ButtonRectForTest(2);
+  const LPARAM at2 = MAKELPARAM(item2.x - static_cast<int>(origin.x) + item2.w / 2,
+                                item2.y - static_cast<int>(origin.y) + item2.h / 2);
+  ::SendMessageW(menu.hwnd(), WM_MOUSEMOVE, 0, at2);
+  EXPECT_EQ(2, menu.hoverIndex());
+
+  // ↓ 到第 4 项、↑ 回第 3 项；从首项再 ↑ 应绕到末项
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_DOWN, 0);
+  EXPECT_EQ(3, menu.hoverIndex());
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_UP, 0);
+  EXPECT_EQ(2, menu.hoverIndex());
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_UP, 0);
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_UP, 0);
+  EXPECT_EQ(0, menu.hoverIndex());
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_UP, 0);
+  EXPECT_EQ(5, menu.hoverIndex());
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_DOWN, 0);
+  EXPECT_EQ(0, menu.hoverIndex());
+
+  // Esc：收起并通知调用方
+  bool dismissed = false;
+  menu.SetOnDismiss([&dismissed]() { dismissed = true; });
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_ESCAPE, 0);
+  EXPECT_FALSE(menu.IsVisible());
+  EXPECT_TRUE(dismissed);
+
+  // 再弹出，Enter 激活当前悬停项（末项＝退出）
+  xcap::TrayCommand activated = xcap::TrayCommand::Screenshot;
+  bool gotActivate = false;
+  menu.SetOnActivate([&](xcap::TrayCommand command) {
+    activated = command;
+    gotActivate = true;
+  });
+  menu.Show(monitor, workArea, false);
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_UP, 0);  // -1 → 末项
+  EXPECT_EQ(5, menu.hoverIndex());
+  ::SendMessageW(menu.hwnd(), WM_KEYDOWN, VK_RETURN, 0);
+  EXPECT_TRUE(gotActivate);
+  EXPECT_TRUE(activated == xcap::TrayCommand::Exit);
+  EXPECT_FALSE(menu.IsVisible());
+
+  // 鼠标点第 1 项（开始截图）
+  menu.Show(monitor, workArea, false);
+  const xcap::RectF origin2 = menu.physicalRect();
+  const xcap::Rect item0 = menu.ButtonRectForTest(0);
+  const LPARAM at0 = MAKELPARAM(item0.x - static_cast<int>(origin2.x) + item0.w / 2,
+                                item0.y - static_cast<int>(origin2.y) + item0.h / 2);
+  ::SendMessageW(menu.hwnd(), WM_LBUTTONUP, 0, at0);
+  EXPECT_TRUE(activated == xcap::TrayCommand::Screenshot);
+  EXPECT_FALSE(menu.IsVisible());
+}

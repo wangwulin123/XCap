@@ -1,5 +1,7 @@
 #include "shell/TrayMenu.h"
 
+#include <windowsx.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -282,11 +284,13 @@ void TrayMenuWindow::Show(const MonitorInfo& anchorMonitor, const RectF& workAre
 }
 
 void TrayMenuWindow::Hide() {
+  // 先落 visible_ 再收窗：ShowWindow 会立刻派发 WM_KILLFOCUS，否则会被当成"点了外面"再收一次
+  visible_ = false;
+  hoverIndex_ = -1;
+  trackingLeave_ = false;
   if (hwnd_ != nullptr) {
     ::ShowWindow(hwnd_, SW_HIDE);
   }
-  hoverIndex_ = -1;
-  visible_ = false;
 }
 
 Rect TrayMenuWindow::ButtonRectForTest(int index) const {
@@ -297,6 +301,37 @@ Rect TrayMenuWindow::ButtonRectForTest(int index) const {
   const Rect physical = DipToPhysical(item, monitor_);
   return Rect{RoundToInt(physicalRect_.x) + physical.x, RoundToInt(physicalRect_.y) + physical.y,
               physical.w, physical.h};
+}
+
+int TrayMenuWindow::HitTestItem(int screenX, int screenY) const {
+  for (int i = 0; i < static_cast<int>(layout_.items.size()); ++i) {
+    const Rect rect = ButtonRectForTest(i);
+    if (screenX >= rect.x && screenX < rect.x + rect.w && screenY >= rect.y &&
+        screenY < rect.y + rect.h) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+void TrayMenuWindow::SetHover(int index) {
+  if (hoverIndex_ == index) {
+    return;
+  }
+  hoverIndex_ = index;
+  Paint();
+}
+
+void TrayMenuWindow::Activate(int index) {
+  if (index < 0 || index >= static_cast<int>(TrayMenu::Items().size())) {
+    return;
+  }
+  const TrayCommand command = TrayMenu::Items()[static_cast<size_t>(index)].command;
+  // 先收起再执行：动作里可能弹出遮罩/设置窗，菜单必须已经不在屏幕上
+  Hide();
+  if (onActivate_) {
+    onActivate_(command);
+  }
 }
 
 LRESULT CALLBACK TrayMenuWindow::WndProcThunk(HWND window, UINT message, WPARAM wParam,
@@ -319,8 +354,75 @@ LRESULT CALLBACK TrayMenuWindow::WndProcThunk(HWND window, UINT message, WPARAM 
 }
 
 LRESULT TrayMenuWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
-  if (message == WM_MOUSEACTIVATE) {
-    return MA_ACTIVATE;
+  switch (message) {
+    case WM_MOUSEACTIVATE:
+      return MA_ACTIVATE;
+    case WM_MOUSEMOVE: {
+      if (!trackingLeave_) {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd_, 0};
+        trackingLeave_ = ::TrackMouseEvent(&track) != FALSE;
+      }
+      POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+      ::ClientToScreen(hwnd_, &pt);
+      SetHover(HitTestItem(pt.x, pt.y));
+      return 0;
+    }
+    case WM_MOUSELEAVE:
+      trackingLeave_ = false;
+      SetHover(-1);
+      return 0;
+    case WM_SETCURSOR: {
+      if (LOWORD(lParam) == HTCLIENT) {
+        POINT pt{};
+        ::GetCursorPos(&pt);
+        const bool overItem = HitTestItem(pt.x, pt.y) >= 0;
+        ::SetCursor(::LoadCursorW(nullptr, overItem ? IDC_HAND : IDC_ARROW));
+        return TRUE;
+      }
+      break;
+    }
+    case WM_LBUTTONUP: {
+      POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+      ::ClientToScreen(hwnd_, &pt);
+      Activate(HitTestItem(pt.x, pt.y));
+      return 0;
+    }
+    case WM_KEYDOWN:
+      switch (wParam) {
+        case VK_DOWN:
+          SetHover((hoverIndex_ + 1) % static_cast<int>(layout_.items.size()));
+          return 0;
+        case VK_UP:
+          SetHover((hoverIndex_ <= 0 ? static_cast<int>(layout_.items.size()) : hoverIndex_) - 1);
+          return 0;
+        case VK_RETURN:
+          if (hoverIndex_ >= 0) {
+            Activate(hoverIndex_);
+          }
+          return 0;
+        case VK_ESCAPE:
+          Hide();
+          if (onDismiss_) {
+            onDismiss_();
+          }
+          return 0;
+        default:
+          break;
+      }
+      break;
+    case WM_KILLFOCUS:
+    case WM_ACTIVATE:
+      // 点到菜单外面（或切走焦点）＝收起：与系统菜单的手感一致
+      if (visible_ && (message == WM_KILLFOCUS || LOWORD(wParam) == WA_INACTIVE)) {
+        Hide();
+        if (onDismiss_) {
+          onDismiss_();
+        }
+        return 0;
+      }
+      break;
+    default:
+      break;
   }
   return ::DefWindowProcW(hwnd_, message, wParam, lParam);
 }
