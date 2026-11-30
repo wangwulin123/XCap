@@ -1,0 +1,146 @@
+#include "output/ClipboardService.h"
+
+#include <windows.h>
+
+#include <cstring>
+#include <vector>
+
+namespace xcap {
+namespace {
+
+// 打开剪贴板：被其它程序占用时失败
+bool OpenClipboardWithRetry(const ClipboardWriteOptions& options, bool* outBusy) {
+  *outBusy = false;
+  for (int attempt = 0; attempt <= options.retries; ++attempt) {
+    if (::OpenClipboard(nullptr) != 0) {
+      return true;
+    }
+    *outBusy = true;
+    if (attempt < options.retries) {
+      ::Sleep(static_cast<DWORD>(options.retryDelayMs));
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+Result<void> WriteBitmapToClipboard(const CapturedBitmap& bitmap, const ClipboardWriteOptions& options) {
+  if (!bitmap.IsValid()) {
+    return Err(ErrorCode::ClipboardUnsupported);
+  }
+
+  const size_t pixelBytes = bitmap.pixels.size() * sizeof(uint32_t);
+  const size_t totalBytes = sizeof(BITMAPV5HEADER) + pixelBytes;
+
+  HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, totalBytes);
+  if (memory == nullptr) {
+    return Err(ErrorCode::ClipboardWriteFailed);
+  }
+
+  auto* data = static_cast<uint8_t*>(::GlobalLock(memory));
+  if (data == nullptr) {
+    ::GlobalFree(memory);
+    return Err(ErrorCode::ClipboardWriteFailed);
+  }
+
+  BITMAPV5HEADER header{};
+  header.bV5Size = sizeof(BITMAPV5HEADER);
+  header.bV5Width = bitmap.width;
+  header.bV5Height = -bitmap.height;  // 负数 = 自上而下，与屏幕坐标一致
+  header.bV5Planes = 1;
+  header.bV5BitCount = 32;
+  header.bV5Compression = BI_BITFIELDS;
+  header.bV5SizeImage = static_cast<DWORD>(pixelBytes);
+  header.bV5RedMask = 0x00FF0000u;
+  header.bV5GreenMask = 0x0000FF00u;
+  header.bV5BlueMask = 0x000000FFu;
+  header.bV5AlphaMask = 0xFF000000u;
+  header.bV5CSType = LCS_WINDOWS_COLOR_SPACE;
+  header.bV5Intent = LCS_GM_IMAGES;
+
+  std::memcpy(data, &header, sizeof(header));
+  std::memcpy(data + sizeof(header), bitmap.pixels.data(), pixelBytes);
+  ::GlobalUnlock(memory);
+
+  bool busy = false;
+  if (!OpenClipboardWithRetry(options, &busy)) {
+    ::GlobalFree(memory);
+    return Err(busy ? ErrorCode::ClipboardBusy : ErrorCode::ClipboardWriteFailed);
+  }
+
+  ::EmptyClipboard();
+  if (::SetClipboardData(CF_DIBV5, memory) == nullptr) {
+    ::CloseClipboard();
+    ::GlobalFree(memory);
+    return Err(ErrorCode::ClipboardWriteFailed);
+  }
+  // 所有权已交给剪贴板，不能再 GlobalFree
+  ::CloseClipboard();
+  return Ok();
+}
+
+CapturedBitmap ReadBitmapFromClipboard() {
+  CapturedBitmap bitmap;
+  if (::OpenClipboard(nullptr) == 0) {
+    return bitmap;
+  }
+  HANDLE handle = ::GetClipboardData(CF_DIBV5);
+  bool isV5 = true;
+  if (handle == nullptr) {
+    handle = ::GetClipboardData(CF_DIB);
+    isV5 = false;
+  }
+  if (handle == nullptr) {
+    ::CloseClipboard();
+    return bitmap;
+  }
+
+  const auto* data = static_cast<const uint8_t*>(::GlobalLock(handle));
+  if (data == nullptr) {
+    ::CloseClipboard();
+    return bitmap;
+  }
+  const size_t total = ::GlobalSize(handle);
+
+  int width = 0;
+  int height = 0;
+  int bitCount = 0;
+  size_t headerSize = 0;
+  if (isV5 && total >= sizeof(BITMAPV5HEADER)) {
+    BITMAPV5HEADER header{};
+    std::memcpy(&header, data, sizeof(header));
+    width = static_cast<int>(header.bV5Width);
+    height = static_cast<int>(header.bV5Height);
+    bitCount = header.bV5BitCount;
+    headerSize = header.bV5Size;
+  } else if (total >= sizeof(BITMAPINFOHEADER)) {
+    BITMAPINFOHEADER header{};
+    std::memcpy(&header, data, sizeof(header));
+    width = static_cast<int>(header.biWidth);
+    height = static_cast<int>(header.biHeight);
+    bitCount = header.biBitCount;
+    headerSize = header.biSize;
+  }
+
+  const bool topDown = height < 0;
+  const int absHeight = topDown ? -height : height;
+  if (width > 0 && absHeight > 0 && bitCount == 32 && total >= headerSize) {
+    bitmap.width = width;
+    bitmap.height = absHeight;
+    bitmap.pixels.assign(static_cast<size_t>(width) * absHeight, 0);
+    const size_t stride = static_cast<size_t>(width) * 4u;
+    const uint8_t* pixels = data + headerSize;
+    for (int y = 0; y < absHeight; ++y) {
+      const int sourceRow = topDown ? y : (absHeight - 1 - y);
+      std::memcpy(bitmap.pixels.data() + static_cast<size_t>(y) * width,
+                  pixels + static_cast<size_t>(sourceRow) * stride, stride);
+    }
+  }
+
+  ::GlobalUnlock(handle);
+  ::CloseClipboard();
+  return bitmap;
+}
+
+}  // namespace xcap
