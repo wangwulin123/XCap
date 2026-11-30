@@ -1,4 +1,4 @@
-#include "TargetWindow.h"
+﻿#include "TargetWindow.h"
 
 #include <algorithm>
 #include <string>
@@ -38,6 +38,7 @@ bool TargetWindow::Create(HINSTANCE instance, const Options& options, const wcha
   height_ = options.height;
   contentHeight_ = options.contentHeight;
   background_ = options.background;
+  solid_ = options.solid;
 
   hwnd_ = ::CreateWindowExW(0, kTargetClass, title, WS_OVERLAPPEDWINDOW, 100, 100, width_, height_,
                             nullptr, nullptr, instance, this);
@@ -114,13 +115,18 @@ void TargetWindow::Paint(HDC dc, const RECT& client) {
   ::FillRect(dc, &client, back);
   ::DeleteObject(back);
 
+  if (solid_) {
+    return;
+  }
+
   const int bandHeight = kBandHeight;
   const int cycle = bandHeight * kBandCount;
   for (int y = client.top; y < client.bottom; ++y) {
     const int absolute = y + scrollOffset_;
     const int index = (absolute / bandHeight) % kBandCount;
     HBRUSH brush = ::CreateSolidBrush(kBands[index]);
-    RECT line{y, client.left, y + 1, client.right};
+    // RECT 顺序是 (left, top, right, bottom)
+    RECT line{client.left, y, client.right, y + 1};
     ::FillRect(dc, &line, brush);
     ::DeleteObject(brush);
     (void)cycle;
@@ -156,3 +162,4 @@ void TargetWindow::Paint(HDC dc, const RECT& client) {
 }
 
 }  // namespace xcap
+

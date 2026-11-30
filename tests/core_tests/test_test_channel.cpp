@@ -7,19 +7,10 @@
 
 namespace {
 
-// 测试客户端：连接命名管道、发一行命令、带超时读一行响应（避免测试挂死）
-// 服务线程是异步启动的，连接需要短暂重试，否则会撞上"实例还没创建"的瞬间。
-std::string SendCommand(const wchar_t* pipeName, const std::string& request, DWORD timeoutMs = 2000) {
-  HANDLE pipe = INVALID_HANDLE_VALUE;
-  const DWORD deadline = ::GetTickCount() + timeoutMs;
-  while (::GetTickCount() < deadline) {
-    pipe = ::CreateFileW(pipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                         FILE_FLAG_OVERLAPPED, nullptr);
-    if (pipe != INVALID_HANDLE_VALUE) {
-      break;
-    }
-    ::Sleep(10);
-  }
+// 单次尝试：连接管道、发一行命令、带超时读一行响应。失败返回空串。
+std::string TrySendOnce(const wchar_t* pipeName, const std::string& request, DWORD timeoutMs) {
+  HANDLE pipe = ::CreateFileW(pipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OVERLAPPED, nullptr);
   if (pipe == INVALID_HANDLE_VALUE) {
     return std::string();
   }
@@ -28,26 +19,24 @@ std::string SendCommand(const wchar_t* pipeName, const std::string& request, DWO
   overlapped.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::string response;
 
-  auto writeAll = [&](const std::string& data) {
-    DWORD written = 0;
-    const BOOL started =
-        ::WriteFile(pipe, data.data(), static_cast<DWORD>(data.size()), &written, &overlapped);
-    if (started) {
-      ::GetOverlappedResult(pipe, &overlapped, &written, FALSE);
-    } else if (::GetLastError() == ERROR_IO_PENDING) {
-      ::WaitForSingleObject(overlapped.hEvent, timeoutMs);
-      ::GetOverlappedResult(pipe, &overlapped, &written, FALSE);
+  // 写请求
+  DWORD written = 0;
+  const BOOL writeStarted =
+      ::WriteFile(pipe, request.data(), static_cast<DWORD>(request.size()), &written, &overlapped);
+  if (!writeStarted && ::GetLastError() == ERROR_IO_PENDING) {
+    if (::WaitForSingleObject(overlapped.hEvent, timeoutMs) != WAIT_OBJECT_0) {
+      ::CancelIoEx(pipe, &overlapped);
     }
-    ::ResetEvent(overlapped.hEvent);
-  };
+    ::GetOverlappedResult(pipe, &overlapped, &written, FALSE);
+  }
+  ::ResetEvent(overlapped.hEvent);
 
-  writeAll(request);
-
+  // 读响应
   char buffer[256];
   while (true) {
-    DWORD read = 0;
+    DWORD bytes = 0;
     ::ResetEvent(overlapped.hEvent);
-    const BOOL started = ::ReadFile(pipe, buffer, sizeof(buffer), &read, &overlapped);
+    const BOOL started = ::ReadFile(pipe, buffer, sizeof(buffer), &bytes, &overlapped);
     if (!started) {
       if (::GetLastError() != ERROR_IO_PENDING) {
         break;
@@ -56,14 +45,14 @@ std::string SendCommand(const wchar_t* pipeName, const std::string& request, DWO
         ::CancelIoEx(pipe, &overlapped);
         break;
       }
-      if (!::GetOverlappedResult(pipe, &overlapped, &read, FALSE)) {
+      if (!::GetOverlappedResult(pipe, &overlapped, &bytes, FALSE)) {
         break;
       }
     }
-    if (read == 0) {
+    if (bytes == 0) {
       break;
     }
-    response.append(buffer, read);
+    response.append(buffer, bytes);
     if (response.find('\n') != std::string::npos) {
       break;
     }
@@ -72,6 +61,20 @@ std::string SendCommand(const wchar_t* pipeName, const std::string& request, DWO
   ::CloseHandle(overlapped.hEvent);
   ::CloseHandle(pipe);
   return response;
+}
+
+// 测试客户端：服务端每次请求后重建管道实例，"连上却没拿到响应"属正常竞态，
+// 因此整请求重试，直到超时。
+std::string SendCommand(const wchar_t* pipeName, const std::string& request, DWORD timeoutMs = 2000) {
+  const DWORD deadline = ::GetTickCount() + timeoutMs;
+  while (::GetTickCount() < deadline) {
+    const std::string response = TrySendOnce(pipeName, request, 400);
+    if (!response.empty()) {
+      return response;
+    }
+    ::Sleep(5);
+  }
+  return std::string();
 }
 
 }  // namespace
@@ -113,7 +116,7 @@ TEST(test_channel_stop_releases_pipe) {
   channel.Stop();
   EXPECT_FALSE(channel.IsRunning());
   // 停止后连接应立即失败（说明管道已释放，不会残留实例）
-  EXPECT_EQ(std::string(), SendCommand(xcap::TestChannel::PipeName(), "ping\n", 500));
+  EXPECT_EQ(std::string(), SendCommand(xcap::TestChannel::PipeName(), "ping\n", 300));
 }
 
 TEST(test_channel_start_is_idempotent) {

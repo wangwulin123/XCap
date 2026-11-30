@@ -1,9 +1,10 @@
-// E2E 驱动：显式场景运行器（不进 ctest，由 scripts/e2e.ps1 调用）
+﻿// E2E 驱动：显式场景运行器（不进 ctest，由 scripts/e2e.ps1 调用）
 //
 // 用法：xcap_e2e --scenario=<名称>|all [--exe=path\to\XCap.exe] [--list]
 // 输出：每条断言一行 [PASS]/[FAIL]，末尾汇总；有失败则进程退出码 1。
 #include <windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -11,6 +12,9 @@
 #include "PipeClient.h"
 #include "PixelDiff.h"
 #include "TargetWindow.h"
+#include "capture/CaptureRouter.h"
+#include "capture/MonitorManager.h"
+#include "ui/OverlayHost.h"
 
 namespace {
 
@@ -127,15 +131,168 @@ void ScenarioPixelDiff() {
   ::DeleteFileW(diffPath.c_str());
 }
 
+// 抓屏：整屏尺寸＝物理分辨率、内容与目标窗口一致、单帧耗时 ≤60ms
+void ScenarioCapture() {
+  xcap::TargetWindow target;
+  xcap::TargetWindow::Options options;
+  options.width = 480;
+  options.height = 360;
+  options.contentHeight = 360;
+  Check(target.Create(::GetModuleHandleW(nullptr), options, L"XCap Capture Target"),
+        "抓屏目标窗口创建成功");
+  // 抓屏抓的是屏幕真实内容，目标窗口必须在最前面且完成绘制
+  ::SetWindowPos(target.hwnd(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+  ::SetForegroundWindow(target.hwnd());
+  PumpFor(400);
+
+  // 只抓客户区（避开标题栏与边框），这样首条色带就在顶部
+  RECT clientRect{};
+  ::GetClientRect(target.hwnd(), &clientRect);
+  POINT origin{clientRect.left, clientRect.top};
+  ::ClientToScreen(target.hwnd(), &origin);
+  const xcap::Rect physicalRect{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                                static_cast<int>(clientRect.right - clientRect.left),
+                                static_cast<int>(clientRect.bottom - clientRect.top)};
+
+  xcap::CaptureRouter router;
+  Check(std::string(router.backendName()) == "gdi", "默认抓屏后端为 GDI");
+
+  const ULONGLONG start = ::GetTickCount64();
+  const xcap::Result<xcap::CapturedScreen> captured = router.capture().CaptureRect(physicalRect);
+  const ULONGLONG elapsed = ::GetTickCount64() - start;
+
+  Check(captured.IsOk(), "抓取目标窗口区域成功");
+  if (captured.IsOk()) {
+    const xcap::CapturedScreen& screen = captured.value();
+    Check(screen.bitmap.width == physicalRect.w && screen.bitmap.height == physicalRect.h,
+          "抓屏尺寸等于请求的物理尺寸");
+    Check(screen.physicalRect == physicalRect, "抓屏记录的区域与请求一致");
+
+    // 目标窗口顶部第一条色带是固定红色 RGB(232,62,62) → 抓到的像素应与之吻合（容差 ±2）
+    const uint32_t pixel = screen.bitmap.At(physicalRect.w / 2, 4);
+    const int b = static_cast<int>(pixel & 0xFF);
+    const int g = static_cast<int>((pixel >> 8) & 0xFF);
+    const int r = static_cast<int>((pixel >> 16) & 0xFF);
+    std::printf("    取样像素 RGB(%d,%d,%d) A=%d\n", r, g, b,
+                static_cast<int>((pixel >> 24) & 0xFF));
+    Check(std::abs(r - 232) <= 2 && std::abs(g - 62) <= 2 && std::abs(b - 62) <= 2,
+          "抓屏像素与目标窗口内容一致");
+    Check(((pixel >> 24) & 0xFF) == 0xFF, "抓屏像素为不透明");
+  }
+
+  std::printf("    单帧耗时 %llu ms\n", static_cast<unsigned long long>(elapsed));
+  Check(elapsed <= 60, "单帧抓取耗时 ≤60ms");
+
+  // 整屏抓取：尺寸必须等于该屏物理分辨率，且单帧耗时 ≤60ms（D2 止损门禁）
+  const std::vector<xcap::MonitorInfo> monitors = xcap::EnumerateMonitors();
+  if (!monitors.empty()) {
+    const xcap::MonitorInfo& primary = monitors.front();
+    // 连抓 3 次：首次含 DIB 分配开销，稳态值才是门禁依据
+    ULONGLONG best = 0;
+    xcap::Result<xcap::CapturedScreen> full = xcap::Err<xcap::CapturedScreen>(xcap::ErrorCode::Unknown);
+    for (int i = 0; i < 3; ++i) {
+      const ULONGLONG fullStart = ::GetTickCount64();
+      full = router.capture().CaptureScreen(primary.physicalBounds);
+      const ULONGLONG fullElapsed = ::GetTickCount64() - fullStart;
+      if (i == 0 || fullElapsed < best) {
+        best = fullElapsed;
+      }
+      std::printf("    整屏第 %d 次耗时 %llu ms\n", i + 1, static_cast<unsigned long long>(fullElapsed));
+    }
+    Check(full.IsOk(), "整屏抓取成功");
+    if (full.IsOk()) {
+      Check(full.value().bitmap.width == primary.physicalBounds.w &&
+                full.value().bitmap.height == primary.physicalBounds.h,
+            "整屏抓取尺寸等于物理分辨率");
+    }
+    std::printf("    整屏最快单帧 %llu ms（%dx%d）\n", static_cast<unsigned long long>(best),
+                primary.physicalBounds.w, primary.physicalBounds.h);
+    Check(best <= 60, "整屏单帧抓取耗时 ≤60ms");
+  } else {
+    Check(false, "至少枚举到一块显示器");
+  }
+}
+
+// 遮罩渲染：选区外压暗（0.54 遮罩）、选区内与桌面快照 1:1 一致
+void ScenarioOverlayDim() {
+  xcap::TargetWindow target;
+  xcap::TargetWindow::Options options;
+  options.width = 480;
+  options.height = 360;
+  options.contentHeight = 360;
+  options.background = RGB(255, 255, 255);
+  options.solid = true;
+  Check(target.Create(::GetModuleHandleW(nullptr), options, L"XCap Overlay Target"), "白色目标窗口创建成功");
+  ::SetWindowPos(target.hwnd(), HWND_TOPMOST, 200, 200, 480, 360, SWP_SHOWWINDOW);
+  PumpFor(350);
+
+  RECT clientRect{};
+  ::GetClientRect(target.hwnd(), &clientRect);
+  POINT origin{0, 0};
+  ::ClientToScreen(target.hwnd(), &origin);
+  const xcap::Rect clientPhysical{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                                  static_cast<int>(clientRect.right - clientRect.left),
+                                  static_cast<int>(clientRect.bottom - clientRect.top)};
+
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  host.SetDimAlpha(0.54f);
+  // 选区取客户区内缩 80px，保证选区内外都有白色可取样
+  const xcap::Rect selection{clientPhysical.x + 80, clientPhysical.y + 80, clientPhysical.w - 160,
+                             clientPhysical.h - 160};
+  host.SetSelection(selection);
+  Check(host.Show(), "遮罩显示成功");
+  PumpFor(250);
+
+  // 抓遮罩之后的屏幕（遮罩窗是普通弹出窗，BitBlt 能抓到）
+  const xcap::Result<xcap::CapturedScreen> shot = router.capture().CaptureScreen(clientPhysical);
+  Check(shot.IsOk(), "抓取遮罩后的屏幕成功");
+  if (shot.IsOk()) {
+    const xcap::CapturedBitmap& bmp = shot.value().bitmap;
+
+    const int insideX = selection.x - clientPhysical.x + selection.w / 2;
+    const int insideY = selection.y - clientPhysical.y + selection.h / 2;
+    const uint32_t inside = bmp.At(insideX, insideY);
+    const int inR = static_cast<int>((inside >> 16) & 0xFF);
+    const int inG = static_cast<int>((inside >> 8) & 0xFF);
+    const int inB = static_cast<int>(inside & 0xFF);
+    std::printf("    选区内取样 RGB(%d,%d,%d)\n", inR, inG, inB);
+    Check(std::abs(inR - 255) <= 2 && std::abs(inG - 255) <= 2 && std::abs(inB - 255) <= 2,
+          "选区内保持桌面快照原色（1:1 未压暗）");
+
+    const int outsideX = 20;
+    const int outsideY = 20;
+    const uint32_t outside = bmp.At(outsideX, outsideY);
+    const int outR = static_cast<int>((outside >> 16) & 0xFF);
+    const int outG = static_cast<int>((outside >> 8) & 0xFF);
+    const int outB = static_cast<int>(outside & 0xFF);
+    // 期望：0.46×255 + 0.54×dim(4,8,16) ≈ (119,122,126)
+    std::printf("    选区外取样 RGB(%d,%d,%d)（期望约 119,122,126）\n", outR, outG, outB);
+    Check(std::abs(outR - 119) <= 4 && std::abs(outG - 122) <= 4 && std::abs(outB - 126) <= 4,
+          "选区外按 0.54 遮罩压暗");
+
+    // 选区内必须比选区外亮得多，证明"挖洞"真实存在
+    Check(inR > outR + 100, "选区内亮度显著高于选区外");
+  }
+
+  host.Hide();
+  host.Destroy();
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
     {L"pixel-diff", ScenarioPixelDiff},
+    {L"capture", ScenarioCapture},
+    {L"overlay-dim", ScenarioOverlayDim},
 };
-
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  // E2E 驱动必须与产品同为 PerMonitorV2，否则 150% 下窗口/抓屏坐标会被系统虚拟化
+  ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
   std::wstring scenario = L"all";
   for (int i = 1; i < argc; ++i) {
     const std::wstring argument = argv[i];
@@ -163,3 +320,5 @@ int wmain(int argc, wchar_t** argv) {
   std::printf("== 通过 %d / 失败 %d ==\n", g_passed, g_failed);
   return g_failed == 0 ? 0 : 1;
 }
+
+

@@ -1,4 +1,4 @@
-#include "AppController.h"
+﻿#include "AppController.h"
 
 #include "app/AppMessages.h"
 
@@ -78,12 +78,18 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   }
   tray_.Create(messageWindow_, kTrayIcon, kTrayIconId);
 
-  // 占位遮罩 + 全局快捷键：T1.1 起替换为真实遮罩与会话流程
-  if (overlay_.Create(instance_)) {
-    overlay_.SetOnDismiss([this]() { /* 占位态：直接回到托盘 */ });
-  }
+  // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
+  overlayHost_.Initialize(instance_, &captureRouter_);
+  overlayHost_.InitializeFloatBar(L"Ctrl Shift A");
+  overlayHost_.SetOnDismiss([this]() { /* 占位态：回到待机，T1.10 接入状态机 */ });
   if (hotkey_.Initialize(messageWindow_, 1)) {
-    hotkey_.SetOnPressed([this]() { overlay_.Show(); });
+    hotkey_.SetOnPressed([this]() {
+      if (overlayHost_.IsVisible()) {
+        overlayHost_.Hide();
+      } else {
+        overlayHost_.Show();
+      }
+    });
     hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
   }
 
@@ -100,7 +106,7 @@ std::string AppController::HandleTestCommand(const std::string& command) {
   }
   if (command == "state") {
     // T0.7 阶段只有"待机 / 占位遮罩可见"两种状态，T1.10 接入真实状态机
-    return std::string("state=") + (overlay_.IsVisible() ? "Overlay" : "Idle") + "\n";
+    return std::string("state=") + (overlayHost_.IsVisible() ? "Overlay" : "Idle") + "\n";
   }
   if (command == "quit") {
     Quit();
@@ -145,3 +151,4 @@ int AppController::Run() {
 }
 
 }  // namespace xcap
+

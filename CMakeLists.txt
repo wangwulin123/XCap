@@ -39,7 +39,8 @@ add_library(xcap_win STATIC ${XCAP_WIN_SOURCES})
 target_include_directories(xcap_win PUBLIC "${XCAP_SRC}/win" "${XCAP_SRC}/core" "${XCAP_SRC}/pal")
 target_link_libraries(xcap_win PUBLIC xcap_core)
 target_link_libraries(xcap_win PUBLIC
-  d2d1 dwrite d3d11 dxgi shlwapi shell32 ole32 windowscodecs uxtheme dwmapi user32 gdi32 advapi32)
+  d2d1 dwrite d3d11 dxgi shlwapi shell32 ole32 windowscodecs uxtheme dwmapi user32 gdi32 advapi32
+  shcore msimg32)
 target_link_libraries(xcap_win PRIVATE xcap_warnings_win)
 
 # ---------------------------------------------------------------------------

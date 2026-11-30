@@ -1,15 +1,17 @@
-// 应用控制器：启动序列、消息窗口、退出清理（实施计划 T0.7b，后续任务在此挂服务）
+﻿// 应用控制器：启动序列、消息窗口、退出清理（实施计划 T0.7b，后续任务在此挂服务）
 #pragma once
 
 #include <windows.h>
 
 #include <string>
+
 #include "app/SingleInstance.h"
 #include "app/TestChannel.h"
+#include "capture/CaptureRouter.h"
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
 #include "shell/TrayService.h"
-#include "ui/OverlayWindow.h"
+#include "ui/OverlayHost.h"
 
 namespace xcap {
 
@@ -45,10 +47,12 @@ class AppController {
   EventLoop loop_;
   TrayService tray_;
   HotkeyService hotkey_;
-  OverlayWindow overlay_;
+  CaptureRouter captureRouter_;
+  OverlayHost overlayHost_;
   TestChannel testChannel_;
   bool testMode_ = false;
   bool quitRequested_ = false;
 };
 
 }  // namespace xcap
+
