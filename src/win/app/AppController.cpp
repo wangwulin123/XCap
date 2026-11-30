@@ -903,8 +903,10 @@ void AppController::ShowTrayMenu() {
     return;
   }
   const RectF workArea = PhysicalToDip(anchor->physicalWork, *anchor);
-  trayMenu_.Show(*anchor, workArea, config_.autoStart);
-  SPDLOG_INFO("弹出托盘菜单 屏={} 自启勾选={}", anchor->id, config_.autoStart);
+  // 勾选态取注册表实际值（用户手改/删除 Run 项后菜单不能骗人）
+  const bool autoStart = autoStart_.IsEnabledFor(executablePath_);
+  trayMenu_.Show(*anchor, workArea, autoStart);
+  SPDLOG_INFO("弹出托盘菜单 屏={} 自启勾选={}", anchor->id, autoStart ? 1 : 0);
 }
 
 void AppController::HandleTrayCommand(TrayCommand command) {
@@ -928,10 +930,23 @@ void AppController::HandleTrayCommand(TrayCommand command) {
     case TrayCommand::Settings:
       ShowSettings();
       return;
-    case TrayCommand::ToggleAutoStart:
-      SPDLOG_INFO("托盘菜单切换开机自启（T3.4 交付）");
-      ShowToast(ToastKind::Info, L"开机自启", L"将在下一步提供");
+    case TrayCommand::ToggleAutoStart: {
+      // 托盘项同样直接改注册表（与设置页开关一套逻辑），失败提示并保持原状
+      const bool enabling = !autoStart_.IsEnabledFor(executablePath_);
+      const Result<void> applied =
+          enabling ? autoStart_.Enable(executablePath_) : autoStart_.Disable();
+      if (applied.IsErr()) {
+        SPDLOG_WARN("托盘切换开机自启失败 开启={} 错误码={}", enabling ? 1 : 0,
+                    static_cast<int>(applied.error()));
+        ShowToast(ToastKind::Failed, enabling ? L"开机自启未能开启" : L"开机自启未能关闭",
+                  L"注册表写入被系统拒绝");
+        return;
+      }
+      config_.autoStart = enabling;
+      PersistConfig();
+      SPDLOG_INFO("托盘菜单切换开机自启 {}", enabling ? "开启" : "关闭");
       return;
+    }
     case TrayCommand::Exit:
       Quit();
       return;
