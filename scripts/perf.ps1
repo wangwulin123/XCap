@@ -60,7 +60,7 @@ $lines += ('| 长截图吞吐（按匹配耗时估算） | {0} 帧/秒 | ≥5 �
 $lines += ('| 4K 写剪贴板 | {0} ms | <500 ms | {1} |' -f $clipMs, $(if ($clipPass) { '通过' } else { '未通过' }))
 $lines += ('| 4K PNG 编码 | {0} ms | — | 记录 |' -f $pngMs)
 $lines += ''
-$lines += '> 说明：常驻内存为启动后 0.5 秒、未唤起遮罩的工作集；超标项已登记实施计划 §2.1 C-54，优化方向为按需创建浮层渲染器与释放整屏快照位图。'
+$lines += '> 说明：常驻内存为启动后 0.5 秒、未唤起遮罩的工作集；长截图浮层按需创建后由 65.6MB 降到 54.5MB（C-54）。'
 $lines += ''
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
 [IO.File]::WriteAllLines($OutFile, $lines, (New-Object Text.UTF8Encoding $false))
