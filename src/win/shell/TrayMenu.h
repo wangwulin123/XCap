@@ -4,8 +4,13 @@
 // 尺寸/配色一律走 core/DesignTokens.h（tok::kMenu*），避免两处数值。
 #pragma once
 
+#include <windows.h>
+
 #include <array>
 #include <cstddef>
+
+#include "capture/DpiHelper.h"
+#include "session.h"
 
 namespace xcap {
 
@@ -38,6 +43,71 @@ class TrayMenu {
 
   // 勾选态是运行时状态（来自开机自启的实际注册状态），不烘进常量表
   static bool IsChecked(TrayCommand command, bool autoStartRegistered);
+};
+
+// 菜单几何（DIP，坐标相对菜单左上角）。纯函数求值，绘制与命中判定共用同一份结果。
+struct TrayMenuLayout {
+  float width = 0.f;
+  float height = 0.f;
+  float headTop = 0.f;     // 头部内容区起点
+  float headLineY = 0.f;   // 头部下边线
+  std::array<RectF, TrayMenu::kItemCount> items{};
+  std::array<float, TrayMenu::kSeparatorCount> separators{};
+};
+
+// 尺寸全部由令牌推出：7 内边距 + 头部（6+22+10+5+1）+ 6×36 + 2×（1+5+5）+ 7
+TrayMenuLayout SolveTrayMenuLayout();
+
+// 工作区内贴右下角：菜单下缘与任务栏上缘留 kMenuAnchorGap，右缘留 kMenuAnchorRight
+RectF SolveTrayMenuPosition(const RectF& workAreaDip, const TrayMenuLayout& layout);
+
+class D2DRenderer;
+class TrayMenuWindow {
+ public:
+  TrayMenuWindow() = default;
+  ~TrayMenuWindow();
+
+  TrayMenuWindow(const TrayMenuWindow&) = delete;
+  TrayMenuWindow& operator=(const TrayMenuWindow&) = delete;
+
+  // renderer 由调用方持有：D2D 的 DC 渲染目标不可重入，每个浮层一套
+  bool Create(HINSTANCE instance, D2DRenderer* renderer);
+
+  // 在 anchorMonitor 的工作区内贴右下角弹出；anchorPhysical 为托盘图标矩形（仅用于竖向避让）
+  void Show(const MonitorInfo& anchorMonitor, const RectF& workAreaDip, bool autoStartChecked);
+  void Hide();
+  bool IsVisible() const { return visible_; }
+
+  const RectF& physicalRect() const { return physicalRect_; }
+  HWND hwnd() const { return hwnd_; }
+  // 第 index 项（0..5）的物理矩形，测试通道与命中判定共用
+  Rect ButtonRectForTest(int index) const;
+  const TrayMenuLayout& layout() const { return layout_; }
+
+ private:
+  static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+  LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
+
+  void EnsureSurface();
+  void ReleaseSurface();
+  void Paint();
+
+  HWND hwnd_ = nullptr;
+  D2DRenderer* renderer_ = nullptr;
+  MonitorInfo monitor_;
+  TrayMenuLayout layout_;
+  RectF physicalRect_;
+  float scale_ = 1.f;
+  bool visible_ = false;
+  bool autoStartChecked_ = false;
+  int hoverIndex_ = -1;
+
+  HDC memoryDc_ = nullptr;
+  HBITMAP bitmap_ = nullptr;
+  HGDIOBJ oldBitmap_ = nullptr;
+  void* bits_ = nullptr;
+  int surfaceWidth_ = 0;
+  int surfaceHeight_ = 0;
 };
 
 }  // namespace xcap

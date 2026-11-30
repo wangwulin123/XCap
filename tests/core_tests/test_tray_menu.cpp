@@ -1,8 +1,13 @@
 #include "TestRunner.h"
 
+#include <windows.h>
+
+#include <cmath>
 #include <string>
 
+#include "capture/MonitorManager.h"
 #include "shell/TrayMenu.h"
+#include "ui/D2DRenderer.h"
 
 using xcap::TrayCommand;
 using xcap::TrayMenu;
@@ -59,4 +64,81 @@ TEST(tray_menu_title_has_no_version) {
   const std::wstring title = TrayMenu::Title();
   EXPECT_TRUE(title == L"XCap");
   EXPECT_TRUE(title.find_first_of(L"0123456789") == std::wstring::npos);
+}
+
+// 尺寸全部由令牌推出：内边距 7 + 头部 44 + 6×36 + 2×11 + 7 = 296；宽 226
+TEST(tray_menu_layout_matches_prototype) {
+  const xcap::TrayMenuLayout layout = xcap::SolveTrayMenuLayout();
+  EXPECT_NEAR(226.f, layout.width, 0.01f);
+  EXPECT_NEAR(296.f, layout.height, 0.01f);
+  // 首项顶边 = 内边距 + 头部；每项高 36、左右各留 7
+  EXPECT_NEAR(51.f, layout.items[0].y, 0.01f);
+  EXPECT_NEAR(7.f, layout.items[0].x, 0.01f);
+  EXPECT_NEAR(212.f, layout.items[0].w, 0.01f);
+  EXPECT_NEAR(36.f, layout.items[0].h, 0.01f);
+  for (size_t i = 1; i < layout.items.size(); ++i) {
+    const float expected = layout.items[i - 1].y + 36.f +
+                           (xcap::TrayMenu::Items()[i].separatorBefore ? 11.f : 0.f);
+    EXPECT_NEAR(expected, layout.items[i].y, 0.01f);
+  }
+  EXPECT_NEAR(253.f, layout.items[5].y, 0.01f);
+  // 分隔线在占位块中间：上下各留 5px
+  EXPECT_NEAR(128.f, layout.separators[0], 0.01f);
+  EXPECT_NEAR(247.f, layout.separators[1], 0.01f);
+}
+
+// 贴工作区右下角，与任务栏留 8px、与右缘留 12px
+TEST(tray_menu_position_anchors_bottom_right) {
+  const xcap::TrayMenuLayout layout = xcap::SolveTrayMenuLayout();
+  const xcap::RectF position = xcap::SolveTrayMenuPosition(xcap::RectF{0.f, 0.f, 3440.f, 1368.f}, layout);
+  EXPECT_NEAR(3202.f, position.x, 0.01f);
+  EXPECT_NEAR(1064.f, position.y, 0.01f);
+  EXPECT_NEAR(226.f, position.w, 0.01f);
+  EXPECT_NEAR(296.f, position.h, 0.01f);
+}
+
+// 真窗：宽度/高度按 150% 换算成物理像素，贴在该屏工作区右下角
+TEST(tray_menu_window_geometry_matches_layout) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize());
+
+  xcap::TrayMenuWindow menu;
+  ASSERT_TRUE(menu.Create(::GetModuleHandleW(nullptr), &renderer));
+  EXPECT_FALSE(menu.IsVisible());
+
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  const xcap::RectF workArea = xcap::PhysicalToDip(monitor.physicalWork, monitor);
+  menu.Show(monitor, workArea, true);
+  EXPECT_TRUE(menu.IsVisible());
+  EXPECT_TRUE(::IsWindowVisible(menu.hwnd()) != FALSE);
+
+  const xcap::RectF rect = menu.physicalRect();
+  const uint32_t dpi = static_cast<uint32_t>(monitor.scale * 96.f + 0.5f);
+  EXPECT_TRUE(rect.w == xcap::tok::RoundToPx(xcap::tok::kMenuW, dpi));
+  EXPECT_TRUE(std::abs((monitor.physicalWork.Right() - static_cast<int>(rect.x + rect.w)) -
+                       xcap::tok::RoundToPx(xcap::tok::kMenuAnchorRight, dpi)) <= 1);
+  EXPECT_TRUE(std::abs((monitor.physicalWork.Bottom() - static_cast<int>(rect.y + rect.h)) -
+                       xcap::tok::RoundToPx(xcap::tok::kMenuAnchorGap, dpi)) <= 1);
+
+  // 六项自上而下排布，每项高 36 DIP，宽度撑满菜单内边距之内
+  for (int i = 0; i < 6; ++i) {
+    const xcap::Rect item = menu.ButtonRectForTest(i);
+    EXPECT_TRUE(item.w == xcap::tok::RoundToPx(xcap::tok::kMenuW - xcap::tok::kMenuPad * 2.f, dpi));
+    EXPECT_TRUE(item.h == xcap::tok::RoundToPx(xcap::tok::kMenuItemH, dpi));
+    EXPECT_TRUE(std::abs((item.x - static_cast<int>(rect.x)) -
+                         xcap::tok::RoundToPx(xcap::tok::kMenuPad, dpi)) <= 1);
+    if (i > 0) {
+      const xcap::Rect previous = menu.ButtonRectForTest(i - 1);
+      const int gap = xcap::TrayMenu::Items()[static_cast<size_t>(i)].separatorBefore
+                          ? xcap::tok::RoundToPx(xcap::tok::kMenuSepH + xcap::tok::kMenuSepMargin * 2.f, dpi)
+                          : 0;
+      EXPECT_TRUE(std::abs(item.y - (previous.y + previous.h + gap)) <= 1);
+    }
+  }
+  // 越界索引不返回垃圾矩形
+  const xcap::Rect none = menu.ButtonRectForTest(9);
+  EXPECT_TRUE(none.w == 0 && none.h == 0);
+
+  menu.Hide();
+  EXPECT_FALSE(menu.IsVisible());
 }

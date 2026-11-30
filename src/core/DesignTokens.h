@@ -206,6 +206,22 @@ inline constexpr float kMenuRadius = kRadiusLg;
 inline constexpr float kMenuIcon = 17.f;
 inline constexpr float kMenuCheck = 16.f;
 inline constexpr float kMenuSepMargin = 5.f;
+inline constexpr float kMenuSepH = 1.f;
+inline constexpr float kMenuHeadMark = 22.f;      // .tm-head 应用标记
+inline constexpr float kMenuHeadMarkRadius = 7.f;
+inline constexpr float kMenuHeadPadTop = 6.f;     // .tm-head padding 6px 8px 10px
+inline constexpr float kMenuHeadPadBottom = 10.f;
+inline constexpr float kMenuHeadMarginBottom = 5.f;
+inline constexpr float kMenuItemPadX = 9.f;       // .tm-item padding 0 9px
+inline constexpr float kMenuItemGap = 10.f;       // .tm-item gap:10px
+inline constexpr float kMenuAnchorRight = 12.f;   // 菜单右缘距工作区右缘
+inline constexpr float kMenuAnchorGap = 8.f;      // 菜单下缘距任务栏上缘
+inline constexpr float kFontMenuHead = 13.f;      // .tm-head b
+
+// 菜单配色（原型 .tm-item / .tm-item:hover / 退出项）
+inline constexpr Color kMenuText = Color::FromRgb(0x2A3345);
+inline constexpr Color kMenuIconInk = Color::FromRgb(0x6B7688);
+inline constexpr Color kMenuDangerInk = Color::FromRgb(0xB42318);
 
 // ---------------------------------------------------------------------------
 // 设置窗
