@@ -307,13 +307,17 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     SPDLOG_INFO("快捷键试注册成功并已保存 {}", xcap::ToUtf8(text));
     return true;
   });
-  // 开机自启：真实写 HKCU\Run
+  // 开机自启：真实写 HKCU\Run；失败回滚开关并提示（T3.4c）
   settingsWindow_.SetOnAutoStartToggled([this](bool enabled) {
     const Result<void> applied =
         enabled ? autoStart_.Enable(executablePath_) : autoStart_.Disable();
     if (applied.IsErr()) {
       SPDLOG_WARN("开机自启{}失败 错误码={}", enabled ? "开启" : "关闭",
                   static_cast<int>(applied.error()));
+      // 开关是乐观翻转的：按注册表实际值重画，把它拨回去
+      settingsWindow_.Update(MakeSettingsViewState());
+      ShowToast(ToastKind::Failed, enabled ? L"开机自启未能开启" : L"开机自启未能关闭",
+                L"注册表写入被系统拒绝");
       return;
     }
     config_.autoStart = enabled;
