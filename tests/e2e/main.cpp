@@ -7,12 +7,15 @@
 #include <cstdio>
 #include <string>
 
+#include "AppProcess.h"
+#include "PipeClient.h"
 #include "TargetWindow.h"
 
 namespace {
 
 int g_failed = 0;
 int g_passed = 0;
+std::wstring g_exePath;
 
 std::string ToNarrow(const std::wstring& text) {
   if (text.empty()) {
@@ -79,8 +82,28 @@ struct Scenario {
   void (*run)();
 };
 
+// 应用冒烟：连续启动/退出 3 次，验证控制通道、退出码与无残留进程
+void ScenarioAppSmoke() {
+  for (int round = 1; round <= 3; ++round) {
+    xcap_e2e::AppProcess app;
+    Check(app.Launch(g_exePath), "应用启动成功");
+    Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+    Check(xcap_e2e::PipeClient::Send("ping") == "pong\n", "ping 返回 pong");
+    const std::string state = xcap_e2e::PipeClient::Send("state");
+    Check(state.rfind("state=", 0) == 0, "state 返回状态文本");
+    Check(xcap_e2e::PipeClient::Send("quit") == "ok\n", "quit 被接受");
+    const int exitCode = app.WaitForExit(5000);
+    Check(exitCode == 0, "进程正常退出（退出码 0）");
+    Check(!app.IsRunning(), "进程已结束，无残留");
+    if (round < 3) {
+      Check(xcap_e2e::PipeClient::Send("ping", 300).empty(), "上轮退出后通道已释放");
+    }
+  }
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
+    {L"app-smoke", ScenarioAppSmoke},
 };
 
 }  // namespace
@@ -91,6 +114,8 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring argument = argv[i];
     if (argument.rfind(L"--scenario=", 0) == 0) {
       scenario = argument.substr(11);
+    } else if (argument.rfind(L"--exe=", 0) == 0) {
+      g_exePath = argument.substr(6);
     } else if (argument == L"--list") {
       for (const Scenario& item : kScenarios) {
         std::printf("%s\n", ToNarrow(item.name).c_str());
