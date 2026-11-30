@@ -16,6 +16,7 @@
 #include "TargetWindow.h"
 #include "capture/CaptureRouter.h"
 #include "capture/MonitorManager.h"
+#include "output/ImageCodecWic.h"
 #include "ui/OverlayHost.h"
 
 namespace {
@@ -523,12 +524,19 @@ void ScenarioOverlayLoop() {
   DWORD userEnd = 0;
   DWORD handlesStart = 0;
   DWORD handlesEnd = 0;
+  int copied = 0;
 
   for (int iteration = 0; iteration < 100; ++iteration) {
     host.Show();
     const xcap::Rect bounds = host.monitors()[firstMonitor].physicalBounds;
-    host.SetSelection(xcap::Rect{bounds.x + 100, bounds.y + 100, 320, 200});
+    const xcap::Rect selection{bounds.x + 100, bounds.y + 100, 320, 200};
+    host.SetSelection(selection);
     host.SetDimAlpha(0.62f);
+    // 复制会话：合成 + 写剪贴板（与决策条 Enter 走同一条数据链路）
+    const xcap::Result<xcap::CapturedBitmap> composed = host.ComposeSelection();
+    if (composed.IsOk() && xcap::CopyBitmapToClipboard(composed.value()).IsOk()) {
+      ++copied;
+    }
     host.SetSelection(xcap::Rect{});
     host.SetDimAlpha(0.54f);
     host.Hide();
@@ -558,9 +566,12 @@ void ScenarioOverlayLoop() {
   }
 
   const long long growth = static_cast<long long>(workingSetEnd) - static_cast<long long>(workingSetStart);
-  std::printf("    工作集 %lld KB → %lld KB（增长 %lld KB），GDI %lu→%lu，USER %lu→%lu，句柄 %lu→%lu\n",
-              static_cast<long long>(workingSetStart / 1024), static_cast<long long>(workingSetEnd / 1024),
-              growth / 1024, gdiStart, gdiEnd, userStart, userEnd, handlesStart, handlesEnd);
+  std::printf("    100 次复制会话成功 %d 次；工作集 %lld KB → %lld KB（增长 %lld KB），"
+              "GDI %lu→%lu，USER %lu→%lu，句柄 %lu→%lu\n",
+              copied, static_cast<long long>(workingSetStart / 1024),
+              static_cast<long long>(workingSetEnd / 1024), growth / 1024, gdiStart, gdiEnd, userStart,
+              userEnd, handlesStart, handlesEnd);
+  Check(copied >= 95, "100 次复制会话绝大多数成功（剪贴板偶发占用允许少量失败）");
   Check(growth <= 5LL * 1024 * 1024, "100 次会话后工作集增长 ≤5MB");
   const long long gdiDelta = static_cast<long long>(gdiEnd) - static_cast<long long>(gdiStart);
   const long long userDelta = static_cast<long long>(userEnd) - static_cast<long long>(userStart);
