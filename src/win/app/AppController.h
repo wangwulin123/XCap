@@ -86,6 +86,7 @@ class AppController {
   // ---- 长截图（T2.4/T2.6/T2.7）：真滚轮、真拼接、长图输出 ----
   // 进入：首帧取遮罩快照里的选区，遮罩挖洞露出目标窗口，装滚轮钩子
   void EnterLongShot();
+  void EnsureLongShotUi();
   // 退出：keepCache=true 表示切回普通截图但保留已拼帧（同选区可续拼，T2.5）
   void ExitLongShot(bool keepCache);
   // 抓一帧并喂给拼接引擎，更新预览条/决策条/状态提示
@@ -147,6 +148,7 @@ class AppController {
   bool tooLongWarned_ = false;
   bool guideShown_ = false;
   bool capturing_ = false;
+  bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
   Config config_;
   std::wstring configPath_;
   TestChannel testChannel_;
