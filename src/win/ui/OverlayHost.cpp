@@ -2,6 +2,7 @@
 
 #include "PixelComposer.h"
 #include "capture/MonitorManager.h"
+#include "infra/Log.h"
 
 namespace xcap {
 
@@ -10,8 +11,13 @@ OverlayHost::~OverlayHost() { Destroy(); }
 void OverlayHost::Initialize(HINSTANCE instance, CaptureRouter* router) {
   instance_ = instance;
   router_ = router;
-  chromeRenderer_.Initialize(D2D1_ALPHA_MODE_IGNORE);
+  if (!chromeRenderer_.Initialize(D2D1_ALPHA_MODE_IGNORE)) {
+    SPDLOG_ERROR("初始化遮罩渲染器失败：描边与尺寸标签将不可见");
+  }
   monitors_ = EnumerateMonitors();
+  if (monitors_.empty()) {
+    SPDLOG_ERROR("没有枚举到任何显示器");
+  }
   CreateWindowsForMonitors();
 }
 
@@ -264,6 +270,9 @@ bool OverlayHost::Show() {
       windows_[i]->SetSnapshot(captured.value().bitmap);
     } else {
       allCaptured = false;
+      SPDLOG_ERROR("抓屏失败 屏幕#{} 区域=({},{},{}x{}) 错误码={}", i, monitors_[i].physicalBounds.x,
+                   monitors_[i].physicalBounds.y, monitors_[i].physicalBounds.w,
+                   monitors_[i].physicalBounds.h, static_cast<int>(captured.error()));
     }
     windows_[i]->SetDimAlpha(dimAlpha_);
     windows_[i]->SetSelection(selection_);
@@ -353,6 +362,10 @@ void OverlayHost::Rebuild() {
   const bool wasVisible = visible_;
   Destroy();
   monitors_ = EnumerateMonitors();
+  SPDLOG_INFO("显示器变化，重建遮罩 屏幕数={} 可见={}", monitors_.size(), wasVisible ? 1 : 0);
+  if (monitors_.empty()) {
+    SPDLOG_ERROR("显示器变化后没有枚举到任何显示器");
+  }
   CreateWindowsForMonitors();
   if (wasVisible) {
     Show();

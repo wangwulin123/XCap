@@ -4,6 +4,7 @@
 
 #include "FileNameGenerator.h"
 #include "app/AppMessages.h"
+#include "infra/Log.h"
 #include "infra/PathsWin.h"
 #include "output/ImageCodecWic.h"
 #include "output/SaveService.h"
@@ -93,14 +94,19 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   instance_ = instance != nullptr ? instance : ::GetModuleHandleW(nullptr);
   testMode_ = commandLine.find(L"--test-mode") != std::wstring::npos;
   if (!RegisterWindowClass()) {
+    SPDLOG_ERROR("注册消息窗口类失败 error={}", ::GetLastError());
     return false;
   }
   messageWindow_ = ::CreateWindowExW(0, kMessageWindowClass, kAppWindowTitle, WS_POPUP, 0, 0, 0, 0,
                                      nullptr, nullptr, instance_, this);
   if (messageWindow_ == nullptr) {
+    SPDLOG_ERROR("创建消息窗口失败 error={}", ::GetLastError());
     return false;
   }
-  tray_.Create(messageWindow_, kTrayIcon, kTrayIconId);
+  if (!tray_.Create(messageWindow_, kTrayIcon, kTrayIconId)) {
+    // 托盘图标缺失不影响截图主流程（热键仍可用），因此只告警
+    SPDLOG_WARN("添加托盘图标失败 error={}", ::GetLastError());
+  }
 
   // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
   overlayHost_.Initialize(instance_, &captureRouter_);
@@ -109,13 +115,23 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   // 配置：读不到或损坏就用默认，不让用户因为配置文件而打不开程序
   configPath_ = DefaultConfigPath();
   const Result<Config> loaded = LoadConfigFromFile(configPath_);
+  if (loaded.IsErr()) {
+    SPDLOG_WARN("读取配置失败，使用默认配置 路径={} 错误码={}", xcap::ToUtf8(configPath_),
+                static_cast<int>(loaded.error()));
+  }
   config_ = loaded.IsOk() ? loaded.value() : ConfigDefaults();
+  SPDLOG_INFO("配置就绪 路径={} 格式={} 前缀={}", xcap::ToUtf8(configPath_),
+              SaveFormatExtension(config_.format), config_.namePrefix);
 
   // 决策条与 Toast：点按钮/按 Enter 都走同一条动作路径
-  decisionRenderer_.Initialize();
+  if (!decisionRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化决策条渲染器失败");
+  }
   decisionBar_.Create(instance_, &decisionRenderer_);
   decisionBar_.SetOnButton([this](int index) { ApplyDecisionAction(index); });
-  toastRenderer_.Initialize();
+  if (!toastRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化 Toast 渲染器失败");
+  }
   toast_.Create(instance_, &toastRenderer_);
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
@@ -158,13 +174,29 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
         ActivateOverlay();
       }
     });
-    hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
+    const Result<void> registered = hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
+    if (registered.IsErr()) {
+      // F03：热键被别人占用时托盘仍可用，因此只告警不阻断启动
+      SPDLOG_WARN("注册全局热键 Ctrl+Shift+A 失败 原因={}",
+                  registered.error() == ErrorCode::HotkeyConflict ? "已被其他程序占用" : "系统拒绝");
+    } else {
+      SPDLOG_INFO("全局热键已注册 Ctrl+Shift+A");
+    }
+  } else {
+    SPDLOG_ERROR("初始化热键服务失败");
   }
 
   // 测试模式才开启控制通道：正常使用时不监听任何 IPC
   if (testMode_) {
-    testChannel_.Start([this](const std::string& command) { return HandleTestCommand(command); });
+    if (!testChannel_.Start([this](const std::string& command) { return HandleTestCommand(command); })) {
+      SPDLOG_WARN("启动测试控制通道失败");
+    } else {
+      SPDLOG_INFO("测试控制通道已启动 pipe={}", xcap::ToUtf8(TestChannel::PipeName()));
+    }
   }
+  SPDLOG_INFO("应用就绪 显示器={} 屏幕={}x{}", overlayHost_.monitors().size(),
+              overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.w,
+              overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.h);
   return true;
 }
 
@@ -245,9 +277,13 @@ void AppController::ActivateOverlay() {
   overlayHost_.Show();
   // 唤起瞬间就按当前光标命中：窗口 → 该窗口；桌面 → 整个虚拟桌面（含任务栏）
   overlayHost_.RefreshHoverFromCursor();
+  const Rect& hover = overlayHost_.hover();
+  SPDLOG_INFO("唤起遮罩 屏幕={} 命中=({},{},{}x{})", overlayHost_.monitors().size(), hover.x, hover.y,
+              hover.w, hover.h);
 }
 
 void AppController::DismissSession() {
+  SPDLOG_INFO("退出截图 状态={}", SessionStateName(session_.state()));
   HideDecisionBar();
   overlayHost_.Hide();
   overlayHost_.SetSelection(Rect{});
@@ -260,6 +296,8 @@ void AppController::SelectByHover() {
     return;
   }
   overlayHost_.SetSelection(hoverBeforeDown_);
+  SPDLOG_INFO("单击选中 ({},{},{}x{})", hoverBeforeDown_.x, hoverBeforeDown_.y, hoverBeforeDown_.w,
+              hoverBeforeDown_.h);
   ShowDecisionBar();
 }
 
@@ -269,6 +307,7 @@ void AppController::ShowDecisionBar() {
   if (selection.Empty() || anchor == nullptr) {
     return;
   }
+  SPDLOG_INFO("进入决策态 选区=({},{},{}x{})", selection.x, selection.y, selection.w, selection.h);
   decisionBar_.Show(*anchor, selection,
                     std::to_wstring(selection.w) + L" × " + std::to_wstring(selection.h));
 }
@@ -277,6 +316,7 @@ void AppController::HideDecisionBar() { decisionBar_.Hide(); }
 
 void AppController::ShowToast(ToastKind kind, const std::wstring& title,
                               const std::wstring& subtitle) {
+  SPDLOG_INFO("提示 {} · {}", xcap::ToUtf8(title), xcap::ToUtf8(subtitle));
   const MonitorInfo* anchor = overlayHost_.anchorMonitor();
   if (anchor == nullptr || overlayHost_.monitors().empty()) {
     toast_.Show(overlayHost_.monitors().empty() ? MonitorInfo{} : overlayHost_.monitors().front(),
@@ -299,6 +339,7 @@ void AppController::ApplyDecisionAction(int index) {
       break;
     case DecisionAction::LongShot:
       // 长截图采集在 Phase 2 实现：这里只做状态迁移，不伪造长图
+      SPDLOG_INFO("决策条选择长截图（采集在 Phase 2 交付）");
       session_.Dispatch(SessionEvent::DecideLongShot);
       HideDecisionBar();
       break;
@@ -308,14 +349,18 @@ void AppController::ApplyDecisionAction(int index) {
 void AppController::CopySelectionToClipboard() {
   const Result<CapturedBitmap> composed = overlayHost_.ComposeSelection();
   if (composed.IsErr()) {
+    SPDLOG_ERROR("复制失败：合成选区画面失败 错误码={}", static_cast<int>(composed.error()));
     ShowToast(ToastKind::Failed, L"复制失败", L"无法合成选区画面");
     return;
   }
   const Result<void> copied = CopyBitmapToClipboard(composed.value());
   if (copied.IsErr()) {
+    SPDLOG_ERROR("复制失败：写剪贴板失败 尺寸={}x{} 错误码={}", composed.value().width,
+                 composed.value().height, static_cast<int>(copied.error()));
     ShowToast(ToastKind::Failed, L"复制失败", L"剪贴板被其他程序占用");
     return;
   }
+  SPDLOG_INFO("已复制到剪贴板 {}x{}", composed.value().width, composed.value().height);
   ShowToast(ToastKind::Success, L"已复制到剪贴板",
             std::to_wstring(composed.value().width) + L" × " +
                 std::to_wstring(composed.value().height));
@@ -343,6 +388,7 @@ std::wstring AppController::CreateDefaultSaveName() {
 void AppController::SaveSelectionToFile() {
   const Result<CapturedBitmap> composed = overlayHost_.ComposeSelection();
   if (composed.IsErr()) {
+    SPDLOG_ERROR("保存失败：合成选区画面失败 错误码={}", static_cast<int>(composed.error()));
     ShowToast(ToastKind::Failed, L"保存失败", L"无法合成选区画面");
     return;
   }
@@ -353,20 +399,26 @@ void AppController::SaveSelectionToFile() {
   const Result<SaveDialogResult> chosen = ShowSaveDialog(options);
   if (chosen.IsErr()) {
     if (chosen.error() == ErrorCode::SaveCanceled) {
+      SPDLOG_INFO("另存为被取消，保持决策态");
       return;  // 用户取消：会话保持在决策态，不提示失败
     }
+    SPDLOG_ERROR("保存失败：打不开另存为对话框 错误码={}", static_cast<int>(chosen.error()));
     ShowToast(ToastKind::Failed, L"保存失败", L"无法打开另存为对话框");
     return;
   }
   const Result<void> saved = SaveScreenshot(composed.value(), chosen.value().path,
                                             chosen.value().format, &config_, configPath_);
   if (saved.IsErr()) {
+    SPDLOG_ERROR("保存失败：写入目标文件失败 路径={} 错误码={}", xcap::ToUtf8(chosen.value().path),
+                 static_cast<int>(saved.error()));
     ShowToast(ToastKind::Failed, L"保存失败", L"目标文件写入失败");
     return;
   }
   const size_t slash = chosen.value().path.find_last_of(L"\\/");
   const std::wstring fileName =
       slash == std::wstring::npos ? chosen.value().path : chosen.value().path.substr(slash + 1);
+  SPDLOG_INFO("已保存 {}x{} → {}", composed.value().width, composed.value().height,
+              xcap::ToUtf8(chosen.value().path));
   ShowToast(ToastKind::Success, L"已保存", fileName);
   HideDecisionBar();
   overlayHost_.Hide();

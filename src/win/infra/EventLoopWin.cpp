@@ -1,5 +1,7 @@
 #include "EventLoopWin.h"
 
+#include "infra/Log.h"
+
 namespace xcap {
 
 bool EventLoop::Pump() {
@@ -33,6 +35,8 @@ WakeReason EventLoop::Wait(HANDLE wakeEvent, DWORD timeoutMs) {
   if (result == WAIT_TIMEOUT) {
     return WakeReason::Timeout;
   }
+  // 其余（WAIT_FAILED / WAIT_ABANDONED 等）按退出处理，至少留一条痕迹便于排查
+  SPDLOG_WARN("消息循环等待异常 result={} error={}", result, ::GetLastError());
   return WakeReason::Quit;
 }
 

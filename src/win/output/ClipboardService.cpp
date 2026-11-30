@@ -1,10 +1,12 @@
-﻿#include "output/ClipboardService.h"
+#include "output/ClipboardService.h"
 
 #include <windows.h>
 
 #include <atomic>
 #include <cstring>
 #include <vector>
+
+#include "infra/Log.h"
 
 namespace xcap {
 namespace {
@@ -37,6 +39,7 @@ void SetClipboardBusyInjectionForTest(int failures) { g_injectedBusy.store(failu
 
 Result<void> WriteBitmapToClipboard(const CapturedBitmap& bitmap, const ClipboardWriteOptions& options) {
   if (!bitmap.IsValid()) {
+    SPDLOG_ERROR("写剪贴板失败：位图无效 {}x{}", bitmap.width, bitmap.height);
     return Err(ErrorCode::ClipboardUnsupported);
   }
 
@@ -45,11 +48,13 @@ Result<void> WriteBitmapToClipboard(const CapturedBitmap& bitmap, const Clipboar
 
   HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, totalBytes);
   if (memory == nullptr) {
+    SPDLOG_ERROR("写剪贴板失败：分配 {} 字节失败", totalBytes);
     return Err(ErrorCode::ClipboardWriteFailed);
   }
 
   auto* data = static_cast<uint8_t*>(::GlobalLock(memory));
   if (data == nullptr) {
+    SPDLOG_ERROR("写剪贴板失败：锁定内存失败 error={}", ::GetLastError());
     ::GlobalFree(memory);
     return Err(ErrorCode::ClipboardWriteFailed);
   }
@@ -75,12 +80,15 @@ Result<void> WriteBitmapToClipboard(const CapturedBitmap& bitmap, const Clipboar
 
   bool busy = false;
   if (!OpenClipboardWithRetry(options, &busy)) {
+    SPDLOG_ERROR("写剪贴板失败：{}（重试 {} 次）", busy ? "剪贴板被占用" : "打开剪贴板失败",
+                 options.retries);
     ::GlobalFree(memory);
     return Err(busy ? ErrorCode::ClipboardBusy : ErrorCode::ClipboardWriteFailed);
   }
 
   ::EmptyClipboard();
   if (::SetClipboardData(CF_DIBV5, memory) == nullptr) {
+    SPDLOG_ERROR("写剪贴板失败：SetClipboardData 失败 error={}", ::GetLastError());
     ::CloseClipboard();
     ::GlobalFree(memory);
     return Err(ErrorCode::ClipboardWriteFailed);

@@ -2,6 +2,10 @@
 
 #include <windows.h>
 
+#include <cstring>
+
+#include "infra/Log.h"
+
 namespace xcap {
 namespace {
 
@@ -21,16 +25,20 @@ BITMAPINFO MakeBitmapInfo(int width, int height) {
 
 Result<CapturedScreen> GdiCapture::CaptureRect(const Rect& physicalRect) {
   if (physicalRect.Empty()) {
+    SPDLOG_WARN("抓屏请求的矩形为空 ({},{},{}x{})", physicalRect.x, physicalRect.y, physicalRect.w,
+                physicalRect.h);
     return Err<CapturedScreen>(ErrorCode::CaptureEmptySelection);
   }
 
   HDC screenDc = ::GetDC(nullptr);
   if (screenDc == nullptr) {
+    SPDLOG_ERROR("抓屏失败：取屏幕 DC 失败 error={}", ::GetLastError());
     return Err<CapturedScreen>(ErrorCode::CaptureFailed);
   }
 
   HDC memoryDc = ::CreateCompatibleDC(screenDc);
   if (memoryDc == nullptr) {
+    SPDLOG_ERROR("抓屏失败：创建内存 DC 失败 error={}", ::GetLastError());
     ::ReleaseDC(nullptr, screenDc);
     return Err<CapturedScreen>(ErrorCode::CaptureFailed);
   }
@@ -39,6 +47,8 @@ Result<CapturedScreen> GdiCapture::CaptureRect(const Rect& physicalRect) {
   void* bits = nullptr;
   HBITMAP bitmap = ::CreateDIBSection(screenDc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
   if (bitmap == nullptr || bits == nullptr) {
+    SPDLOG_ERROR("抓屏失败：创建 DIB 失败 {}x{} error={}", physicalRect.w, physicalRect.h,
+                 ::GetLastError());
     ::DeleteDC(memoryDc);
     ::ReleaseDC(nullptr, screenDc);
     return Err<CapturedScreen>(ErrorCode::CaptureFailed);
@@ -48,6 +58,7 @@ Result<CapturedScreen> GdiCapture::CaptureRect(const Rect& physicalRect) {
   // CAPTUREBLT：把分层窗口也一并抓到；GDI 在 RDP/无 D3D 环境下同样可用
   const BOOL copied = ::BitBlt(memoryDc, 0, 0, physicalRect.w, physicalRect.h, screenDc, physicalRect.x,
                                physicalRect.y, SRCCOPY | CAPTUREBLT);
+  const DWORD bltError = copied ? ERROR_SUCCESS : ::GetLastError();
 
   CapturedScreen screen;
   screen.physicalRect = physicalRect;
@@ -68,6 +79,8 @@ Result<CapturedScreen> GdiCapture::CaptureRect(const Rect& physicalRect) {
   ::ReleaseDC(nullptr, screenDc);
 
   if (!copied) {
+    SPDLOG_ERROR("抓屏失败：BitBlt 失败 区域=({},{},{}x{}) error={}", physicalRect.x, physicalRect.y,
+                 physicalRect.w, physicalRect.h, bltError);
     return Err<CapturedScreen>(ErrorCode::CaptureFailed);
   }
   return Ok(std::move(screen));

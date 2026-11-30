@@ -2,6 +2,8 @@
 
 #include <d2d1helper.h>
 
+#include "infra/Log.h"
+
 namespace xcap {
 namespace {
 
@@ -37,11 +39,16 @@ bool D2DRenderer::Initialize(D2D1_ALPHA_MODE alphaMode) {
   if (initialized_) {
     return true;
   }
-  if (FAILED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory_))) {
+  const HRESULT factoryResult = ::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory_);
+  if (FAILED(factoryResult)) {
+    SPDLOG_ERROR("创建 D2D 工厂失败 hr=0x{:08X}", static_cast<unsigned>(factoryResult));
     return false;
   }
-  if (FAILED(::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                   reinterpret_cast<IUnknown**>(&writeFactory_)))) {
+  const HRESULT writeResult =
+      ::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                            reinterpret_cast<IUnknown**>(&writeFactory_));
+  if (FAILED(writeResult)) {
+    SPDLOG_ERROR("创建 DirectWrite 工厂失败 hr=0x{:08X}", static_cast<unsigned>(writeResult));
     return false;
   }
 
@@ -49,10 +56,15 @@ bool D2DRenderer::Initialize(D2D1_ALPHA_MODE alphaMode) {
       D2D1_RENDER_TARGET_TYPE_DEFAULT,
       D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode), 0.f, 0.f, D2D1_RENDER_TARGET_USAGE_NONE,
       D2D1_FEATURE_LEVEL_DEFAULT);
-  if (FAILED(factory_->CreateDCRenderTarget(&properties, &renderTarget_))) {
+  const HRESULT targetResult = factory_->CreateDCRenderTarget(&properties, &renderTarget_);
+  if (FAILED(targetResult)) {
+    SPDLOG_ERROR("创建 D2D DC 渲染目标失败 hr=0x{:08X}", static_cast<unsigned>(targetResult));
     return false;
   }
-  if (FAILED(renderTarget_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black), &brush_))) {
+  const HRESULT brushResult =
+      renderTarget_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black), &brush_);
+  if (FAILED(brushResult)) {
+    SPDLOG_ERROR("创建 D2D 画刷失败 hr=0x{:08X}", static_cast<unsigned>(brushResult));
     return false;
   }
   initialized_ = true;
