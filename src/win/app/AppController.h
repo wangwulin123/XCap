@@ -4,8 +4,8 @@
 #include <windows.h>
 
 #include <string>
-
 #include "app/SingleInstance.h"
+#include "app/TestChannel.h"
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
 #include "shell/TrayService.h"
@@ -38,6 +38,7 @@ class AppController {
 
   bool RegisterWindowClass();
   void DestroyMessageWindow();
+  std::string HandleTestCommand(const std::string& command);
 
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
@@ -45,6 +46,8 @@ class AppController {
   TrayService tray_;
   HotkeyService hotkey_;
   OverlayWindow overlay_;
+  TestChannel testChannel_;
+  bool testMode_ = false;
   bool quitRequested_ = false;
 };
 
