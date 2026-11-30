@@ -179,6 +179,52 @@ TEST(session_ctrl_s_saves_without_leaving_decision) {
   EXPECT_FALSE(controller.DispatchKey(xcap::SessionKey::CtrlS));
 }
 
+TEST(session_end_releases_captured_resources) {
+  SessionController controller;
+  controller.Dispatch(SessionEvent::Activate);
+  controller.Dispatch(SessionEvent::PrimaryDown);
+  controller.Dispatch(SessionEvent::PrimaryUpLarge);
+  ASSERT_TRUE(controller.state() == SessionState::Decision);
+
+  // 会话中的典型残留：选区、锚定屏、单图位图、长截图缓存
+  controller.session().selectionPhysical = xcap::Rect{10, 20, 300, 200};
+  controller.session().anchorMonitorId = 1;
+  controller.session().guideShownOnce = true;
+  controller.session().scroll = std::make_unique<xcap::ScrollSession>();
+  controller.session().scroll->frameCount = 5;
+  controller.session().scroll->totalHeight = 4800;
+  controller.SetSingleShot(2, 2, {0xFF112233u, 0xFF445566u, 0xFF778899u, 0xFFAABBCCu});
+  ASSERT_TRUE(controller.HasSingleShot());
+
+  controller.EndSession();
+
+  EXPECT_TRUE(controller.state() == SessionState::Idle);
+  EXPECT_TRUE(controller.session().selectionPhysical.Empty());
+  EXPECT_EQ(-1, controller.session().anchorMonitorId);
+  EXPECT_FALSE(controller.session().guideShownOnce);
+  EXPECT_TRUE(controller.session().scroll == nullptr);
+  EXPECT_FALSE(controller.HasSingleShot());
+  EXPECT_TRUE(controller.singleShot().empty());
+  EXPECT_EQ(0, controller.singleShotWidth());
+  EXPECT_EQ(0, controller.singleShotHeight());
+}
+
+TEST(session_dispatch_to_idle_also_releases_resources) {
+  SessionController controller;
+  controller.Dispatch(SessionEvent::Activate);
+  controller.Dispatch(SessionEvent::PrimaryDown);
+  controller.Dispatch(SessionEvent::PrimaryUpLarge);
+  controller.session().selectionPhysical = xcap::Rect{0, 0, 100, 100};
+  controller.SetSingleShot(1, 1, {0xFF000000u});
+
+  // Enter＝确认：迁移到 Idle 的同时必须把截图资源一起释放
+  ASSERT_TRUE(controller.DispatchKey(xcap::SessionKey::Enter));
+  EXPECT_TRUE(controller.state() == SessionState::Idle);
+  EXPECT_TRUE(controller.session().selectionPhysical.Empty());
+  EXPECT_FALSE(controller.HasSingleShot());
+  EXPECT_TRUE(controller.session().scroll == nullptr);
+}
+
 TEST(session_right_click_cancels_any_active_state) {
   SessionController controller;
   controller.Dispatch(SessionEvent::Activate);  // Overlay
