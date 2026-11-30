@@ -192,8 +192,11 @@ TEST(decision_bar_bubble_rejects_invalid_index) {
 
   EXPECT_TRUE(fixture.bar.BubbleRectForTest(-1).Empty());
   EXPECT_TRUE(fixture.bar.BubbleRectForTest(xcap::kDecisionButtonCount).Empty());
-  // 未悬停时不画气泡：卡片上方 10px 处仍是透明
-  EXPECT_FALSE(fixture.bar.BubbleRectForTest(1).Empty());
+
+  // 未悬停时只在几何上留了气泡位，像素必须是透明的（气泡要靠悬停才点亮）
+  const xcap::Rect bubble = fixture.bar.BubbleRectForTest(1);
+  ASSERT_TRUE(!bubble.Empty());
+  EXPECT_EQ(0, Alpha(fixture.AtPhysical(bubble.x + bubble.w / 2, bubble.y + bubble.h / 2)));
 
   fixture.bar.Hide();
 }
