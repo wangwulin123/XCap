@@ -81,7 +81,8 @@ int ZIndexOfClass(unsigned long pid, const wchar_t* className) {
         if (windowPid == state->pid) {
           wchar_t cls[128] = {};
           ::GetClassNameW(hwnd, cls, 128);
-          if (::wcscmp(cls, state->className) == 0 && !state->found) {
+          // 只统计可见窗口：悬浮条按规则隐藏时必须查不到（验收问题 9 的断言依赖这一点）
+          if (::wcscmp(cls, state->className) == 0 && ::IsWindowVisible(hwnd) && !state->found) {
             state->found = true;
             state->index = state->current;
           }
@@ -381,7 +382,15 @@ void ScenarioOverlayChrome() {
   Check(host.InitializeFloatBar(L"Ctrl Shift A"), "顶部悬浮条初始化成功");
   Check(host.Show(), "遮罩显示成功");
   PumpFor(250);
-  Check(host.floatBar() != nullptr && host.floatBar()->IsVisible(), "悬停态悬浮条可见");
+  // 悬浮条只在对"整块桌面"的悬停时显示（验收问题 9）：注入桌面命中再断言
+  host.SetHitTest([](xcap::Point) {
+    xcap::WindowHit hit;
+    hit.isDesktop = true;
+    return hit;
+  });
+  host.RefreshHoverAt(xcap::Point{clientPhysical.x + 4, clientPhysical.y + 4});
+  PumpFor(120);
+  Check(host.floatBar() != nullptr && host.floatBar()->IsVisible(), "悬停桌面时悬浮条可见");
 
   // 起点/终点都取在目标窗口客户区内缩 80px，保证标签与描边周围都是白色快照
   const xcap::Point start{clientPhysical.x + 80, clientPhysical.y + 80};
@@ -714,13 +723,21 @@ void ScenarioOverlayInvoke() {
         "hover 命令返回矩形");
   Check(hw > 0 && hh > 0, "唤起瞬间就命中了窗口/桌面/任务栏（不是空）");
 
-  // 悬浮条必须压在遮罩之上（验收问题 2）：遮罩 Show 会把自己提到置顶层最前，
+  // 悬浮条显隐（验收问题 2 / 9）：只在"悬停整块桌面"（P01 默认态）显示，且必须压在遮罩之上；
+  // 悬停命中具体窗口时隐藏（让位给窗口预览）。遮罩 Show 会把自己提到置顶层最前，
   // 只 ShowWindow 的浮层会被整屏遮罩盖住 —— 用户看到的就是"悬浮条缺失"
+  const xcap::Rect desktopRect = xcap::VirtualDesktopBounds(xcap::EnumerateMonitors());
+  const bool desktopHover = hw == desktopRect.w && hh == desktopRect.h;
   const int overlayZ = ZIndexOfClass(app.pid(), L"XCap.Overlay");
   const int floatBarZ = ZIndexOfClass(app.pid(), L"XCap.FloatBar");
-  std::printf("    Z 序 overlay=%d floatbar=%d\n", overlayZ, floatBarZ);
-  Check(overlayZ >= 0 && floatBarZ >= 0, "唤起后遮罩与悬浮条都存在");
-  Check(floatBarZ < overlayZ, "悬浮条压在遮罩之上（屏幕可见）");
+  std::printf("    Z 序 overlay=%d floatbar=%d desktopHover=%d\n", overlayZ, floatBarZ,
+              desktopHover ? 1 : 0);
+  Check(overlayZ >= 0, "唤起后遮罩存在");
+  if (desktopHover) {
+    Check(floatBarZ >= 0 && floatBarZ < overlayZ, "悬停桌面：悬浮条显示且压在遮罩之上");
+  } else {
+    Check(floatBarZ < 0, "悬停窗口：悬浮条隐藏");
+  }
 
   // 真实鼠标单击悬停窗口 → 决策态（验收问题 5）：测试通道的 click 命令不经过遮罩的
   // 按下处理，抓不到"按下时 hover 已被清空"这类问题，必须用真实鼠标事件走一遍
@@ -732,14 +749,19 @@ void ScenarioOverlayInvoke() {
   SleepMs(250);
   Check(xcap_e2e::PipeClient::Send("state") == "state=Decision\n",
         "真实单击悬停窗口进入决策态");
+  // 决策态（P04）：悬浮条必须让位，只剩决策条
+  Check(ZIndexOfClass(app.pid(), L"XCap.FloatBar") < 0, "决策态悬浮条隐藏");
   Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "真实单击用例收尾回待机");
 
   // 框选 → 取消 → 再唤起：选区必须清空
   Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "再次唤起进入遮罩态（框选用例）");
   Check(xcap_e2e::PipeClient::Send("drag=0,0,120,90") == "state=Decision\n", "框选进入决策态");
   const int decisionBarZ = ZIndexOfClass(app.pid(), L"XCap.DecisionBar");
-  std::printf("    决策条 Z 序=%d\n", decisionBarZ);
-  Check(decisionBarZ >= 0 && decisionBarZ < overlayZ, "决策条压在遮罩之上（屏幕可见）");
+  // 悬浮条隐藏后遮罩的 Z 序号会变化，这里必须现场重取，不能复用唤起时的旧值
+  const int overlayZNow = ZIndexOfClass(app.pid(), L"XCap.Overlay");
+  std::printf("    决策条 Z 序=%d overlay=%d\n", decisionBarZ, overlayZNow);
+  Check(decisionBarZ >= 0 && overlayZNow >= 0 && decisionBarZ < overlayZNow,
+        "决策条压在遮罩之上（屏幕可见）");
   Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 取消回待机");
   Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "再次唤起进入遮罩态");
   const std::string selectionAfterSecond = xcap_e2e::PipeClient::Send("selection");

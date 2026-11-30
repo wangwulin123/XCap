@@ -123,16 +123,39 @@ void OverlayHost::UpdateHover(Point physical) {
   lastHitTestMs_ = ElapsedMs(begin, end);
 
   Rect next;
+  bool isWindow = false;
   if (!monitors_.empty()) {
     const Rect desktop = VirtualDesktopBounds(monitors_);
     // 命中窗口 → 只选该窗口；命中桌面/任务栏等整屏层 → 选中整个虚拟桌面（含任务栏）
-    next = hit.physicalRect.Empty() || hit.isDesktop ? desktop : hit.physicalRect.Intersect(desktop);
+    isWindow = !hit.physicalRect.Empty() && !hit.isDesktop;
+    next = isWindow ? hit.physicalRect.Intersect(desktop) : desktop;
   }
-  if (next == hover_) {
+  hoverIsWindow_ = isWindow;
+  if (next != hover_) {
+    SetHover(next);
+  }
+  // 悬停目标在窗口与桌面之间来回切换时，矩形可能恰好相等也要重算悬浮条
+  SyncFloatBar();
+}
+
+void OverlayHost::SyncFloatBar() {
+  if (!floatBarReady_ || !visible_ || monitors_.empty()) {
     return;
   }
-  SetHover(next);
+  // 只有"纯悬停 + 悬停目标是整块桌面"（P01 默认态）才显示悬浮条：
+  // 悬停命中窗口/任务栏时让位（验收问题 9），拖拽框选与已有选区（P03/P04）同样不显示
+  const bool show = selection_.Empty() && dragPhase_ == DragPhase::None && !hoverIsWindow_;
+  if (show == floatBarShown_) {
+    return;
+  }
+  floatBarShown_ = show;
+  if (show) {
+    floatBar_.Show(PrimaryOrFirstMonitor());
+  } else {
+    floatBar_.Hide();
+  }
 }
+
 
 void OverlayHost::SetHover(const Rect& hover) {
   hover_ = hover;
@@ -216,9 +239,7 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       SetSelection(Rect{});
       SetHover(Rect{});
       SetDimAlpha(tok::kDimAlphaDrag);
-      if (floatBarReady_) {
-        floatBar_.Hide();
-      }
+      SyncFloatBar();
       RepaintAll();
       break;
     case WM_MOUSEMOVE:
@@ -280,9 +301,8 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
         SetSelection(selection_);
         SetDimAlpha(tok::kDimAlpha);
         RepaintAll();
-        if (floatBarReady_ && !monitors_.empty()) {
-          floatBar_.Show(PrimaryOrFirstMonitor());
-        }
+        // 回悬停态时按当前光标重新判定悬浮条：悬停在窗口上仍保持隐藏
+        RefreshHoverFromCursor();
         break;
       }
       dragPhase_ = DragPhase::Decided;
@@ -334,10 +354,11 @@ bool OverlayHost::Show() {
     windows_[i]->Show();
   }
   visible_ = true;
-  // 悬浮条：出现在主屏（或首块屏）顶部居中
-  if (floatBarReady_ && !monitors_.empty()) {
-    const MonitorInfo& anchor = PrimaryOrFirstMonitor();
-    floatBar_.Show(anchor);
+  // 悬浮条不在这里无条件显示：唤起后 AppController 会立刻按光标重算悬停，
+  // 由 SyncFloatBar 决定显隐（悬停在窗口上要隐藏，验收问题 9）
+  floatBarShown_ = false;
+  if (floatBarReady_) {
+    floatBar_.Hide();
   }
   return allCaptured;
 }
@@ -356,8 +377,10 @@ void OverlayHost::SetTemporarilyHidden(bool hidden) {
   if (floatBarReady_ && !monitors_.empty()) {
     if (hidden) {
       floatBar_.Hide();
+      floatBarShown_ = false;
     } else {
-      floatBar_.Show(PrimaryOrFirstMonitor());
+      // 恢复时按当前悬停/选区重算，而不是无条件显示
+      SyncFloatBar();
     }
   }
 }
@@ -436,9 +459,11 @@ void OverlayHost::Hide() {
   moveCandidate_ = false;
   movingSelection_ = false;
   dragPhase_ = DragPhase::None;
+  hoverIsWindow_ = false;
   if (floatBarReady_) {
     floatBar_.Hide();
   }
+  floatBarShown_ = false;
   for (auto& window : windows_) {
     window->Hide();
   }
@@ -475,6 +500,8 @@ void OverlayHost::SetSelection(const Rect& selection) {
   for (auto& window : windows_) {
     window->SetSelection(selection);
   }
+  // 有选区（框选完成 / 单击选中）＝进入决策态：悬浮条让位给决策条
+  SyncFloatBar();
 }
 
 void OverlayHost::SetDimAlpha(float alpha) {
