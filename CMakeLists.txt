@@ -24,6 +24,19 @@ set(XCAP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(XCAP_TESTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 
 # ---------------------------------------------------------------------------
+# 三方库：3rd/<name> 每个都是本仓库的 git 子模块（见 .gitmodules），源码随子模块版本固定
+# spdlog：header-only 引入，不编译它的 src/；SYSTEM 包含目录让 /external:W0 生效，
+# 避免三方头里的告警打断 /WX 的测试目标
+# ---------------------------------------------------------------------------
+add_library(xcap_spdlog INTERFACE)
+target_include_directories(xcap_spdlog SYSTEM INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/3rd/spdlog/include")
+# 全级别都编译进来，运行时按日志器级别过滤：Release 用 info，Debug 用 debug
+target_compile_definitions(xcap_spdlog INTERFACE
+  SPDLOG_HEADER_ONLY
+  SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG)
+
+# ---------------------------------------------------------------------------
 # xcap_core：纯 C++20，禁止包含任何 Windows 头（scripts/ci.ps1 会做源码检查）
 # ---------------------------------------------------------------------------
 file(GLOB XCAP_CORE_SOURCES CONFIGURE_DEPENDS "${XCAP_SRC}/core/*.cpp")
@@ -38,6 +51,8 @@ file(GLOB_RECURSE XCAP_WIN_SOURCES CONFIGURE_DEPENDS "${XCAP_SRC}/win/*.cpp")
 add_library(xcap_win STATIC ${XCAP_WIN_SOURCES})
 target_include_directories(xcap_win PUBLIC "${XCAP_SRC}/win" "${XCAP_SRC}/core" "${XCAP_SRC}/pal")
 target_link_libraries(xcap_win PUBLIC xcap_core)
+# 日志：spdlog（header-only，见 3rd/spdlog）
+target_link_libraries(xcap_win PUBLIC xcap_spdlog)
 target_link_libraries(xcap_win PUBLIC
   d2d1 dwrite d3d11 dxgi shlwapi shell32 ole32 windowscodecs uxtheme dwmapi user32 gdi32 advapi32
   shcore msimg32)
