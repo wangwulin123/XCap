@@ -1,0 +1,291 @@
+// 设计令牌：全部取自产品原型 docs/XCap-原型-v2-2026-11-29.html（实施计划 D15）
+// 单位：DIP（100% 缩放下的逻辑像素）；颜色：sRGB。
+// 禁止在其它文件里散落魔法数字/颜色，一律引用这里。
+#pragma once
+
+#include <cstdint>
+
+namespace xcap::tok {
+
+// ---------------------------------------------------------------------------
+// 颜色
+// ---------------------------------------------------------------------------
+struct Color {
+  uint8_t a = 255;
+  uint8_t r = 0;
+  uint8_t g = 0;
+  uint8_t b = 0;
+
+  // 0xAARRGGBB
+  static constexpr Color FromArgb(uint32_t argb) {
+    return Color{static_cast<uint8_t>((argb >> 24) & 0xFF), static_cast<uint8_t>((argb >> 16) & 0xFF),
+                 static_cast<uint8_t>((argb >> 8) & 0xFF), static_cast<uint8_t>(argb & 0xFF)};
+  }
+
+  // 0xRRGGBB，不透明
+  static constexpr Color FromRgb(uint32_t rgb) {
+    return Color{255, static_cast<uint8_t>((rgb >> 16) & 0xFF), static_cast<uint8_t>((rgb >> 8) & 0xFF),
+                 static_cast<uint8_t>(rgb & 0xFF)};
+  }
+
+  constexpr uint32_t ToArgb() const {
+    return (static_cast<uint32_t>(a) << 24) | (static_cast<uint32_t>(r) << 16) |
+           (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(b);
+  }
+
+  // D2D / 剪贴板使用的 BGRA 排列（以 0xAARRGGBB 形式的整数表达 R/B 互换）
+  constexpr uint32_t ToBgra() const {
+    return (static_cast<uint32_t>(a) << 24) | (static_cast<uint32_t>(b) << 16) |
+           (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(r);
+  }
+
+  constexpr Color WithAlpha(float alpha) const {
+    const float clamped = alpha < 0.f ? 0.f : (alpha > 1.f ? 1.f : alpha);
+    return Color{static_cast<uint8_t>(clamped * 255.f + 0.5f), r, g, b};
+  }
+
+  constexpr Color WithAlphaByte(uint8_t alpha) const { return Color{alpha, r, g, b}; }
+
+  bool operator==(const Color&) const = default;
+};
+
+// 中性色（冷调）
+inline constexpr Color kInk950 = Color::FromRgb(0x070B14);
+inline constexpr Color kInk900 = Color::FromRgb(0x0E1421);
+inline constexpr Color kInk800 = Color::FromRgb(0x161E2E);
+inline constexpr Color kInk700 = Color::FromRgb(0x243049);
+inline constexpr Color kPaper = Color::FromRgb(0xF6F7F9);
+inline constexpr Color kPaper2 = Color::FromRgb(0xEEF0F4);
+inline constexpr Color kCard = Color::FromRgb(0xFFFFFF);
+inline constexpr Color kLine = Color::FromRgb(0xE6E8EE);
+inline constexpr Color kLine2 = Color::FromRgb(0xDBDFE8);
+inline constexpr Color kLine3 = Color::FromRgb(0xCDD3DF);
+inline constexpr Color kTxt = Color::FromRgb(0x101420);
+inline constexpr Color kTxt2 = Color::FromRgb(0x5A6478);
+inline constexpr Color kTxt3 = Color::FromRgb(0x8A93A6);
+inline constexpr Color kTxt4 = Color::FromRgb(0xAEB6C6);
+
+// 品牌
+inline constexpr Color kAccent = Color::FromRgb(0x2F6BF6);
+inline constexpr Color kAccentHi = Color::FromRgb(0x4C82FF);
+inline constexpr Color kAccentDeep = Color::FromRgb(0x1B4FD8);
+inline constexpr Color kAccentSoft = Color::FromRgb(0xEDF2FF);
+inline constexpr Color kAccentLine = Color::FromRgb(0xC9D8FF);
+
+// 语义
+inline constexpr Color kOk = Color::FromRgb(0x12B76A);
+inline constexpr Color kOkSoft = Color::FromRgb(0xE9F8F1);
+inline constexpr Color kWarn = Color::FromRgb(0xF59E0B);
+inline constexpr Color kWarnSoft = Color::FromRgb(0xFFF6E6);
+inline constexpr Color kDanger = Color::FromRgb(0xEF4444);
+inline constexpr Color kDangerSoft = Color::FromRgb(0xFEECEC);
+
+// ---------------------------------------------------------------------------
+// 遮罩与深色玻璃面（基色 + 不透明度分开给，渲染层按需合成）
+// ---------------------------------------------------------------------------
+inline constexpr Color kDimBase = Color::FromRgb(0x040810);
+inline constexpr float kDimAlpha = 0.54f;      // 遮罩默认
+inline constexpr float kDimAlphaDrag = 0.62f;  // 拖拽框选态加深
+
+inline constexpr Color kFloatBarBg = Color::FromRgb(0x0C111C);
+inline constexpr float kFloatBarAlpha = 0.92f;
+
+inline constexpr Color kDecisionBarBg = Color::FromRgb(0x0C111C);
+inline constexpr float kDecisionBarAlpha = 0.94f;
+
+inline constexpr Color kPreviewBg = Color::FromRgb(0x0A0F1A);
+inline constexpr float kPreviewAlpha = 0.86f;
+
+inline constexpr Color kToastBg = Color::FromRgb(0x0B101B);
+inline constexpr float kToastAlpha = 0.95f;
+
+inline constexpr Color kTrayMenuBg = Color::FromRgb(0xFFFFFF);
+inline constexpr float kTrayMenuAlpha = 0.94f;
+
+// 浮层内的细描边与分隔线（白色低透明度）
+inline constexpr float kGlassBorderAlpha = 0.10f;
+inline constexpr float kGlassDividerAlpha = 0.13f;
+
+// 浮层文字
+inline constexpr Color kGlassText = Color::FromRgb(0xE6ECFA);     // 按钮文字
+inline constexpr Color kGlassTextDim = Color::FromRgb(0xEAF0FF);  // 尺寸标签
+inline constexpr float kHotkeyHintAlpha = 0.50f;                  // 悬浮条热键提示
+inline constexpr float kDecisionMetaAlpha = 0.60f;                // 决策条尺寸元信息
+
+// ---------------------------------------------------------------------------
+// 圆角（原型 --r-* 令牌）
+// ---------------------------------------------------------------------------
+inline constexpr float kRadiusXs = 6.f;
+inline constexpr float kRadiusSm = 8.f;
+inline constexpr float kRadiusMd = 10.f;
+inline constexpr float kRadiusLg = 12.f;
+inline constexpr float kRadiusXl = 16.f;
+inline constexpr float kRadiusFull = 999.f;
+
+// ---------------------------------------------------------------------------
+// 字号（DIP）
+// ---------------------------------------------------------------------------
+inline constexpr float kFontHint = 10.f;          // 预览条头部 / 气泡键帽
+inline constexpr float kFontHotkeyHint = 10.5f;   // 悬浮条热键提示
+inline constexpr float kFontSizeTag = 11.5f;      // 尺寸标签
+inline constexpr float kFontDecisionMeta = 12.f;  // 决策条尺寸元信息
+inline constexpr float kFontBtn = 12.5f;          // 浮层按钮文字
+inline constexpr float kFontMenu = 13.f;          // 托盘菜单项
+inline constexpr float kFontToastTitle = 12.5f;   // Toast 标题
+inline constexpr float kFontToastSub = 10.5f;     // Toast 副文
+inline constexpr float kFontTitle = 13.5f;        // 窗口标题
+inline constexpr float kFontKeycap = 11.f;        // 键帽文字
+
+// ---------------------------------------------------------------------------
+// 决策条
+// ---------------------------------------------------------------------------
+inline constexpr float kDecisionH = 44.f;
+inline constexpr float kDecisionGap = 8.f;         // 优先放下方 8
+inline constexpr float kDecisionInset = 10.f;      // 落入选区内时右下内缩 10
+inline constexpr float kDecisionPadX = 5.f;
+inline constexpr float kDecisionRadius = kRadiusLg;
+inline constexpr float kDecisionBtn = 34.f;
+inline constexpr float kDecisionPrimaryW = 38.f;
+inline constexpr float kDecisionIcon = 18.f;
+inline constexpr float kDecisionDividerH = 20.f;
+inline constexpr float kDecisionBubbleH = 26.f;
+inline constexpr float kDecisionBubbleGap = 10.f;
+
+// ---------------------------------------------------------------------------
+// 顶部悬浮条
+// ---------------------------------------------------------------------------
+inline constexpr float kFloatBarH = 40.f;
+inline constexpr float kFloatBarTop = 16.f;
+inline constexpr float kFloatBarRadius = kRadiusLg;
+inline constexpr float kFloatBarPadX = 5.f;
+inline constexpr float kFloatBtnH = 30.f;
+inline constexpr float kFloatBtnPadX = 12.f;
+inline constexpr float kFloatIcon = 17.f;
+
+// ---------------------------------------------------------------------------
+// 选区交互
+// ---------------------------------------------------------------------------
+inline constexpr float kSafe = 4.f;                  // 小于 4px 视为误触
+inline constexpr float kOutlineWidth = 1.f;          // 1px 描边
+inline constexpr float kOutlineGlow = 4.f;           // 4px 光晕
+inline constexpr float kOutlineHalo = 24.f;          // 24px 蓝辉
+inline constexpr float kCornerBracket = 9.f;         // 角标 9×9
+inline constexpr float kCornerBracketWidth = 2.f;    // 角标线宽 2
+inline constexpr float kSizeTagGap = 6.f;            // 距选区上边 6
+inline constexpr float kSizeTagH = 24.f;
+inline constexpr float kSizeTagPadX = 9.f;
+inline constexpr float kSizeTagInsideShift = 76.f;   // 整屏时移入内部并左移 76
+
+// ---------------------------------------------------------------------------
+// 长截图预览条 / 引导卡 / 状态胶囊
+// ---------------------------------------------------------------------------
+inline constexpr float kPreviewW = 68.f;
+inline constexpr float kPreviewGap = 8.f;        // 距采集区右/左 8
+inline constexpr float kPreviewSafe = 8.f;       // 内嵌时内缩 8
+inline constexpr float kPreviewRadius = kRadiusMd;
+inline constexpr float kPreviewPad = 7.f;
+inline constexpr float kPreviewBase = 90.f;      // 缩略图初始高
+inline constexpr float kPreviewPerFrame = 16.f;  // 每帧 +16
+inline constexpr float kPreviewProgressH = 3.f;  // 底部蓝进度
+inline constexpr float kPreviewMiniBadge = 32.f; // 降级迷你徽标 32×32
+inline constexpr float kPreviewFrameGap = 8.f;   // 帧间隔 8
+inline constexpr float kPreviewHeadPadBottom = 6.f;
+
+inline constexpr float kGuideRadius = kRadiusLg;
+inline constexpr float kGuidePadX = 24.f;
+inline constexpr float kGuidePadY = 16.f;
+
+inline constexpr float kPillH = 28.f;
+inline constexpr float kPillTopOffset = 14.f;
+
+// ---------------------------------------------------------------------------
+// 托盘菜单
+// ---------------------------------------------------------------------------
+inline constexpr float kMenuW = 226.f;
+inline constexpr float kMenuItemH = 36.f;
+inline constexpr float kMenuPad = 7.f;
+inline constexpr float kMenuRadius = kRadiusLg;
+inline constexpr float kMenuIcon = 17.f;
+inline constexpr float kMenuCheck = 16.f;
+inline constexpr float kMenuSepMargin = 5.f;
+
+// ---------------------------------------------------------------------------
+// 设置窗
+// ---------------------------------------------------------------------------
+inline constexpr float kSettingsW = 620.f;  // 原型实渲染 620（规格表写 600，以渲染为准）
+inline constexpr float kSettingsTitleH = 44.f;
+inline constexpr float kSettingsBodyPadX = 22.f;
+inline constexpr float kSettingsFootH = 56.f;
+inline constexpr float kSettingsRadius = kRadiusXl;
+inline constexpr float kSettingsMaxHeightRatio = 0.86f;
+
+// ---------------------------------------------------------------------------
+// Toast
+// ---------------------------------------------------------------------------
+inline constexpr float kToastMinW = 268.f;
+inline constexpr float kToastPadX = 14.f;
+inline constexpr float kToastPadY = 12.f;
+inline constexpr float kToastRight = 16.f;
+inline constexpr float kToastBottom = 52.f;
+inline constexpr float kToastRadius = kRadiusLg;
+inline constexpr float kToastIcon = 26.f;
+inline constexpr float kToastProgressH = 2.f;
+inline constexpr int kToastDurationMs = 3000;
+
+// ---------------------------------------------------------------------------
+// 设置页控件
+// ---------------------------------------------------------------------------
+inline constexpr float kKeycapH = 34.f;
+inline constexpr float kKeycapPadX = 10.f;
+inline constexpr float kSegH = 32.f;
+inline constexpr float kSegItemH = 26.f;
+inline constexpr float kToggleW = 40.f;
+inline constexpr float kToggleH = 22.f;
+inline constexpr float kToggleKnob = 18.f;
+inline constexpr float kButtonH = 32.f;
+inline constexpr float kButtonPadX = 16.f;
+
+// ---------------------------------------------------------------------------
+// 动效：原型 --d1/--d2/--d3 与 --ease / --ease-spring
+// ---------------------------------------------------------------------------
+struct CubicBezier {
+  float x1 = 0.f;
+  float y1 = 0.f;
+  float x2 = 1.f;
+  float y2 = 1.f;
+};
+
+inline constexpr CubicBezier kEase{0.2f, 0.f, 0.f, 1.f};
+inline constexpr CubicBezier kEaseSpring{0.34f, 1.4f, 0.64f, 1.f};
+
+inline constexpr int kDurationFastMs = 120;  // hover / 按下
+inline constexpr int kDurationBaseMs = 180;  // 浮层出现
+inline constexpr int kDurationSlowMs = 240;  // 窗口 / Toast 出现
+
+// ---------------------------------------------------------------------------
+// DPI 换算：几何真值是物理像素，布局常量按 DIP 书写（实施计划 D5）
+// ---------------------------------------------------------------------------
+inline constexpr uint32_t kDpi100 = 96;
+inline constexpr uint32_t kDpi125 = 120;
+inline constexpr uint32_t kDpi150 = 144;
+inline constexpr uint32_t kDpi200 = 192;
+
+inline constexpr float ScaleFactor(uint32_t dpi) {
+  return static_cast<float>(dpi) / static_cast<float>(kDpi100);
+}
+
+// DIP → 物理像素（不取整，供需要亚像素的绘制使用）
+inline constexpr float Scale(float dip, uint32_t dpi) { return dip * ScaleFactor(dpi); }
+
+// 物理像素 → DIP
+inline constexpr float Dip(float px, uint32_t dpi) {
+  return px / (static_cast<float>(dpi) / static_cast<float>(kDpi100));
+}
+
+// DIP → 物理像素整数，四舍五入；负值远离零取整（副屏在主屏左上时不会越界）
+inline constexpr int RoundToPx(float dip, uint32_t dpi) {
+  const float scaled = Scale(dip, dpi);
+  return static_cast<int>(scaled >= 0.f ? scaled + 0.5f : scaled - 0.5f);
+}
+
+}  // namespace xcap::tok
