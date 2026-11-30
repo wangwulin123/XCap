@@ -53,6 +53,23 @@ void Check(bool condition, const char* name) {
 
 void SleepMs(int ms) { ::Sleep(static_cast<DWORD>(ms)); }
 
+// %TEMP%\XCap 下 cap_* 分片目录个数（T3.7c：退出后不得残留长截图临时帧）
+int CountLongShotTempDirs() {
+  wchar_t temp[MAX_PATH] = {};
+  ::GetTempPathW(MAX_PATH, temp);
+  const std::wstring pattern = std::wstring(temp) + L"XCap\\cap_*";
+  WIN32_FIND_DATAW data{};
+  HANDLE find = ::FindFirstFileW(pattern.c_str(), &data);
+  int count = 0;
+  if (find != INVALID_HANDLE_VALUE) {
+    do {
+      ++count;
+    } while (::FindNextFileW(find, &data));
+    ::FindClose(find);
+  }
+  return count;
+}
+
 // 场景共用的临时文件/配置工具（定义在下方）
 std::wstring TempPathWithSuffix(const wchar_t* suffix);
 bool WriteUtf8File(const std::wstring& path, const std::string& content);
@@ -1180,9 +1197,18 @@ void ScenarioLongShot() {
   std::printf("    剪贴板 %dx%d（期望 %dx%d）\n", clipboard.width, clipboard.height, area.w, height);
   Check(clipboard.width == area.w && clipboard.height == height, "长图复制尺寸正确");
 
+  // 复制结束会话后重新进一次长截图，再在采集途中退出：
+  // 临时分片目录必须随之清理（T3.7c）
+  Check(xcap_e2e::PipeClient::Send("activate").find("state=") != std::string::npos, "再次唤起遮罩");
+  xcap_e2e::PipeClient::Send("drag=" + std::to_string(area.x) + "," + std::to_string(area.y) + "," +
+                             std::to_string(area.w) + "," + std::to_string(area.h));
+  Check(xcap_e2e::PipeClient::Send("longshot").find("active=1") != std::string::npos,
+        "再次进入长截图");
+  Check(CountLongShotTempDirs() >= 1, "长截图期间存在临时分片目录");
   xcap_e2e::PipeClient::Send("quit");
   const int exitCode = app.WaitForExit(4000);
   Check(exitCode == 0, "收尾：进程正常退出");
+  Check(CountLongShotTempDirs() == 0, "退出后无临时分片残留");
 
   ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", nullptr);
   ::DeleteFileW(configPath.c_str());

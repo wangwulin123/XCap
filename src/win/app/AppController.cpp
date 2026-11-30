@@ -853,7 +853,7 @@ void AppController::ExitLongShot(bool keepCache) {
       stitchDir_.clear();
     }
   }
-  if (session_.state() == SessionState::Decision) {
+  if (session_.state() == SessionState::Decision && !quitRequested_) {
     ShowDecisionBar();
   }
 }
@@ -1206,6 +1206,9 @@ void AppController::Quit() {
 void AppController::RequestQuit() {
   SPDLOG_INFO("退出应用：释放快捷键与托盘");
   quitRequested_ = true;
+  // 长截图采集中退出：先停钩子、删分片目录，别把临时帧留在 %TEMP%（T3.7c）
+  ExitLongShot(false);
+  pendingLongShot_ = false;
   DestroyMessageWindow();
   EventLoop::PostQuitToCurrentThread(0);
 }
