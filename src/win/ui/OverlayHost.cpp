@@ -342,6 +342,43 @@ bool OverlayHost::Show() {
   return allCaptured;
 }
 
+void OverlayHost::SetTemporarilyHidden(bool hidden) {
+  if (!visible_) {
+    return;
+  }
+  for (auto& window : windows_) {
+    if (hidden) {
+      window->Hide();
+    } else {
+      window->Show();
+    }
+  }
+  if (floatBarReady_ && !monitors_.empty()) {
+    if (hidden) {
+      floatBar_.Hide();
+    } else {
+      floatBar_.Show(PrimaryOrFirstMonitor());
+    }
+  }
+}
+
+HWND OverlayHost::anchorWindowHandle() const {
+  const int index = anchorMonitorIndex();
+  if (index >= 0 && index < static_cast<int>(windows_.size())) {
+    return windows_[static_cast<size_t>(index)]->hwnd();
+  }
+  return windows_.empty() ? nullptr : windows_.front()->hwnd();
+}
+
+void OverlayHost::FocusOverlay() {
+  HWND target = anchorWindowHandle();
+  if (target == nullptr) {
+    return;
+  }
+  ::SetForegroundWindow(target);
+  ::SetFocus(target);
+}
+
 int OverlayHost::anchorMonitorIndex() const {
   if (monitors_.empty()) {
     return -1;

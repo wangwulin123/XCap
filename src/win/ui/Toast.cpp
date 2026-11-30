@@ -84,7 +84,13 @@ bool Toast::Create(HINSTANCE instance, D2DRenderer* renderer) {
 }
 
 tok::Color Toast::iconColor() const {
-  return kind_ == ToastKind::Failed ? tok::kDanger : tok::kOk;
+  if (kind_ == ToastKind::Failed) {
+    return tok::kDanger;
+  }
+  if (kind_ == ToastKind::Info) {
+    return tok::kAccent;
+  }
+  return tok::kOk;
 }
 
 void Toast::MeasureContent() {

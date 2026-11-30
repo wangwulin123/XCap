@@ -17,6 +17,7 @@ namespace xcap {
 enum class ToastKind {
   Success = 0,  // 勾
   Failed = 1,   // 叉
+  Info = 2,     // 品牌色圆点：中性说明（如"功能未开放"），既不报失败也不宣称成功
 };
 
 struct ToastLayout {

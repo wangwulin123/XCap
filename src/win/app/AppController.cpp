@@ -113,6 +113,17 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
   overlayHost_.Initialize(instance_, &captureRouter_);
   overlayHost_.InitializeFloatBar(L"Ctrl Shift A");
+  // 悬浮条两键：截图＝当前模式（无操作）；长截图与决策条同口径，Phase 2 交付前只提示
+  if (FloatBar* floatBar = overlayHost_.floatBar(); floatBar != nullptr) {
+    floatBar->SetOnButton([this](int index) {
+      if (index == 1) {
+        SPDLOG_INFO("悬浮条选择长截图（采集在 Phase 2 交付，保持当前状态）");
+        ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
+      }
+      // 点过悬浮条后焦点会落到它身上，不抢回遮罩 Esc/Enter 就失灵
+      overlayHost_.FocusOverlay();
+    });
+  }
 
   // 配置：读不到或损坏就用默认，不让用户因为配置文件而打不开程序
   configPath_ = DefaultConfigPath();
@@ -379,10 +390,11 @@ void AppController::ApplyDecisionAction(int index) {
       DismissSession();
       break;
     case DecisionAction::LongShot:
-      // 长截图采集在 Phase 2 实现：这里只做状态迁移，不伪造长图
-      SPDLOG_INFO("决策条选择长截图（采集在 Phase 2 交付）");
-      session_.Dispatch(SessionEvent::DecideLongShot);
-      HideDecisionBar();
+      // 长截图采集在 Phase 2 交付：当前阶段必须"明确告知 + 留在决策态"，
+      // 不能切到没有决策条、没有引导的半成品状态（用户会以为程序坏了）
+      SPDLOG_INFO("决策条选择长截图（采集在 Phase 2 交付，保持决策态）");
+      ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
+      overlayHost_.FocusOverlay();
       break;
   }
 }
@@ -437,13 +449,21 @@ void AppController::SaveSelectionToFile() {
   options.initialDirectory = Utf8ToWide(ResolveInitialSaveDirectory(config_));
   options.defaultFileName = CreateDefaultSaveName();
   options.format = config_.format;
+  options.ownerWindow = overlayHost_.anchorWindowHandle();
+  // 遮罩、悬浮条、决策条都是置顶窗：不先藏起来，系统另存为对话框会被压在最下面，
+  // 用户看到的就是"按了 Ctrl+S / 保存没任何反应"（真机交互验收发现）
+  HideDecisionBar();
+  overlayHost_.SetTemporarilyHidden(true);
   const Result<SaveDialogResult> chosen = ShowSaveDialog(options);
+  overlayHost_.SetTemporarilyHidden(false);
   if (chosen.IsErr()) {
     if (chosen.error() == ErrorCode::SaveCanceled) {
       SPDLOG_INFO("另存为被取消，保持决策态");
+      ShowDecisionBar();
       return;  // 用户取消：会话保持在决策态，不提示失败
     }
     SPDLOG_ERROR("保存失败：打不开另存为对话框 错误码={}", static_cast<int>(chosen.error()));
+    ShowDecisionBar();
     ShowToast(ToastKind::Failed, L"保存失败", L"无法打开另存为对话框");
     return;
   }

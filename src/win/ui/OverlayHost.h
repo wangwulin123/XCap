@@ -37,6 +37,15 @@ class OverlayHost {
   void Hide();
   void Destroy();
 
+  // 系统模态对话框（另存为）期间临时隐藏：遮罩/浮层是置顶窗，不藏起来对话框会被压住。
+  // 只做 ShowWindow 切换，不重新抓屏、不动选区与快照，恢复后画面与退出前完全一致
+  void SetTemporarilyHidden(bool hidden);
+  // 锚定屏遮罩窗句柄：给系统对话框当属主，保证对话框出现在置顶层之上
+  HWND anchorWindowHandle() const;
+  // 把键盘焦点抢回遮罩：点过悬浮条/决策条之后，焦点会落到那些分层窗上，
+  // 不抢回来 Esc/Enter/Ctrl+S 就全部失灵（真机交互验收发现）
+  void FocusOverlay();
+
   bool IsVisible() const { return visible_; }
   size_t windowCount() const { return windows_.size(); }
   OverlayWindow* windowAt(size_t index);

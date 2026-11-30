@@ -269,7 +269,7 @@ Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options) {
   dialog->SetOptions(FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
                      FOS_NOCHANGEDIR);
 
-  hr = dialog->Show(nullptr);
+  hr = dialog->Show(static_cast<HWND>(options.ownerWindow));
   if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
     return Err<SaveDialogResult>(ErrorCode::SaveCanceled);
   }
