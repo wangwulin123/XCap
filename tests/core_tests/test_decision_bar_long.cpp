@@ -33,8 +33,13 @@ TEST(decision_bar_long_mode_swaps_first_key_semantics) {
               L"普通截图");
   EXPECT_TRUE(xcap::DecisionActionIcon(DecisionAction::LongShot, true) == xcap::IconId::ToNormal);
   EXPECT_TRUE(xcap::DecisionActionIcon(DecisionAction::LongShot, false) == xcap::IconId::LongShot);
-  // 其余键不受长截图状态影响
+  // 其余键在长截图下换文案：原型 P05 气泡是「保存长图」「复制长图」
   EXPECT_TRUE(std::wstring(xcap::DecisionActionBubbleText(DecisionAction::Save, true)) ==
+              L"保存长图 Ctrl S");
+  EXPECT_TRUE(std::wstring(xcap::DecisionActionBubbleText(DecisionAction::Confirm, true)) ==
+              L"复制长图 Enter");
+  // 普通截图态不受影响
+  EXPECT_TRUE(std::wstring(xcap::DecisionActionBubbleText(DecisionAction::Save, false)) ==
               L"保存 Ctrl S");
 }
 

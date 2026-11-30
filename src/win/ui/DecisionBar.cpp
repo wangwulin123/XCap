@@ -76,11 +76,12 @@ const wchar_t* DecisionActionLabel(DecisionAction action, bool longMode) {
     case DecisionAction::LongShot:
       return longMode ? L"普通截图" : L"长截图";
     case DecisionAction::Save:
-      return L"保存";
+      return longMode ? L"保存长图" : L"保存";
     case DecisionAction::Cancel:
       return L"取消";
     case DecisionAction::Confirm:
-      return L"确认";
+      // 原型 P05 的末键气泡是「复制长图」；普通态沿用既定文案
+      return longMode ? L"复制长图" : L"确认";
   }
   return L"";
 }
