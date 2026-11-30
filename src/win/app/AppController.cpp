@@ -112,10 +112,11 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   config_ = loaded.IsOk() ? loaded.value() : ConfigDefaults();
 
   // 决策条与 Toast：点按钮/按 Enter 都走同一条动作路径
-  uiRenderer_.Initialize();
-  decisionBar_.Create(instance_, &uiRenderer_);
+  decisionRenderer_.Initialize();
+  decisionBar_.Create(instance_, &decisionRenderer_);
   decisionBar_.SetOnButton([this](int index) { ApplyDecisionAction(index); });
-  toast_.Create(instance_, &uiRenderer_);
+  toastRenderer_.Initialize();
+  toast_.Create(instance_, &toastRenderer_);
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });
