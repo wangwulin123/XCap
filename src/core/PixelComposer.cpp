@@ -56,4 +56,29 @@ Result<Bitmap> ComposeSingleScreen(const ScreenFrame& screen, const Rect& select
   return Ok(std::move(out));
 }
 
+Result<Bitmap> ComposeAcrossScreens(const std::vector<ScreenFrame>& screens,
+                                    const Rect& selection) {
+  if (selection.Empty()) {
+    return Err<Bitmap>(ErrorCode::CaptureComposeFailed);
+  }
+  for (const ScreenFrame& screen : screens) {
+    if (!FrameConsistent(screen)) {
+      return Err<Bitmap>(ErrorCode::CaptureComposeFailed);
+    }
+  }
+
+  Bitmap out = MakeCanvas(selection.w, selection.h);
+  for (const ScreenFrame& screen : screens) {
+    const Rect hit = selection.Intersect(screen.physicalRect);
+    if (hit.Empty()) {
+      continue;  // 该屏与选区无交集，直接跳过
+    }
+    // 源偏移＝交集左上角相对屏幕左上角；目标偏移＝交集左上角相对选区左上角。
+    // 两者都是物理像素整数差，保证接缝处既不重行也不缺行。
+    CopyRows(screen.bitmap, hit.x - screen.physicalRect.x, hit.y - screen.physicalRect.y, hit.w,
+             hit.h, out, hit.x - selection.x, hit.y - selection.y);
+  }
+  return Ok(std::move(out));
+}
+
 }  // namespace xcap

@@ -39,4 +39,11 @@ struct ScreenFrame {
 // 成功：逐像素等于源切片；失败：CaptureEmptySelection / CaptureComposeFailed。
 Result<Bitmap> ComposeSingleScreen(const ScreenFrame& screen, const Rect& selection);
 
+// 跨屏拼合：以 selection 为画布，把各屏按虚拟桌面物理坐标原样贴入。
+// 各屏缩放比例可以不同（位图已是物理像素），拼合时不做任何缩放/平滑；
+// 接缝处按坐标 1:1 对齐，不重复行也不缺行；无屏幕覆盖的区域保持透明黑(0)。
+// 成功：画布尺寸＝选区物理尺寸；失败：CaptureEmptySelection / CaptureComposeFailed。
+Result<Bitmap> ComposeAcrossScreens(const std::vector<ScreenFrame>& screens,
+                                    const Rect& selection);
+
 }  // namespace xcap
