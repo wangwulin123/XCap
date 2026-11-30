@@ -11,6 +11,10 @@ std::wstring AppDataXCapDir();
 // 长图分片与临时帧目录：%TEMP%\XCap
 std::wstring TempWorkDir();
 
+// 诊断日志目录：%LocalAppData%\XCap\logs（逐级创建；创建失败返回空串）
+// 放 LocalAppData 而不是 Roaming：日志是"这台机器"的诊断数据，不该跟着漫游配置走
+std::wstring EnsureLogsDirectory();
+
 // 系统「图片」已知文件夹；查询失败时返回空串
 std::wstring PicturesKnownFolder();
 

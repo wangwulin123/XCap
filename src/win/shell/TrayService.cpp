@@ -3,6 +3,7 @@
 #include <shellapi.h>
 
 #include "app/ResourceIds.h"
+#include "infra/Log.h"
 
 namespace xcap {
 namespace {
@@ -48,12 +49,16 @@ bool TrayService::AddIcon() {
   wcsncpy_s(data.szTip, tooltip_.c_str(), _TRUNCATE);
 
   if (!::Shell_NotifyIconW(NIM_ADD, &data)) {
+    SPDLOG_ERROR("添加托盘图标失败 error={}", ::GetLastError());
     created_ = false;
     return false;
   }
   // 使用现代通知行为（悬停提示、鼠标消息语义）
   data.uVersion = NOTIFYICON_VERSION_4;
-  ::Shell_NotifyIconW(NIM_SETVERSION, &data);
+  if (!::Shell_NotifyIconW(NIM_SETVERSION, &data)) {
+    // 只是退回旧版气泡行为，不影响图标本身
+    SPDLOG_WARN("设置托盘图标版本失败 error={}", ::GetLastError());
+  }
   created_ = true;
   return true;
 }

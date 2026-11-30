@@ -5,6 +5,8 @@
 
 #include <vector>
 
+#include "infra/Log.h"
+
 namespace xcap {
 namespace {
 
@@ -94,9 +96,12 @@ Result<Config> LoadConfigFromFile(const std::wstring& path) {
   DWORD errorCode = ERROR_SUCCESS;
   const std::string content = ReadFileBytes(path, &errorCode);
   if (errorCode != ERROR_SUCCESS) {
+    // 首次启动没有配置文件是正常情况，用 debug 级别，别让日志里全是"错误"
+    SPDLOG_DEBUG("读取配置失败 路径={} error={}", xcap::ToUtf8(path), errorCode);
     return Err<Config>(ErrorCode::ConfigReadFailed);
   }
   if (content.empty()) {
+    SPDLOG_WARN("配置文件为空，按默认配置处理 路径={}", xcap::ToUtf8(path));
     return Err<Config>(ErrorCode::ConfigInvalid);
   }
   // 允许带 BOM 的 UTF-8（用户手改时编辑器可能加上）
@@ -111,18 +116,23 @@ Result<Config> LoadConfigFromFile(const std::wstring& path) {
 Result<void> SaveConfigToFile(const std::wstring& path, const Config& config) {
   const std::wstring dir = ParentDirectory(path);
   if (!EnsureDirectory(dir)) {
+    SPDLOG_ERROR("保存配置失败：创建目录失败 目录={} error={}", xcap::ToUtf8(dir), ::GetLastError());
     return Err(ErrorCode::ConfigWriteFailed);
   }
 
   const std::wstring temp = path + L".tmp";
   const std::string content = ConfigToJson(config);
   if (!WriteFileBytes(temp, content)) {
+    SPDLOG_ERROR("保存配置失败：写临时文件失败 路径={} error={}", xcap::ToUtf8(temp),
+                 ::GetLastError());
     ::DeleteFileW(temp.c_str());
     return Err(ErrorCode::ConfigWriteFailed);
   }
 
   if (!::MoveFileExW(temp.c_str(), path.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    SPDLOG_ERROR("保存配置失败：替换目标文件失败 路径={} error={}", xcap::ToUtf8(path),
+                 ::GetLastError());
     ::DeleteFileW(temp.c_str());
     return Err(ErrorCode::ConfigWriteFailed);
   }

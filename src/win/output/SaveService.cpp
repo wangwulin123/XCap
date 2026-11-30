@@ -10,6 +10,7 @@
 
 #include "PathRules.h"
 #include "infra/ConfigStoreWin.h"
+#include "infra/Log.h"
 #include "infra/PathsWin.h"
 #include "output/ImageCodecWic.h"
 
@@ -240,6 +241,7 @@ Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options) {
   HRESULT hr = ::CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&dialog));
   if (FAILED(hr) || !dialog) {
+    SPDLOG_ERROR("另存为对话框创建失败 hr=0x{:08X}", static_cast<unsigned>(hr));
     return Err<SaveDialogResult>(ErrorCode::SaveFailed);
   }
 
@@ -272,6 +274,7 @@ Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options) {
     return Err<SaveDialogResult>(ErrorCode::SaveCanceled);
   }
   if (FAILED(hr)) {
+    SPDLOG_ERROR("另存为对话框打开失败 hr=0x{:08X}", static_cast<unsigned>(hr));
     return Err<SaveDialogResult>(ErrorCode::SaveFailed);
   }
 
@@ -284,11 +287,13 @@ Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options) {
   ComPtr<IShellItem> item;
   hr = dialog->GetResult(&item);
   if (FAILED(hr) || !item) {
+    SPDLOG_ERROR("另存为对话框取结果失败 hr=0x{:08X}", static_cast<unsigned>(hr));
     return Err<SaveDialogResult>(ErrorCode::SaveFailed);
   }
   PWSTR raw = nullptr;
   hr = item->GetDisplayName(SIGDN_FILESYSPATH, &raw);
   if (FAILED(hr) || raw == nullptr) {
+    SPDLOG_ERROR("另存为结果无法解析成文件路径 hr=0x{:08X}", static_cast<unsigned>(hr));
     ::CoTaskMemFree(raw);
     return Err<SaveDialogResult>(ErrorCode::SaveFailed);
   }
@@ -302,9 +307,12 @@ Result<void> SaveScreenshot(const CapturedBitmap& bitmap, const std::wstring& ta
                             SaveFormat format, Config* config,
                             const std::wstring& configFilePath) {
   if (!bitmap.IsValid() || targetPath.empty()) {
+    SPDLOG_ERROR("保存失败：位图或路径无效 尺寸={}x{} 路径={}", bitmap.width, bitmap.height,
+                 xcap::ToUtf8(targetPath));
     return Err(ErrorCode::SaveFailed);
   }
   if (format != SaveFormat::Png && format != SaveFormat::Jpg) {
+    SPDLOG_ERROR("保存失败：不支持的格式 {}", static_cast<int>(format));
     return Err(ErrorCode::SaveFailed);  // 枚举越界直接拒绝，别在磁盘上留半成品
   }
 
@@ -312,17 +320,23 @@ Result<void> SaveScreenshot(const CapturedBitmap& bitmap, const std::wstring& ta
   const Result<std::vector<uint8_t>> encoded =
       format == SaveFormat::Jpg ? EncodeJpeg(bitmap, kDefaultJpegQuality) : EncodePng(bitmap);
   if (encoded.IsErr()) {
+    SPDLOG_ERROR("保存失败：编码 {} 失败 尺寸={}x{}", SaveFormatExtension(format), bitmap.width,
+                 bitmap.height);
     return Err(ErrorCode::SaveFailed);
   }
 
   // 临时文件必须和目标同目录：跨卷移动会退化成"复制+删除"，拿不到原子替换
   const std::wstring tempPath = targetPath + L".tmp";
   if (!WriteFileBytes(tempPath, encoded.value())) {
+    SPDLOG_ERROR("保存失败：写临时文件失败 路径={} error={}", xcap::ToUtf8(tempPath),
+                 ::GetLastError());
     ::DeleteFileW(tempPath.c_str());  // 写了一半也是垃圾，用户目录里不能留
     return Err(ErrorCode::SaveFailed);
   }
   if (!::MoveFileExW(tempPath.c_str(), targetPath.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    SPDLOG_ERROR("保存失败：替换目标文件失败 路径={} error={}", xcap::ToUtf8(targetPath),
+                 ::GetLastError());
     ::DeleteFileW(tempPath.c_str());
     return Err(ErrorCode::SaveFailed);
   }
