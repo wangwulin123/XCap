@@ -15,6 +15,8 @@ inline constexpr UINT kMsgQuit = WM_APP + 2;       // 请求退出
 inline constexpr UINT kMsgCommand = WM_APP + 4;    // 命令分发（wParam: CommandId）
 inline constexpr UINT kMsgStartCapture = WM_APP + 5;
 inline constexpr UINT kMsgStopCapture = WM_APP + 6;
+// 测试通道命令：管道服务线程 SendMessage 到 UI 线程执行（热键/窗口操作必须在 UI 线程）
+inline constexpr UINT kMsgTestCommand = WM_APP + 7;
 
 // 托盘图标 ID 与图标事件消息
 inline constexpr UINT kTrayIconId = 1;

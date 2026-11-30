@@ -29,8 +29,13 @@ class HotkeyService {
 
   // 注册失败时：被占用返回 HotkeyConflict，其它失败返回 HotkeyRegisterFailed
   Result<void> Register(UINT modifiers, UINT virtualKey);
+  // 试注册（设置页录制用）：先释放旧组合 → 注册新组合 → 失败则回滚旧组合并返回错误；
+  // 成功时新组合保持注册，调用方决定是否再释放（设置窗打开期间要求挂起）
+  Result<void> TryRegister(UINT modifiers, UINT virtualKey);
   void Unregister();
   bool IsRegistered() const { return registered_; }
+  UINT modifiers() const { return modifiers_; }
+  UINT virtualKey() const { return virtualKey_; }
 
   // WM_HOTKEY 分发：命中本服务 id 时触发回调并返回 true
   bool HandleMessage(UINT message, WPARAM wParam);

@@ -81,6 +81,9 @@ class FloatBar {
   void SetMode(FloatBarMode mode);
   FloatBarMode mode() const { return mode_; }
 
+  // 快捷键改了之后更新左侧提示（按新文字重新实测宽度；显示中会立即重排重绘）
+  void SetHotkeyText(const std::wstring& hotkeyText);
+
   // 实测尺寸（DIP）
   float measuredWidthDip() const { return barWidthDip_; }
   float heightDip() const { return tok::kFloatBarH; }

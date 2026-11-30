@@ -277,6 +277,17 @@ void FloatBar::Hide() {
   hoverIndex_ = -1;
 }
 
+void FloatBar::SetHotkeyText(const std::wstring& hotkeyText) {
+  if (hotkeyText_ == hotkeyText) {
+    return;
+  }
+  hotkeyText_ = hotkeyText;
+  MeasureContent();
+  if (visible_ && hwnd_ != nullptr) {
+    Show(monitor_);  // 文字宽度变了 → 重新摆位并重绘
+  }
+}
+
 void FloatBar::SetMode(FloatBarMode mode) {
   mode_ = mode;
   if (visible_) {

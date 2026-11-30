@@ -10,6 +10,7 @@
 
 #include "DesignTokens.h"
 #include "FileNameGenerator.h"
+#include "HotkeyRules.h"
 #include "HotkeyText.h"
 #include "infra/Log.h"
 #include "ui/D2DRenderer.h"
@@ -49,11 +50,9 @@ constexpr const wchar_t* kFooterNote = L"所有修改即时生效并自动保存
 constexpr const wchar_t* kResetLabel = L"恢复默认";
 constexpr const wchar_t* kTitle = L"设置";
 constexpr const wchar_t* kExampleLabel = L"当前命名示例";
-// 录制态的占位与校验提示（原型 P07 的 .hk-ph / .err-tip / .ok-tip）
+// 录制态的占位与保存成功提示；错误文案由上层（单键/保留/占用）现算后传入
 constexpr const wchar_t* kRecordHint = L"按下组合键…";
-constexpr const wchar_t* kTipNoModifier = L"该快捷键需包含至少一个修饰键（不可为单键）";
-// 原型文案是「已录制并保存，立即生效」；落库与试注册在 T3.2e/T3.3 接线后再改成它
-constexpr const wchar_t* kTipRecorded = L"已录制";
+constexpr const wchar_t* kTipSaved = L"已录制并保存，立即生效";
 
 constexpr UINT_PTR kCaretTimerId = 1;
 constexpr UINT kCaretBlinkMs = 500;
@@ -250,6 +249,7 @@ void SettingsWindow::Show(const MonitorInfo& anchorMonitor, const SettingsViewSt
   recordHeld_ = HotkeySpec{};
   recordPending_ = HotkeySpec{};
   tipState_ = TipState::None;
+  tipText_.clear();
   prefixInvalid_ = false;
   prefixFocused_ = false;
   SetPrefixEditText(state_.prefix);
@@ -271,11 +271,12 @@ void SettingsWindow::Update(const SettingsViewState& state) {
   ApplyGeometry();
 }
 
-void SettingsWindow::SetTipState(TipState state) {
-  if (tipState_ == state) {
+void SettingsWindow::SetTipState(TipState state, const std::wstring& text) {
+  if (tipState_ == state && tipText_ == text) {
     return;
   }
   tipState_ = state;
+  tipText_ = text;
   SolveGeometry();
   ApplyGeometry();
 }
@@ -294,7 +295,7 @@ void SettingsWindow::StartRecording() {
     caretTimer_ = ::SetTimer(hwnd_, kCaretTimerId, 500, nullptr) != 0;
   }
   if (tipState_ != TipState::None) {
-    SetTipState(TipState::None);  // 重新录制时清掉上次的红/绿提示
+    SetTipState(TipState::None, std::wstring());  // 重新录制时清掉上次的红/绿提示
   }
   SPDLOG_INFO("快捷键录制开始");
   ::InvalidateRect(hwnd_, nullptr, FALSE);
@@ -316,7 +317,8 @@ void SettingsWindow::CancelRecording() {
   ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-// 主键抬起：缺修饰键 → 红框提示且不落库；合法 → 更新键帽并回调上层
+// 主键抬起：规则不允许（单键/缺主键/系统保留）→ 红框且不落库；
+// 合法 → 交上层试注册，只有上层确认采用才换键帽并给绿色「已保存」
 void SettingsWindow::FinishRecording(unsigned int vk) {
   HotkeySpec spec = recordPending_;
   spec.vk = vk;
@@ -329,18 +331,28 @@ void SettingsWindow::FinishRecording(unsigned int vk) {
     caretTimer_ = false;
   }
 
-  if (!IsValidHotkey(spec)) {
-    SPDLOG_INFO("快捷键录制被拒：缺少修饰键（主键码={}）", vk);
-    SetTipState(TipState::NoModifier);
+  const HotkeyCheck check = CheckHotkey(spec);
+  if (check.problem != HotkeyProblem::None) {
+    SPDLOG_INFO("快捷键录制被拒：规则不允许（主键码={}）", vk);
+    SetTipState(TipState::Error, DescribeHotkeyProblem(check.problem));
     return;
   }
-  state_.hotkey = FormatHotkeyText(spec);
-  SPDLOG_INFO("快捷键录制完成 {}", xcap::ToUtf8(state_.hotkey));
-  SetTipState(TipState::Recorded);
-  if (onHotkeyRecorded_) {
-    onHotkeyRecorded_(state_.hotkey);
+  const std::wstring text = FormatHotkeyText(spec);
+  if (onHotkeyRecorded_ && !onHotkeyRecorded_(text)) {
+    // 试注册失败：不换键帽、不落库，红提示由上层给出（占用者/失败原因）
+    SPDLOG_INFO("快捷键录制未被采用 {}", xcap::ToUtf8(text));
+    return;
   }
+  state_.hotkey = text;
+  SPDLOG_INFO("快捷键录制完成 {}", xcap::ToUtf8(text));
+  ShowHotkeyTipSaved();
 }
+
+void SettingsWindow::ShowHotkeyTipError(const std::wstring& text) {
+  SetTipState(TipState::Error, text);
+}
+
+void SettingsWindow::ShowHotkeyTipSaved() { SetTipState(TipState::Ok, kTipSaved); }
 
 void SettingsWindow::NoteModifierDown(unsigned int vk) {
   switch (vk) {
@@ -731,7 +743,7 @@ void SettingsWindow::DrawRowText(const SettingsRowLayout& row, const wchar_t* ti
 }
 
 void SettingsWindow::DrawHotkeyField(const RectF& rect, float scale) {
-  const bool error = tipState_ == TipState::NoModifier;
+  const bool error = tipState_ == TipState::Error;
   const float radius = tok::kRadiusSm * scale;
 
   if (recording_) {
@@ -942,8 +954,7 @@ void SettingsWindow::DrawSections(const SettingsLayout& layout, float scale) {
     if (s == 0) {
       DrawHotkeyField(section.rows[0].control, scale);
       if (section.tip.w > 0.f) {
-        DrawTip(section.tip, tipState_ == TipState::NoModifier ? kTipNoModifier : kTipRecorded,
-                tipState_ == TipState::NoModifier, scale);
+        DrawTip(section.tip, tipText_.c_str(), tipState_ == TipState::Error, scale);
       }
     } else if (s == 1) {
       DrawToggle(section.rows[0].control, scale);

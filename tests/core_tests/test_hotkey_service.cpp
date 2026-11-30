@@ -109,6 +109,68 @@ TEST(hotkey_dispatch_raises_callback) {
   ::DestroyWindow(host);
 }
 
+// 试注册成功：换组合后旧组合被释放，新组合立即生效
+TEST(hotkey_try_register_switches_on_success) {
+  HWND hostA = CreateHostWindow();
+  HWND hostB = CreateHostWindow();
+  ASSERT_TRUE(hostA != nullptr);
+  ASSERT_TRUE(hostB != nullptr);
+
+  xcap::HotkeyService first;
+  ASSERT_TRUE(first.Initialize(hostA, 108));
+  ASSERT_TRUE(first.Register(xcap::kModControl | xcap::kModAlt, static_cast<UINT>('N')).IsOk());
+
+  xcap::HotkeyService other;
+  ASSERT_TRUE(other.Initialize(hostB, 109));
+
+  const xcap::Result<void> switched =
+      first.TryRegister(xcap::kModControl | xcap::kModAlt, static_cast<UINT>('P'));
+  EXPECT_TRUE(switched.IsOk());
+  EXPECT_TRUE(first.IsRegistered());
+  EXPECT_EQ(static_cast<UINT>('P'), first.virtualKey());
+
+  // 旧组合 N 已经交出去，别的实例能拿到
+  EXPECT_TRUE(other.Register(xcap::kModControl | xcap::kModAlt, static_cast<UINT>('N')).IsOk());
+  other.Unregister();
+  first.Unregister();
+  ::DestroyWindow(hostA);
+  ::DestroyWindow(hostB);
+}
+
+// 试注册失败：回滚到旧组合，旧组合仍被本实例占着
+TEST(hotkey_try_register_rolls_back_on_conflict) {
+  HWND hostA = CreateHostWindow();
+  HWND hostB = CreateHostWindow();
+  HWND hostC = CreateHostWindow();
+  ASSERT_TRUE(hostA != nullptr && hostB != nullptr && hostC != nullptr);
+
+  xcap::HotkeyService first;
+  ASSERT_TRUE(first.Initialize(hostA, 110));
+  ASSERT_TRUE(first.Register(xcap::kModControl | xcap::kModAlt, static_cast<UINT>('Q')).IsOk());
+
+  xcap::HotkeyService blocker;
+  ASSERT_TRUE(blocker.Initialize(hostB, 111));
+  ASSERT_TRUE(blocker.Register(xcap::kModControl | xcap::kModAlt, static_cast<UINT>('R')).IsOk());
+
+  const xcap::Result<void> attempt =
+      first.TryRegister(xcap::kModControl | xcap::kModAlt, static_cast<UINT>('R'));
+  EXPECT_TRUE(attempt.IsErr());
+  EXPECT_TRUE(attempt.error() == xcap::ErrorCode::HotkeyConflict);
+  EXPECT_TRUE(first.IsRegistered());
+  EXPECT_EQ(static_cast<UINT>('Q'), first.virtualKey());
+
+  // 旧组合仍在 first 手里：第三个实例抢不到
+  xcap::HotkeyService third;
+  ASSERT_TRUE(third.Initialize(hostC, 112));
+  EXPECT_TRUE(third.Register(xcap::kModControl | xcap::kModAlt, static_cast<UINT>('Q')).IsErr());
+
+  blocker.Unregister();
+  first.Unregister();
+  ::DestroyWindow(hostA);
+  ::DestroyWindow(hostB);
+  ::DestroyWindow(hostC);
+}
+
 TEST(hotkey_initialize_requires_window) {
   xcap::HotkeyService hotkey;
   EXPECT_FALSE(hotkey.Initialize(nullptr, 107));

@@ -290,7 +290,10 @@ TEST(settings_hotkey_recording_accepts_combination) {
   window.Show(monitor, SampleState());
 
   std::wstring recorded;
-  window.SetOnHotkeyRecorded([&recorded](const std::wstring& text) { recorded = text; });
+  window.SetOnHotkeyRecorded([&recorded](const std::wstring& text) {
+    recorded = text;
+    return true;
+  });
 
   const xcap::Rect field = window.ControlRectForTest(0, 0);
   ClickAt(window, CenterX(field), CenterY(field));
@@ -305,11 +308,74 @@ TEST(settings_hotkey_recording_accepts_combination) {
   EXPECT_FALSE(window.HasRecordError());
   EXPECT_TRUE(window.hotkeyText() == L"Ctrl+B");
   EXPECT_TRUE(recorded == L"Ctrl+B");
+  EXPECT_TRUE(window.hotkeyTip() == L"已录制并保存，立即生效");
   EXPECT_TRUE(window.layout().sections[0].tip.w > 0.f);
   // 再录制时清掉旧提示
   ClickAt(window, CenterX(field), CenterY(field));
   EXPECT_TRUE(window.IsRecording());
   EXPECT_TRUE(window.layout().sections[0].tip.w == 0.f);
+
+  window.Hide();
+}
+
+// 上层试注册失败（占用）时不换键帽、不落库，红提示文案由上层给
+TEST(settings_hotkey_recording_keeps_old_combo_when_registration_fails) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());
+
+  window.SetOnHotkeyRecorded([&window](const std::wstring&) {
+    window.ShowHotkeyTipError(L"该组合常被 QQ 占用，未保存，沿用原组合");
+    return false;
+  });
+  const xcap::Rect field = window.ControlRectForTest(0, 0);
+  ClickAt(window, CenterX(field), CenterY(field));
+  ASSERT_TRUE(window.IsRecording());
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, VK_CONTROL, 0);
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, 'B', 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, 'B', 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, VK_CONTROL, 0);
+
+  EXPECT_FALSE(window.IsRecording());
+  EXPECT_TRUE(window.HasRecordError());
+  // 原组合保持不变
+  EXPECT_TRUE(window.hotkeyText() == L"Ctrl+Shift+A");
+  EXPECT_TRUE(window.hotkeyTip() == L"该组合常被 QQ 占用，未保存，沿用原组合");
+
+  window.Hide();
+}
+
+// 系统保留组合（Ctrl+Alt+Del）当场红字拒绝，不进上层
+TEST(settings_hotkey_recording_rejects_reserved_combination) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());
+
+  bool called = false;
+  window.SetOnHotkeyRecorded([&called](const std::wstring&) {
+    called = true;
+    return true;
+  });
+  const xcap::Rect field = window.ControlRectForTest(0, 0);
+  ClickAt(window, CenterX(field), CenterY(field));
+  ASSERT_TRUE(window.IsRecording());
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, VK_CONTROL, 0);
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, VK_MENU, 0);
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, VK_DELETE, 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, VK_DELETE, 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, VK_MENU, 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, VK_CONTROL, 0);
+
+  EXPECT_FALSE(called);
+  EXPECT_TRUE(window.HasRecordError());
+  EXPECT_TRUE(window.hotkeyText() == L"Ctrl+Shift+A");
+  EXPECT_TRUE(window.hotkeyTip() == L"这是 Windows 保留组合，无法注册");
 
   window.Hide();
 }
