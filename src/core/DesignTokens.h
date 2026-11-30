@@ -112,4 +112,137 @@ inline constexpr Color kGlassTextDim = Color::FromRgb(0xEAF0FF);  // 尺寸标�
 inline constexpr float kHotkeyHintAlpha = 0.50f;                  // 悬浮条热键提示
 inline constexpr float kDecisionMetaAlpha = 0.60f;                // 决策条尺寸元信息
 
+// ---------------------------------------------------------------------------
+// 圆角（原型 --r-* 令牌）
+// ---------------------------------------------------------------------------
+inline constexpr float kRadiusXs = 6.f;
+inline constexpr float kRadiusSm = 8.f;
+inline constexpr float kRadiusMd = 10.f;
+inline constexpr float kRadiusLg = 12.f;
+inline constexpr float kRadiusXl = 16.f;
+inline constexpr float kRadiusFull = 999.f;
+
+// ---------------------------------------------------------------------------
+// 字号（DIP）
+// ---------------------------------------------------------------------------
+inline constexpr float kFontHint = 10.f;          // 预览条头部 / 气泡键帽
+inline constexpr float kFontHotkeyHint = 10.5f;   // 悬浮条热键提示
+inline constexpr float kFontSizeTag = 11.5f;      // 尺寸标签
+inline constexpr float kFontDecisionMeta = 12.f;  // 决策条尺寸元信息
+inline constexpr float kFontBtn = 12.5f;          // 浮层按钮文字
+inline constexpr float kFontMenu = 13.f;          // 托盘菜单项
+inline constexpr float kFontToastTitle = 12.5f;   // Toast 标题
+inline constexpr float kFontToastSub = 10.5f;     // Toast 副文
+inline constexpr float kFontTitle = 13.5f;        // 窗口标题
+inline constexpr float kFontKeycap = 11.f;        // 键帽文字
+
+// ---------------------------------------------------------------------------
+// 决策条
+// ---------------------------------------------------------------------------
+inline constexpr float kDecisionH = 44.f;
+inline constexpr float kDecisionGap = 8.f;         // 优先放下方 8
+inline constexpr float kDecisionInset = 10.f;      // 落入选区内时右下内缩 10
+inline constexpr float kDecisionPadX = 5.f;
+inline constexpr float kDecisionRadius = kRadiusLg;
+inline constexpr float kDecisionBtn = 34.f;
+inline constexpr float kDecisionPrimaryW = 38.f;
+inline constexpr float kDecisionIcon = 18.f;
+inline constexpr float kDecisionDividerH = 20.f;
+inline constexpr float kDecisionBubbleH = 26.f;
+inline constexpr float kDecisionBubbleGap = 10.f;
+
+// ---------------------------------------------------------------------------
+// 顶部悬浮条
+// ---------------------------------------------------------------------------
+inline constexpr float kFloatBarH = 40.f;
+inline constexpr float kFloatBarTop = 16.f;
+inline constexpr float kFloatBarRadius = kRadiusLg;
+inline constexpr float kFloatBarPadX = 5.f;
+inline constexpr float kFloatBtnH = 30.f;
+inline constexpr float kFloatBtnPadX = 12.f;
+inline constexpr float kFloatIcon = 17.f;
+
+// ---------------------------------------------------------------------------
+// 选区交互
+// ---------------------------------------------------------------------------
+inline constexpr float kSafe = 4.f;                  // 小于 4px 视为误触
+inline constexpr float kOutlineWidth = 1.f;          // 1px 描边
+inline constexpr float kOutlineGlow = 4.f;           // 4px 光晕
+inline constexpr float kOutlineHalo = 24.f;          // 24px 蓝辉
+inline constexpr float kCornerBracket = 9.f;         // 角标 9×9
+inline constexpr float kCornerBracketWidth = 2.f;    // 角标线宽 2
+inline constexpr float kSizeTagGap = 6.f;            // 距选区上边 6
+inline constexpr float kSizeTagH = 24.f;
+inline constexpr float kSizeTagPadX = 9.f;
+inline constexpr float kSizeTagInsideShift = 76.f;   // 整屏时移入内部并左移 76
+
+// ---------------------------------------------------------------------------
+// 长截图预览条 / 引导卡 / 状态胶囊
+// ---------------------------------------------------------------------------
+inline constexpr float kPreviewW = 68.f;
+inline constexpr float kPreviewGap = 8.f;        // 距采集区右/左 8
+inline constexpr float kPreviewSafe = 8.f;       // 内嵌时内缩 8
+inline constexpr float kPreviewRadius = kRadiusMd;
+inline constexpr float kPreviewPad = 7.f;
+inline constexpr float kPreviewBase = 90.f;      // 缩略图初始高
+inline constexpr float kPreviewPerFrame = 16.f;  // 每帧 +16
+inline constexpr float kPreviewProgressH = 3.f;  // 底部蓝进度
+inline constexpr float kPreviewMiniBadge = 32.f; // 降级迷你徽标 32×32
+inline constexpr float kPreviewFrameGap = 8.f;   // 帧间隔 8
+inline constexpr float kPreviewHeadPadBottom = 6.f;
+
+inline constexpr float kGuideRadius = kRadiusLg;
+inline constexpr float kGuidePadX = 24.f;
+inline constexpr float kGuidePadY = 16.f;
+
+inline constexpr float kPillH = 28.f;
+inline constexpr float kPillTopOffset = 14.f;
+
+// ---------------------------------------------------------------------------
+// 托盘菜单
+// ---------------------------------------------------------------------------
+inline constexpr float kMenuW = 226.f;
+inline constexpr float kMenuItemH = 36.f;
+inline constexpr float kMenuPad = 7.f;
+inline constexpr float kMenuRadius = kRadiusLg;
+inline constexpr float kMenuIcon = 17.f;
+inline constexpr float kMenuCheck = 16.f;
+inline constexpr float kMenuSepMargin = 5.f;
+
+// ---------------------------------------------------------------------------
+// 设置窗
+// ---------------------------------------------------------------------------
+inline constexpr float kSettingsW = 620.f;  // 原型实渲染 620（规格表写 600，以渲染为准）
+inline constexpr float kSettingsTitleH = 44.f;
+inline constexpr float kSettingsBodyPadX = 22.f;
+inline constexpr float kSettingsFootH = 56.f;
+inline constexpr float kSettingsRadius = kRadiusXl;
+inline constexpr float kSettingsMaxHeightRatio = 0.86f;
+
+// ---------------------------------------------------------------------------
+// Toast
+// ---------------------------------------------------------------------------
+inline constexpr float kToastMinW = 268.f;
+inline constexpr float kToastPadX = 14.f;
+inline constexpr float kToastPadY = 12.f;
+inline constexpr float kToastRight = 16.f;
+inline constexpr float kToastBottom = 52.f;
+inline constexpr float kToastRadius = kRadiusLg;
+inline constexpr float kToastIcon = 26.f;
+inline constexpr float kToastProgressH = 2.f;
+inline constexpr int kToastDurationMs = 3000;
+
+// ---------------------------------------------------------------------------
+// 设置页控件
+// ---------------------------------------------------------------------------
+inline constexpr float kKeycapH = 34.f;
+inline constexpr float kKeycapPadX = 10.f;
+inline constexpr float kSegH = 32.f;
+inline constexpr float kSegItemH = 26.f;
+inline constexpr float kToggleW = 40.f;
+inline constexpr float kToggleH = 22.f;
+inline constexpr float kToggleKnob = 18.f;
+inline constexpr float kButtonH = 32.f;
+inline constexpr float kButtonPadX = 16.f;
+
 }  // namespace xcap::tok
