@@ -271,12 +271,18 @@ LRESULT OverlayWindow::HandleMessage(HWND window, UINT message, WPARAM wParam, L
       ::EndPaint(window, &paint);
       return 0;
     }
-    case WM_KEYDOWN:
+    case WM_KEYDOWN: {
       if (wParam == VK_ESCAPE) {
         Dismiss();
         return 0;
       }
-      break;
+      // 其余键交给上层做状态门控（Enter 复制、Ctrl+S 保存）
+      if (onKey_) {
+        const bool ctrl = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        onKey_(static_cast<UINT>(wParam), ctrl);
+      }
+      return 0;
+    }
     case WM_RBUTTONUP:
       Dismiss();
       return 0;

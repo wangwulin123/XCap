@@ -1,5 +1,6 @@
 #include "ui/OverlayHost.h"
 
+#include "PixelComposer.h"
 #include "capture/MonitorManager.h"
 
 namespace xcap {
@@ -47,6 +48,11 @@ void OverlayHost::ApplyCallbacks() {
       HandlePointer(raw, message, wParam, physical);
       if (onPointer_) {
         onPointer_(message, wParam, physical);
+      }
+    });
+    raw->SetOnKey([this](UINT virtualKey, bool ctrl) {
+      if (onKey_) {
+        onKey_(virtualKey, ctrl);
       }
     });
     raw->SetSelection(selection_);
@@ -268,6 +274,35 @@ const MonitorInfo* OverlayHost::anchorMonitor() const {
     return monitors_.empty() ? nullptr : &monitors_.front();
   }
   return &monitors_[static_cast<size_t>(index)];
+}
+
+Result<CapturedBitmap> OverlayHost::ComposeSelection() const {
+  if (selection_.Empty()) {
+    return Err<CapturedBitmap>(ErrorCode::CaptureEmptySelection);
+  }
+  std::vector<ScreenFrame> frames;
+  frames.reserve(windows_.size());
+  for (size_t i = 0; i < windows_.size() && i < monitors_.size(); ++i) {
+    const CapturedBitmap& snapshot = windows_[i]->snapshot();
+    if (!snapshot.IsValid()) {
+      continue;
+    }
+    ScreenFrame frame;
+    frame.physicalRect = monitors_[i].physicalBounds;
+    frame.bitmap.width = snapshot.width;
+    frame.bitmap.height = snapshot.height;
+    frame.bitmap.pixels = snapshot.pixels;
+    frames.push_back(std::move(frame));
+  }
+  const Result<Bitmap> composed = ComposeAcrossScreens(frames, selection_);
+  if (composed.IsErr()) {
+    return Err<CapturedBitmap>(composed.error());
+  }
+  CapturedBitmap bitmap;
+  bitmap.width = composed.value().width;
+  bitmap.height = composed.value().height;
+  bitmap.pixels = composed.value().pixels;
+  return Ok(std::move(bitmap));
 }
 
 const MonitorInfo& OverlayHost::PrimaryOrFirstMonitor() const {  for (const MonitorInfo& monitor : monitors_) {

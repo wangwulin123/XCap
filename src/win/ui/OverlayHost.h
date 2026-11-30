@@ -46,6 +46,8 @@ class OverlayHost {
 
   void SetOnDismiss(std::function<void()> callback) { onDismiss_ = std::move(callback); }
   void SetOnPointer(std::function<void(UINT, WPARAM, Point)> callback) { onPointer_ = std::move(callback); }
+  // 键盘事件（Enter / Ctrl+S）：由宿主统一转发给会话层做门控
+  void SetOnKey(std::function<void(UINT, bool)> callback) { onKey_ = std::move(callback); }
   void SetOnSelectionChanged(std::function<void(const Rect&)> callback) {
     onSelectionChanged_ = std::move(callback);
   }
@@ -74,6 +76,9 @@ class OverlayHost {
   float dimAlpha() const { return dimAlpha_; }
   void RepaintAll();
 
+  // 用显示遮罩时抓的快照合成当前选区图像（T1.5d 复制/保存的数据来源）
+  Result<CapturedBitmap> ComposeSelection() const;
+
   const std::vector<MonitorInfo>& monitors() const { return monitors_; }
 
  private:
@@ -97,6 +102,7 @@ class OverlayHost {
   float dimAlpha_ = tok::kDimAlpha;
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
+  std::function<void(UINT, bool)> onKey_;
   std::function<void(const Rect&)> onSelectionChanged_;
   std::function<void(const Rect&)> onHoverChanged_;
   std::function<WindowHit(Point)> hitTest_;

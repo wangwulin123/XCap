@@ -570,6 +570,42 @@ void ScenarioOverlayLoop() {
   host.Destroy();
 }
 
+// 决策闭环：真实进程里 唤起 → 框选 → Enter 复制 → 回待机，剪贴板拿到同尺寸图
+void ScenarioOverlayCopy() {
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath), "应用启动成功");
+  Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=Overlay\n", "唤起后进入遮罩态");
+
+  // 选区取主屏内一块确定区域；命令直接驱动与鼠标框选相同的会话路径
+  const std::vector<xcap::MonitorInfo> monitors = xcap::EnumerateMonitors();
+  Check(!monitors.empty(), "至少枚举到一块显示器");
+  const xcap::Rect monitor = monitors.front().physicalBounds;
+  const int x = monitor.x + 120;
+  const int y = monitor.y + 100;
+  const int w = 320;
+  const int h = 240;
+  const std::string dragCommand = "drag=" + std::to_string(x) + "," + std::to_string(y) + "," +
+                                  std::to_string(w) + "," + std::to_string(h);
+  Check(xcap_e2e::PipeClient::Send(dragCommand) == "state=Decision\n", "框选后进入决策态");
+
+  // Enter＝确认：写剪贴板、回待机
+  Check(xcap_e2e::PipeClient::Send("key=enter") == "state=Idle\n", "Enter 复制后回到待机");
+  PumpFor(300);
+  const xcap_e2e::Bitmap clipboard = xcap_e2e::ReadClipboardDibV5();
+  std::printf("    剪贴板尺寸 %dx%d\n", clipboard.width, clipboard.height);
+  Check(clipboard.width == w && clipboard.height == h, "剪贴板图像尺寸与选区一致");
+
+  // Esc 取消：不写剪贴板，直接回待机
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=Overlay\n", "再次唤起进入遮罩态");
+  Check(xcap_e2e::PipeClient::Send(dragCommand) == "state=Decision\n", "再次框选进入决策态");
+  Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "Esc 取消回到待机");
+
+  Check(xcap_e2e::PipeClient::Send("quit") == "ok\n", "quit 被接受");
+  Check(app.WaitForExit(5000) == 0, "进程正常退出");
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -579,6 +615,7 @@ const Scenario kScenarios[] = {
     {L"overlay-chrome", ScenarioOverlayChrome},
     {L"overlay-hover", ScenarioOverlayHover},
     {L"overlay-loop", ScenarioOverlayLoop},
+    {L"overlay-copy", ScenarioOverlayCopy},
 };
 }  // namespace
 
