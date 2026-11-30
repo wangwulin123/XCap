@@ -120,7 +120,8 @@ void TargetWindow::Paint(HDC dc, const RECT& client) {
     const int absolute = y + scrollOffset_;
     const int index = (absolute / bandHeight) % kBandCount;
     HBRUSH brush = ::CreateSolidBrush(kBands[index]);
-    RECT line{y, client.left, y + 1, client.right};
+    // RECT 顺序是 (left, top, right, bottom)
+    RECT line{client.left, y, client.right, y + 1};
     ::FillRect(dc, &line, brush);
     ::DeleteObject(brush);
     (void)cycle;
