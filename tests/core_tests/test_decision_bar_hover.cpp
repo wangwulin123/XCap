@@ -122,7 +122,8 @@ TEST(decision_bar_hover_highlights_button) {
 }
 
 TEST(decision_bar_bubble_text_includes_shortcut) {
-  EXPECT_TRUE(xcap::DecisionActionBubbleText(xcap::DecisionAction::Save) == L"保存 Ctrl+S");
+  // 原型键帽写作 <i>Ctrl S</i>（L1079），纯文本渲染保持空格写法
+  EXPECT_TRUE(xcap::DecisionActionBubbleText(xcap::DecisionAction::Save) == L"保存 Ctrl S");
   EXPECT_TRUE(xcap::DecisionActionBubbleText(xcap::DecisionAction::Cancel) == L"取消 Esc");
   EXPECT_TRUE(xcap::DecisionActionBubbleText(xcap::DecisionAction::Confirm) == L"确认 Enter");
   // 长截图没有键位：只显示名称
