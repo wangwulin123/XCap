@@ -43,6 +43,9 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
   }
 
   switch (message) {
+    case WM_HOTKEY:
+      hotkey_.HandleMessage(message, wParam);
+      return 0;
     case kMsgQuit:
       quitRequested_ = true;
       DestroyMessageWindow();
@@ -74,10 +77,20 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     return false;
   }
   tray_.Create(messageWindow_, kTrayIcon, kTrayIconId);
+
+  // 占位遮罩 + 全局快捷键：T1.1 起替换为真实遮罩与会话流程
+  if (overlay_.Create(instance_)) {
+    overlay_.SetOnDismiss([this]() { /* 占位态：直接回到托盘 */ });
+  }
+  if (hotkey_.Initialize(messageWindow_, 1)) {
+    hotkey_.SetOnPressed([this]() { overlay_.Show(); });
+    hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
+  }
   return true;
 }
 
 void AppController::DestroyMessageWindow() {
+  hotkey_.Unregister();
   tray_.Destroy();
   if (messageWindow_ != nullptr) {
     HWND window = messageWindow_;

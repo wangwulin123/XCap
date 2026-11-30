@@ -7,7 +7,9 @@
 
 #include "app/SingleInstance.h"
 #include "infra/EventLoopWin.h"
+#include "shell/HotkeyService.h"
 #include "shell/TrayService.h"
+#include "ui/OverlayWindow.h"
 
 namespace xcap {
 
@@ -41,6 +43,8 @@ class AppController {
   HWND messageWindow_ = nullptr;
   EventLoop loop_;
   TrayService tray_;
+  HotkeyService hotkey_;
+  OverlayWindow overlay_;
   bool quitRequested_ = false;
 };
 
