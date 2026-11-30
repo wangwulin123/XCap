@@ -132,6 +132,8 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   }
   decisionBar_.Create(instance_, &decisionRenderer_);
   decisionBar_.SetOnButton([this](int index) { ApplyDecisionAction(index); });
+  // 决策条上的右键/双击也当取消处理（验收问题 7）
+  decisionBar_.SetOnDismiss([this]() { DismissSession(); });
   if (!toastRenderer_.Initialize()) {
     SPDLOG_ERROR("初始化 Toast 渲染器失败");
   }
@@ -144,11 +146,21 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
       session_.Dispatch(SessionEvent::HoverMove);
     }
   });
+  // 决策态下拖动选区：决策条按新选区重新摆位（回到布局锚点后跟随移动）
+  overlayHost_.SetOnSelectionChanged([this](const Rect& selection) {
+    if (session_.state() == SessionState::Decision && !selection.Empty()) {
+      ShowDecisionBar();
+    }
+  });
   overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
+    // 决策态下遮罩不接收指针事件（验收问题 6）：既不能重新框选，也不能把选区清掉退回悬停
+    if (session_.state() == SessionState::Decision) {
+      return;
+    }
     if (message == WM_LBUTTONDOWN) {
       pointerDown_ = true;
-      // 记下按下前的命中目标：误触回退后仍要能"单击选中该窗口/桌面"
-      hoverBeforeDown_ = overlayHost_.hover();
+      // 记下按下前的命中目标：遮罩内部会先清空 hover，必须取它保存的按下瞬间目标
+      hoverBeforeDown_ = overlayHost_.hoverAtDown();
       session_.Dispatch(SessionEvent::PrimaryDown);
     } else if (message == WM_LBUTTONUP && pointerDown_) {
       pointerDown_ = false;
@@ -240,6 +252,12 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     return "selection=" + std::to_string(selection.x) + "," + std::to_string(selection.y) + "," +
            std::to_string(selection.w) + "," + std::to_string(selection.h) + "\n";
   }
+  if (command == "bar") {
+    // 决策条卡片矩形（物理像素）：E2E 需要在条上点右键/双击验证"取消"语义（T1.12f）
+    const Rect& bar = decisionBar_.physicalRect();
+    return "bar=" + std::to_string(bar.x) + "," + std::to_string(bar.y) + "," +
+           std::to_string(bar.w) + "," + std::to_string(bar.h) + "\n";
+  }
   if (command == "click") {
     // 模拟"单击未拖动"：按下时取当前命中，抬起即按命中目标进入决策态
     hoverBeforeDown_ = overlayHost_.hover();
@@ -327,7 +345,10 @@ void AppController::ShowDecisionBar() {
   if (selection.Empty() || anchor == nullptr) {
     return;
   }
-  SPDLOG_INFO("进入决策态 选区=({},{},{}x{})", selection.x, selection.y, selection.w, selection.h);
+  // 决策态拖动选区时这里会被逐次调用，只在首次进入决策态记一行
+  if (!decisionBar_.IsVisible()) {
+    SPDLOG_INFO("进入决策态 选区=({},{},{}x{})", selection.x, selection.y, selection.w, selection.h);
+  }
   decisionBar_.Show(*anchor, selection,
                     std::to_wstring(selection.w) + L" × " + std::to_wstring(selection.h));
 }

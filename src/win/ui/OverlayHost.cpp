@@ -183,6 +183,22 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       if (dragPhase_ == DragPhase::Dragging) {
         break;
       }
+      if (dragPhase_ == DragPhase::Decided || !selection_.Empty()) {
+        // 已经有确定选区（决策态）：按在选区内部＝准备整体移动（验收问题 8），
+        // 按在选区外面＝忽略（验收问题 6：不重新框选、不回退到悬停）
+        if (!selection_.Empty() && selection_.Contains(physical)) {
+          moveCandidate_ = true;
+          movingSelection_ = false;
+          moveStart_ = physical;
+          moveStartSelection_ = selection_;
+          moveBounds_ = VirtualDesktopBounds(monitors_);
+          captureWindow_ = window->hwnd();
+          ::SetCapture(captureWindow_);
+        }
+        break;
+      }
+      // 先记下按下前的命中目标：下面会清空 hover_，而"单击选中"要用它（T1.12d）
+      hoverAtDown_ = hover_;
       dragPhase_ = DragPhase::Dragging;
       dragAnchor_ = physical;
       dragBounds_ = VirtualDesktopBounds(monitors_);
@@ -206,6 +222,29 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       RepaintAll();
       break;
     case WM_MOUSEMOVE:
+      if (moveCandidate_) {
+        // 决策态整体平移选区：超过误触阈值才真正移动，单击仍是无操作
+        const int dx = physical.x - moveStart_.x;
+        const int dy = physical.y - moveStart_.y;
+        if (!movingSelection_ && (std::abs(dx) >= kMinDragPx || std::abs(dy) >= kMinDragPx)) {
+          movingSelection_ = true;
+        }
+        if (movingSelection_) {
+          Rect moved{moveStartSelection_.x + dx, moveStartSelection_.y + dy, moveStartSelection_.w,
+                     moveStartSelection_.h};
+          if (!moveBounds_.Empty()) {
+            const int maxX = std::max(moveBounds_.x, moveBounds_.Right() - moved.w);
+            const int maxY = std::max(moveBounds_.y, moveBounds_.Bottom() - moved.h);
+            moved.x = std::clamp(moved.x, moveBounds_.x, maxX);
+            moved.y = std::clamp(moved.y, moveBounds_.y, maxY);
+          }
+          SetSelection(moved);
+          if (onSelectionChanged_) {
+            onSelectionChanged_(selection_);
+          }
+        }
+        break;
+      }
       if (dragPhase_ != DragPhase::Dragging) {
         UpdateHover(physical);
         break;
@@ -216,6 +255,19 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       }
       break;
     case WM_LBUTTONUP: {
+      if (moveCandidate_) {
+        const bool moved = movingSelection_;
+        moveCandidate_ = false;
+        movingSelection_ = false;
+        EndDrag();
+        if (moved) {
+          dragPhase_ = DragPhase::Decided;  // 移动结束仍停在决策态
+          if (onSelectionChanged_) {
+            onSelectionChanged_(selection_);
+          }
+        }
+        break;
+      }
       if (dragPhase_ != DragPhase::Dragging) {
         break;
       }
@@ -258,6 +310,9 @@ bool OverlayHost::Show() {
 
   bool allCaptured = true;
   // 每次唤起都不沿用上次会话的选区与高亮：选中目标由唤起瞬间的鼠标命中决定
+  moveCandidate_ = false;
+  movingSelection_ = false;
+  dragPhase_ = DragPhase::None;
   if (!hover_.Empty()) {
     SetHover(Rect{});
   }
@@ -341,6 +396,8 @@ const MonitorInfo& OverlayHost::PrimaryOrFirstMonitor() const {  for (const Moni
 
 void OverlayHost::Hide() {
   EndDrag();
+  moveCandidate_ = false;
+  movingSelection_ = false;
   dragPhase_ = DragPhase::None;
   if (floatBarReady_) {
     floatBar_.Hide();

@@ -44,6 +44,7 @@ bool OverlayWindow::Create(HINSTANCE instance, const MonitorInfo& monitor) {
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
+  wc.style = CS_DBLCLKS;  // 双击要能收到 WM_LBUTTONDBLCLK（双击＝取消，验收问题 7）
   wc.lpfnWndProc = &OverlayWindow::WndProcThunk;
   wc.hInstance = instance;
   wc.lpszClassName = kOverlayClass;
@@ -284,6 +285,11 @@ LRESULT OverlayWindow::HandleMessage(HWND window, UINT message, WPARAM wParam, L
       return 0;
     }
     case WM_RBUTTONUP:
+      Dismiss();
+      return 0;
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDBLCLK:
+      // 双击＝取消，与 Esc/右键同语义（验收问题 7）
       Dismiss();
       return 0;
     case WM_MOUSEMOVE:

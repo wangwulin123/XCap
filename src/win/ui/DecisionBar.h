@@ -88,6 +88,8 @@ class DecisionBar {
 
   // 供 T1.5d 接线：用户点了某个键（不在此处执行动作语义）
   void SetOnButton(std::function<void(int)> callback) { onButton_ = std::move(callback); }
+  // 右键/双击＝取消（同 Esc）：由 AppController 接到 DismissSession（验收问题 7）
+  void SetOnDismiss(std::function<void()> callback) { onDismiss_ = std::move(callback); }
 
   // 分层窗内容无法用 BitBlt 回读，测试直接取提交前的预乘 DIB 像素（BGRA）
   const uint32_t* surfaceBitsForTest() const { return surfaceBits_; }
@@ -127,6 +129,13 @@ class DecisionBar {
   int surfaceHeight_ = 0;
 
   std::function<void(int)> onButton_;
+  std::function<void()> onDismiss_;
+
+  // 拖拽移动（验收问题 8）：非按钮区按下时记录起点，移动时整体平移分层窗
+  bool dragging_ = false;
+  POINT dragOrigin_{};        // 按下时的屏幕坐标
+  Rect dragOriginCard_;       // 按下时的卡片矩形（物理像素）
+  Rect dragOriginWindow_;     // 按下时的分层窗矩形（物理像素）
 };
 
 }  // namespace xcap
