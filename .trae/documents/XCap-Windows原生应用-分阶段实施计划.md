@@ -160,6 +160,9 @@ c:\github\xcap\
 | C-21 | T1.2g | 验收问题 1：唤起后会残留上次框选矩形；唤起瞬间没有按光标命中目标 | PRD F05/§7.1：悬停窗口选窗口、悬停桌面选整桌面 | `Show()` 清空上次选区与高亮；唤起后立即 `RefreshHoverFromCursor()`（绕过节流）；单击未拖动按按下时的命中目标进决策态 | PRD F05/§7.1 | 已同步 |
 | C-22 | T1.2g | 任务栏带 `WS_EX_TOOLWINDOW`，被工具窗软排除规则让位给桌面层；且遮罩显示后系统把任务栏降到普通窗口之下（实测枚举序号 12 → 231），一块延伸到屏外的普通窗口会抢走任务栏区域 | PRD F05：悬停任务栏只选任务栏（用户明确接受"窗口真盖住任务栏则选窗口"） | 按类名识别任务栏并可单独选中；候选比较先分层（`WS_EX_TOPMOST`）再比 Z 序，任务栏按置顶层参与 | 技术方案 §4.2 | 已同步 |
 | C-23 | T1.2g | 测试通道新增 `selection`（读当前选区）与 `click`（模拟单击未拖动）命令，E2E 新增 `overlay-invoke` 场景 | 计划 §6.2 允许测试缝；C-20 已定口径 | 只在 `--test-mode` 注册 | 技术方案 §12（沿用 C-20 注记） | 已同步 |
+| C-24 | T0.9a | 技术方案 §1.2 原写"零第三方依赖"，用户要求引入 spdlog 做运行日志 | 用户明确要求；排查需要结构化日志 | 引入 `3rd/spdlog`（git 子模块、header-only，不产生 DLL/运行时）；依赖原则改为"零第三方二进制依赖 + 三方源码仅 spdlog" | 技术方案 §1.2/§2.2/§3.5 | 已同步 |
+| C-25 | T0.9b | 日志目录/命名/宏口径此前无规范 | 用户要求：按启动进程号+日期分文件、级别宏放单头 | 目录 `%LocalAppData%\XCap\logs`；文件名 `xcap-YYYYMMDD-HHMMSS-p<pid>.log`；单头 `infra/Log.h` 直接用 spdlog 自带级别宏（不重复封装） | 技术方案 §3.5 | 已同步 |
+| C-26 | T0.9d | 每次启动一个日志文件会累积，1.0 不删旧文件 | 排查需要保留历次启动记录 | 暂不做清理/轮转，登记为已知取舍，后续版本再定 | 技术方案 §3.5 | 已同步 |
 
 ---
 
@@ -200,7 +203,9 @@ c:\github\xcap\
       ui\     OverlayHost.cpp OverlayWindow.cpp FloatBar.cpp DecisionBar.cpp PreviewBar.cpp
               GuideCard.cpp StatePill.cpp Toast.cpp SettingsWindow.cpp D2DRenderer.cpp Icons.cpp
       output\ ClipboardService.cpp SaveService.cpp ImageCodecWic.cpp
-      infra\  PathsWin.cpp EventLoopWin.cpp LoggerWin.cpp ConfigStoreWin.cpp ShellOpen.cpp
+      infra\  PathsWin.cpp EventLoopWin.cpp Log.cpp LoggerWin.cpp ConfigStoreWin.cpp ShellOpen.cpp
+  3rd\                               # 三方源码，每个库一个 git 子模块（见 .gitmodules）
+    spdlog\                          # spdlog v1.17.0，header-only 引入（运行日志，见 T0.9）
   tests\
     TestRunner.h                     # 极简断言/注册/过滤
     core_tests\  main.cpp test_geometry.cpp test_layout.cpp test_filename.cpp
@@ -236,13 +241,19 @@ c:\github\xcap\
 ### 3.3 构建与测试命令
 
 ```powershell
-# 首次
+# 首次（3rd/ 下是子模块，必须一并拉取）
+git clone --recursive <repo>
+# 已经 clone 过的仓库补拉子模块
+git submodule update --init --recursive
+# 构建
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 # 日常
 scripts\build.ps1 -Config Debug      # cmake --build build --config Debug -- /m
 scripts\test.ps1                     # ctest --test-dir build -C Debug --output-on-failure
 scripts\e2e.ps1 -Scenario normal     # 真实进程端到端
 ```
+
+> **3rd/**：每个三方库是一个 git 子模块（`.gitmodules` 记录上游 URL，父仓库只存提交指针），升级＝切子模块到新 tag 再提交指针。构建时以 header-only 方式引入（`xcap_spdlog`），不编译三方 `src/`，与"免运行库 /MT"约束一致。
 
 `scripts/build.ps1` 末尾打印：退出码、耗时、产物路径；`scripts/test.ps1` 输出通过/失败数与失败用例名（供子代理汇报）。所有脚本用"脚本所在仓库根"定位路径（`git rev-parse --show-toplevel`），保证在 worktree 内同样可用。
 
@@ -572,6 +583,17 @@ LayoutOutput Solve(const LayoutInput&);   // 严格降级顺序，见原型 L187
 | T0.8b | `tests/e2e/TargetWindow.cpp`：确定性内容 + 滚轮滚动 + 上报滚动偏移 | E2E：窗口创建可见；滚轮后偏移变化并可查询 | `需求: 实现可自动化的目标窗口` |
 | T0.8c | `tests/e2e/PipeClient.cpp` + `scripts/e2e.ps1` 场景框架 | 连续跑 3 次无残留进程；失败场景返回非 0 | `需求: 搭建端到端测试驱动与脚本` |
 | T0.8d | `tests/e2e/PixelDiff.cpp`：BGRA 直比、差异图输出、剪贴板读取辅助 | 相同图 0 差异；改 1 像素能被检出；能读 CF_DIBV5 尺寸 | `需求: 增加像素比对与剪贴板读取工具` |
+
+### 基座补充 · 运行日志（T0.9，2026-11-30 追加）
+
+> 验收与排查需要"出问题时有据可查"。本节为 Phase 1 之后追加的基座任务，不改变任何用户可见行为。
+
+| 小任务 | 做什么（文件） | 测试先行（断言） | 提交主题 |
+|---|---|---|---|
+| T0.9a | `3rd/spdlog`（git 子模块，v1.17.0）+ `CMakeLists.txt` 的 `xcap_spdlog` INTERFACE 目标（SYSTEM 包含、SPDLOG_HEADER_ONLY） | `cmake --build` 全绿；`git submodule status` 显示 `3rd/spdlog (v1.17.0)` | `需求: 引入 spdlog 子模块并接入构建` |
+| T0.9b | `core/LogFile.h/.cpp`（`MakeLogFileName`）+ `infra/PathsWin` 的 `EnsureLogsDirectory()` | 文件名＝`xcap-YYYYMMDD-HHMMSS-p<pid>.log`；同日不同 pid / 同 pid 不同秒都不重名；日志目录在 `%LocalAppData%\XCap\logs` 且可创建 | `需求: 规范运行日志的目录与文件命名` |
+| T0.9c | `infra/Log.h`（单头：初始化/关闭/路径/`ToUtf8`）+ `Log.cpp`（文件 sink、级别、flush、错误回调）+ `main.cpp` 接入 | 文件真的写出来且含 info/warning/error 标签与中文；重复初始化不产生第二个文件；目录不可用时返回 false 且打日志不崩 | `需求: 提供统一日志头并接入进程启停` |
+| T0.9d | 现有代码关键/异常分支埋点：启动与外壳、遮罩与命中、抓屏、剪贴板、另存为、配置、托盘、消息循环 | 单测/E2E 全绿；E2E 跑完能在日志里看到启动、唤起命中、选中、决策、退出；逐帧路径无日志 | `需求: 关键与异常分支补齐运行日志` |
 
 ### Phase 1 · 普通截图闭环（目标：唤起→选中/框选→决策→复制/保存→Toast 真实可用）
 
