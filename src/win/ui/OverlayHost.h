@@ -77,7 +77,7 @@ class OverlayHost {
   std::vector<MonitorInfo> monitors_;
   Rect selection_;
   bool visible_ = false;
-  float dimAlpha_ = 0.f;
+  float dimAlpha_ = tok::kDimAlpha;
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
   std::function<void(const Rect&)> onSelectionChanged_;
@@ -86,6 +86,8 @@ class OverlayHost {
   Rect dragBounds_;
   HWND captureWindow_ = nullptr;
   D2DRenderer renderer_;
+  // 遮罩上的描边/尺寸标签直接画进不透明快照，alpha 用 IGNORE
+  D2DRenderer chromeRenderer_;
   FloatBar floatBar_;
   bool floatBarReady_ = false;
 };

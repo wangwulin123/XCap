@@ -1,4 +1,4 @@
-﻿#include "TestRunner.h"
+#include "TestRunner.h"
 #include "ui/OverlayHost.h"
 
 #include <windows.h>
@@ -109,6 +109,7 @@ TEST(drag_below_threshold_reverts_silently) {
   host.Hide();
   host.Destroy();
 }
+
 TEST(drag_selection_is_clipped_to_virtual_desktop) {
   xcap::CaptureRouter router;
   xcap::OverlayHost host;
@@ -133,6 +134,35 @@ TEST(drag_selection_is_clipped_to_virtual_desktop) {
   EXPECT_TRUE(host.selection().y >= monitor.y);
   EXPECT_TRUE(host.selection().Right() <= monitor.Right());
   EXPECT_TRUE(host.selection().Bottom() <= monitor.Bottom());
+
+  host.Hide();
+  host.Destroy();
+}
+
+TEST(drag_deepens_dim_and_hides_float_bar) {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  ASSERT_TRUE(host.InitializeFloatBar(L"Ctrl Shift A"));
+  ASSERT_TRUE(host.Show());
+  PumpOnce();
+
+  const xcap::Rect monitor = host.monitors().front().physicalBounds;
+  const HWND window = host.windowAt(0)->hwnd();
+  ASSERT_TRUE(host.floatBar() != nullptr);
+  EXPECT_TRUE(host.floatBar()->IsVisible());
+
+  ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON,
+                 ToClientLParam(monitor, xcap::Point{monitor.x + 100, monitor.y + 100}));
+  PumpOnce();
+  EXPECT_NEAR(0.62f, host.dimAlpha(), 0.001f);       // 拖拽态加深
+  EXPECT_FALSE(host.floatBar()->IsVisible());        // 拖拽时隐藏悬浮条
+
+  ::PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON,
+                 ToClientLParam(monitor, xcap::Point{monitor.x + 400, monitor.y + 350}));
+  ::PostMessageW(window, WM_LBUTTONUP, 0,
+                 ToClientLParam(monitor, xcap::Point{monitor.x + 400, monitor.y + 350}));
+  PumpOnce();
 
   host.Hide();
   host.Destroy();

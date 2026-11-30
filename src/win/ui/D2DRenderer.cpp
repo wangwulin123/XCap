@@ -33,7 +33,7 @@ D2D1_COLOR_F D2DRenderer::ToD2DColor(tok::Color color) const {
   return D2D1::ColorF(color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f);
 }
 
-bool D2DRenderer::Initialize() {
+bool D2DRenderer::Initialize(D2D1_ALPHA_MODE alphaMode) {
   if (initialized_) {
     return true;
   }
@@ -47,8 +47,8 @@ bool D2DRenderer::Initialize() {
 
   D2D1_RENDER_TARGET_PROPERTIES properties = D2D1::RenderTargetProperties(
       D2D1_RENDER_TARGET_TYPE_DEFAULT,
-      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 0.f, 0.f,
-      D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode), 0.f, 0.f, D2D1_RENDER_TARGET_USAGE_NONE,
+      D2D1_FEATURE_LEVEL_DEFAULT);
   if (FAILED(factory_->CreateDCRenderTarget(&properties, &renderTarget_))) {
     return false;
   }
@@ -77,6 +77,8 @@ void D2DRenderer::EndFrame() {
     return;
   }
   renderTarget_->EndDraw();
+  // 目标是被 GDI 也写过的 DIB：刷新 GDI 批处理，保证随后 BitBlt/GetPixel 读到本次绘制
+  ::GdiFlush();
 }
 
 void D2DRenderer::FillRoundRect(float x, float y, float w, float h, float radius, tok::Color color) {
@@ -90,14 +92,18 @@ void D2DRenderer::FillRoundRect(float x, float y, float w, float h, float radius
 
 void D2DRenderer::StrokeRoundRect(float x, float y, float w, float h, float radius, tok::Color color,
                                   float strokeWidth) {
-  if (!initialized_ || brush_ == nullptr) {
+  // DC 渲染目标上 D2D 的描边原语（DrawRectangle/DrawRoundedRectangle）实测不落像素，
+  // 这里改用四条实心矩形拼一条环：边框/光晕都只需要边框可见，直角与圆角的差异在
+  // 1px 描边上不可见；浮层的圆角由 FillRoundRect 负责。
+  (void)radius;
+  if (!initialized_ || brush_ == nullptr || strokeWidth <= 0.f) {
     return;
   }
-  brush_->SetColor(ToD2DColor(color));
-  const D2D1_ROUNDED_RECT rect{D2D1::RectF(x + strokeWidth / 2.f, y + strokeWidth / 2.f,
-                                           x + w - strokeWidth / 2.f, y + h - strokeWidth / 2.f),
-                               radius, radius};
-  renderTarget_->DrawRoundedRectangle(rect, brush_, strokeWidth);
+  const float half = strokeWidth / 2.f;
+  FillRect(x - half, y - half, w + strokeWidth, strokeWidth, color);
+  FillRect(x - half, y + h - half, w + strokeWidth, strokeWidth, color);
+  FillRect(x - half, y + half, strokeWidth, h - strokeWidth, color);
+  FillRect(x + w - half, y + half, strokeWidth, h - strokeWidth, color);
 }
 
 void D2DRenderer::FillRect(float x, float y, float w, float h, tok::Color color) {

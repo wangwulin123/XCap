@@ -9,6 +9,7 @@ OverlayHost::~OverlayHost() { Destroy(); }
 void OverlayHost::Initialize(HINSTANCE instance, CaptureRouter* router) {
   instance_ = instance;
   router_ = router;
+  chromeRenderer_.Initialize(D2D1_ALPHA_MODE_IGNORE);
   monitors_ = EnumerateMonitors();
   CreateWindowsForMonitors();
 }
@@ -27,6 +28,7 @@ void OverlayHost::CreateWindowsForMonitors() {
     if (!window->Create(instance_, monitor)) {
       continue;
     }
+    window->SetRenderer(&chromeRenderer_);
     windows_.push_back(std::move(window));
   }
   ApplyCallbacks();
@@ -88,7 +90,13 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       dragBounds_ = VirtualDesktopBounds(monitors_);
       captureWindow_ = window->hwnd();
       ::SetCapture(captureWindow_);
+      // 拖拽态：清空旧选区、压暗加深、收起悬浮条
       SetSelection(Rect{});
+      SetDimAlpha(tok::kDimAlphaDrag);
+      if (floatBarReady_) {
+        floatBar_.Hide();
+      }
+      RepaintAll();
       break;
     case WM_MOUSEMOVE:
       if (dragPhase_ != DragPhase::Dragging) {
@@ -108,7 +116,13 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       if (rect.w < kMinDragPx || rect.h < kMinDragPx) {
         // 误触：静默回到悬停态，不弹提示、不进入决策态
         dragPhase_ = DragPhase::None;
-        SetSelection(Rect{});
+        selection_ = Rect{};
+        SetSelection(selection_);
+        SetDimAlpha(tok::kDimAlpha);
+        RepaintAll();
+        if (floatBarReady_ && !monitors_.empty()) {
+          floatBar_.Show(PrimaryOrFirstMonitor());
+        }
         break;
       }
       dragPhase_ = DragPhase::Decided;
@@ -116,6 +130,8 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       if (onSelectionChanged_) {
         onSelectionChanged_(rect);
       }
+      SetDimAlpha(tok::kDimAlpha);
+      RepaintAll();
       break;
     }
     default:
