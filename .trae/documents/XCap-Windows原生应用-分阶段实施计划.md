@@ -39,6 +39,9 @@
 c:\github\xcap\
   .trae\
     documents\XCap-Windows原生应用-分阶段实施计划.md   # 本计划（入库，随实现同步修订）
+    documents\XCap-会话上下文-2026-11-30.md            # 会话交接快照（进度/命令/坑/脚本索引）
+    rules\project_rules.md                             # agent 协作规则（提交/文档/测试/环境约定）
+    lab\                                               # 真机测试脚本（截屏、输入注入、裁剪、窗口枚举）
   docs\
     XCap-原型-v2-2026-11-29.html        140KB / 2441 行  ← UX 基准（演示外壳 + 11 页 + P11 规范 + 走查脚本）
     XCap-技术方案-2026-11-29.md          技术方案（C++20 + Win32 + D2D 分层）
