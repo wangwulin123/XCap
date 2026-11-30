@@ -60,9 +60,15 @@ TEST(float_bar_hit_test_maps_left_and_right_buttons) {
   bar.Show(xcap::EnumerateMonitors().front());
 
   const xcap::Rect rect = bar.physicalRect();
-  EXPECT_EQ(-1, bar.HitTest(xcap::Point{rect.x - 5, rect.y + 5}));           // 条外
-  EXPECT_EQ(0, bar.HitTest(xcap::Point{rect.x + rect.w / 4, rect.y + rect.h / 2}));
-  EXPECT_EQ(1, bar.HitTest(xcap::Point{rect.x + rect.w * 3 / 4, rect.y + rect.h / 2}));
+  const float scale = bar.physicalRect().w / bar.measuredWidthDip();
+  EXPECT_EQ(-1, bar.HitTest(xcap::Point{rect.x - 5, rect.y + 5}));  // 条外
+  for (int i = 0; i < 2; ++i) {
+    const xcap::FloatBarButton& button = bar.content().buttons[i];
+    const xcap::Point center{
+        rect.x + static_cast<int>((button.x + button.w / 2.f) * scale),
+        rect.y + static_cast<int>((button.y + button.h / 2.f) * scale)};
+    EXPECT_EQ(i, bar.HitTest(center));
+  }
   bar.Hide();
 }
 
