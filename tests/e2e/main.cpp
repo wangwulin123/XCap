@@ -382,7 +382,15 @@ void ScenarioOverlayChrome() {
   Check(host.InitializeFloatBar(L"Ctrl Shift A"), "顶部悬浮条初始化成功");
   Check(host.Show(), "遮罩显示成功");
   PumpFor(250);
-  Check(host.floatBar() != nullptr && host.floatBar()->IsVisible(), "悬停态悬浮条可见");
+  // 悬浮条只在对"整块桌面"的悬停时显示（验收问题 9）：注入桌面命中再断言
+  host.SetHitTest([](xcap::Point) {
+    xcap::WindowHit hit;
+    hit.isDesktop = true;
+    return hit;
+  });
+  host.RefreshHoverAt(xcap::Point{clientPhysical.x + 4, clientPhysical.y + 4});
+  PumpFor(120);
+  Check(host.floatBar() != nullptr && host.floatBar()->IsVisible(), "悬停桌面时悬浮条可见");
 
   // 起点/终点都取在目标窗口客户区内缩 80px，保证标签与描边周围都是白色快照
   const xcap::Point start{clientPhysical.x + 80, clientPhysical.y + 80};
