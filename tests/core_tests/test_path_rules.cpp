@@ -47,3 +47,43 @@ TEST(path_rejects_control_characters) {
   EXPECT_FALSE(xcap::IsSafeLocalAbsolutePath("C:\\a\nb"));
   EXPECT_FALSE(xcap::IsSafeLocalAbsolutePath("C:\\a\tb"));
 }
+
+// 「打开截图文件夹」目标解析（T3.5a）：安全且存在的记忆目录优先，否则默认「图片\Screenshots」
+TEST(open_folder_prefers_valid_remembered_directory) {
+  const std::string pictures = "C:\\Users\\张三\\Pictures";
+  const auto existsAlways = [](const std::string&) { return true; };
+  EXPECT_EQ(std::string("E:\\截图 目录\\2026"),
+            xcap::ResolveOpenFolderTarget("E:\\截图 目录\\2026", pictures, existsAlways));
+  // 长路径（\\?\C:\...）也能直接用
+  EXPECT_EQ(std::string("\\\\?\\C:\\very\\long\\screenshots"),
+            xcap::ResolveOpenFolderTarget("\\\\?\\C:\\very\\long\\screenshots", pictures,
+                                          existsAlways));
+}
+
+TEST(open_folder_treats_unsafe_remembered_as_no_record) {
+  const std::string pictures = "C:\\Users\\张三\\Pictures";
+  const std::string expected = pictures + "\\Screenshots";
+  const auto existsAlways = [](const std::string&) { return true; };
+  EXPECT_EQ(expected, xcap::ResolveOpenFolderTarget("\\\\evil\\share", pictures, existsAlways));
+  EXPECT_EQ(expected, xcap::ResolveOpenFolderTarget("//evil/share", pictures, existsAlways));
+  EXPECT_EQ(expected, xcap::ResolveOpenFolderTarget("Screenshots", pictures, existsAlways));
+  EXPECT_EQ(expected, xcap::ResolveOpenFolderTarget("C:\\a\\..\\..\\b", pictures, existsAlways));
+  EXPECT_EQ(expected, xcap::ResolveOpenFolderTarget("", pictures, existsAlways));
+}
+
+TEST(open_folder_falls_back_when_remembered_missing) {
+  const std::string pictures = "D:\\图片";
+  const auto onlyDefault = [](const std::string& dir) { return dir.find("Screenshots") != std::string::npos; };
+  EXPECT_EQ(std::string("D:\\图片\\Screenshots"),
+            xcap::ResolveOpenFolderTarget("D:\\旧目录\\已删除", pictures, onlyDefault));
+}
+
+TEST(open_folder_normalizes_trailing_separator_and_rejects_unsafe_pictures) {
+  EXPECT_EQ(std::string("C:\\Users\\张三\\Pictures\\Screenshots"),
+            xcap::ResolveOpenFolderTarget("", "C:\\Users\\张三\\Pictures\\",
+                                          [](const std::string&) { return true; }));
+  // 图片目录本身是网络路径 / 相对路径：返回空串，绝不打开网络位置（T3.5c）
+  const auto existsAlways = [](const std::string&) { return true; };
+  EXPECT_EQ(std::string(""), xcap::ResolveOpenFolderTarget("", "\\\\evil\\share", existsAlways));
+  EXPECT_EQ(std::string(""), xcap::ResolveOpenFolderTarget("", "", existsAlways));
+}

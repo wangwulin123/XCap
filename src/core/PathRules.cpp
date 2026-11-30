@@ -115,4 +115,22 @@ std::string PickSaveDirectory(std::string_view rememberedDir, std::string_view d
   return std::string(defaultDir);
 }
 
+std::string ResolveOpenFolderTarget(std::string_view rememberedDir, std::string_view picturesDir,
+                                    const std::function<bool(const std::string&)>& dirExists) {
+  if (IsSafeLocalAbsolutePath(rememberedDir) && dirExists && dirExists(std::string(rememberedDir))) {
+    return std::string(rememberedDir);
+  }
+  if (!IsSafeLocalAbsolutePath(picturesDir)) {
+    return std::string();
+  }
+  std::string base(picturesDir);
+  while (!base.empty() && IsDriveSeparator(base.back())) {
+    base.pop_back();
+  }
+  if (base.empty()) {
+    return std::string();
+  }
+  return base + "\\" + DefaultScreenshotSubdirName();
+}
+
 }  // namespace xcap
