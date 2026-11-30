@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "DesignTokens.h"
+#include "HotkeyText.h"
+#include "infra/Log.h"
 #include "ui/D2DRenderer.h"
 #include "ui/Icons.h"
 
@@ -46,6 +48,14 @@ constexpr const wchar_t* kFooterNote = L"所有修改即时生效并自动保存
 constexpr const wchar_t* kResetLabel = L"恢复默认";
 constexpr const wchar_t* kTitle = L"设置";
 constexpr const wchar_t* kExampleLabel = L"当前命名示例";
+// 录制态的占位与校验提示（原型 P07 的 .hk-ph / .err-tip / .ok-tip）
+constexpr const wchar_t* kRecordHint = L"按下组合键…";
+constexpr const wchar_t* kTipNoModifier = L"该快捷键需包含至少一个修饰键（不可为单键）";
+// 原型文案是「已录制并保存，立即生效」；落库与试注册在 T3.2e/T3.3 接线后再改成它
+constexpr const wchar_t* kTipRecorded = L"已录制";
+
+constexpr UINT_PTR kCaretTimerId = 1;
+constexpr UINT kCaretBlinkMs = 500;
 
 // 第 section 组第 row 行在 kRowTitles/kRowSubs 里的下标
 int TextIndexOf(int section, int row) {
@@ -151,8 +161,25 @@ void SettingsWindow::SolveGeometry() {
           renderer_->MeasureText(kSectionTitles[i], tok::kFontSettingsSection);
     }
   }
-  layout_ = SolveSettingsLayout(metrics_);
-  layout_.width = tok::kSettingsW;
+  layout_ = SolveSettingsLayout(metrics_, tipState_ != TipState::None);
+}
+
+// 按当前布局重算窗口位置（居中所属工作区）并提交；提示行出现/消失时窗口高度跟着变
+void SettingsWindow::ApplyGeometry() {
+  if (hwnd_ == nullptr) {
+    return;
+  }
+  const RectF workArea = PhysicalToDip(monitor_.physicalWork, monitor_);
+  const float maxHeight = workArea.h * tok::kSettingsMaxHeightRatio;
+  const float height = std::min(layout_.height, maxHeight);
+  const RectF position{workArea.x + (workArea.w - layout_.width) / 2.f,
+                       workArea.y + (workArea.h - height) / 2.f, layout_.width, height};
+  const Rect physical = DipToPhysical(position, monitor_);
+  physicalRect_ = RectF{static_cast<float>(physical.x), static_cast<float>(physical.y),
+                        static_cast<float>(physical.w), static_cast<float>(physical.h)};
+  ::SetWindowPos(hwnd_, HWND_TOPMOST, physical.x, physical.y, physical.w, physical.h,
+                 SWP_SHOWWINDOW);
+  ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SettingsWindow::Show(const MonitorInfo& anchorMonitor, const SettingsViewState& state) {
@@ -161,24 +188,16 @@ void SettingsWindow::Show(const MonitorInfo& anchorMonitor, const SettingsViewSt
   }
   monitor_ = anchorMonitor;
   state_ = state;
+  recording_ = false;
+  pendingVk_ = 0;
+  recordHeld_ = HotkeySpec{};
+  recordPending_ = HotkeySpec{};
+  tipState_ = TipState::None;
   visible_ = true;
   SolveGeometry();
-
-  const RectF workArea = PhysicalToDip(monitor_.physicalWork, monitor_);
-  // 超过可用高度就按 86% 截断（内容区滚动在后续小任务接）
-  const float maxHeight = workArea.h * tok::kSettingsMaxHeightRatio;
-  const float height = std::min(layout_.height, maxHeight);
-  const RectF position{workArea.x + (workArea.w - layout_.width) / 2.f,
-                       workArea.y + (workArea.h - height) / 2.f, layout_.width, height};
-  const Rect physical = DipToPhysical(position, monitor_);
-  physicalRect_ = RectF{static_cast<float>(physical.x), static_cast<float>(physical.y),
-                        static_cast<float>(physical.w), static_cast<float>(physical.h)};
-
-  ::SetWindowPos(hwnd_, HWND_TOPMOST, physical.x, physical.y, physical.w, physical.h,
-                 SWP_SHOWWINDOW);
+  ApplyGeometry();
   ::ShowWindow(hwnd_, SW_SHOW);
   ::SetForegroundWindow(hwnd_);
-  ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SettingsWindow::Update(const SettingsViewState& state) {
@@ -187,12 +206,143 @@ void SettingsWindow::Update(const SettingsViewState& state) {
     return;
   }
   SolveGeometry();
+  ApplyGeometry();
+}
+
+void SettingsWindow::SetTipState(TipState state) {
+  if (tipState_ == state) {
+    return;
+  }
+  tipState_ = state;
+  SolveGeometry();
+  ApplyGeometry();
+}
+
+void SettingsWindow::StartRecording() {
+  if (!visible_) {
+    return;
+  }
+  recording_ = true;
+  pendingVk_ = 0;
+  recordHeld_ = HotkeySpec{};
+  recordPending_ = HotkeySpec{};
+  caretOn_ = true;
+  if (!caretTimer_) {
+    // 录制态光标闪烁：500ms 翻转一次，让用户知道正在等按键
+    caretTimer_ = ::SetTimer(hwnd_, kCaretTimerId, 500, nullptr) != 0;
+  }
+  if (tipState_ != TipState::None) {
+    SetTipState(TipState::None);  // 重新录制时清掉上次的红/绿提示
+  }
+  SPDLOG_INFO("快捷键录制开始");
   ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void SettingsWindow::CancelRecording() {
+  if (!recording_) {
+    return;
+  }
+  SPDLOG_INFO("快捷键录制取消");
+  recording_ = false;
+  pendingVk_ = 0;
+  recordHeld_ = HotkeySpec{};
+  recordPending_ = HotkeySpec{};
+  if (caretTimer_) {
+    ::KillTimer(hwnd_, kCaretTimerId);
+    caretTimer_ = false;
+  }
+  ::InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// 主键抬起：缺修饰键 → 红框提示且不落库；合法 → 更新键帽并回调上层
+void SettingsWindow::FinishRecording(unsigned int vk) {
+  HotkeySpec spec = recordPending_;
+  spec.vk = vk;
+  recording_ = false;
+  pendingVk_ = 0;
+  recordHeld_ = HotkeySpec{};
+  recordPending_ = HotkeySpec{};
+  if (caretTimer_) {
+    ::KillTimer(hwnd_, kCaretTimerId);
+    caretTimer_ = false;
+  }
+
+  if (!IsValidHotkey(spec)) {
+    SPDLOG_INFO("快捷键录制被拒：缺少修饰键（主键码={}）", vk);
+    SetTipState(TipState::NoModifier);
+    return;
+  }
+  state_.hotkey = FormatHotkeyText(spec);
+  SPDLOG_INFO("快捷键录制完成 {}", xcap::ToUtf8(state_.hotkey));
+  SetTipState(TipState::Recorded);
+  if (onHotkeyRecorded_) {
+    onHotkeyRecorded_(state_.hotkey);
+  }
+}
+
+void SettingsWindow::NoteModifierDown(unsigned int vk) {
+  switch (vk) {
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+      recordHeld_.ctrl = true;
+      return;
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+      recordHeld_.shift = true;
+      return;
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+      recordHeld_.alt = true;
+      return;
+    case VK_LWIN:
+    case VK_RWIN:
+      recordHeld_.win = true;
+      return;
+    default:
+      return;
+  }
+}
+
+void SettingsWindow::NoteModifierUp(unsigned int vk) {
+  switch (vk) {
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+      recordHeld_.ctrl = false;
+      return;
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+      recordHeld_.shift = false;
+      return;
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+      recordHeld_.alt = false;
+      return;
+    case VK_LWIN:
+    case VK_RWIN:
+      recordHeld_.win = false;
+      return;
+    default:
+      return;
+  }
+}
+
+bool SettingsWindow::PointInHotkeyField(int screenX, int screenY) const {
+  const Rect control = ControlRectForTest(0, 0);
+  return screenX >= control.x && screenX < control.x + control.w && screenY >= control.y &&
+         screenY < control.y + control.h;
+}
+
 void SettingsWindow::Hide() {
+  // 先落可见标志再收窗：ShowWindow 会立刻派发 WM_KILLFOCUS，否则会二次收起/重复回调
   visible_ = false;
   closeHover_ = false;
+  CancelRecording();
   if (hwnd_ != nullptr) {
     ::ShowWindow(hwnd_, SW_HIDE);
   }
@@ -277,14 +427,51 @@ void SettingsWindow::DrawRowText(const SettingsRowLayout& row, const wchar_t* ti
 }
 
 void SettingsWindow::DrawHotkeyField(const RectF& rect, float scale) {
-  renderer_->FillRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
-                           tok::kRadiusSm * scale, tok::kCard);
-  renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
-                             tok::kRadiusSm * scale, tok::kLine2, 1.f);
-  const std::vector<std::wstring> caps = SplitKeycaps(state_.hotkey);
-  float x = rect.x + tok::kHotkeyFieldPadX;
+  const bool error = tipState_ == TipState::NoModifier;
+  const float radius = tok::kRadiusSm * scale;
+
+  if (recording_) {
+    // 录制光环（原型 .hkfield.rec：3px 品牌蓝 16% 外圈）
+    renderer_->FillRoundRect((rect.x - 3.f) * scale, (rect.y - 3.f) * scale,
+                             (rect.w + 6.f) * scale, (rect.h + 6.f) * scale, radius + 3.f * scale,
+                             tok::kAccent.WithAlpha(0.16f));
+  }
+  renderer_->FillRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale, radius,
+                           error ? tok::kDangerSoft : tok::kCard);
+  renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale, radius,
+                             error ? tok::kDangerLine
+                                   : (recording_ ? tok::kAccent : tok::kLine2),
+                             recording_ || error ? 1.5f : 1.f);
+
   const float capH = 21.f;
   const float capY = rect.y + (rect.h - capH) / 2.f;
+  float x = rect.x + tok::kHotkeyFieldPadX;
+
+  // 录制中显示"按住的修饰键 + 待确认主键"，否则显示当前生效的组合
+  std::vector<std::wstring> caps;
+  if (recording_) {
+    HotkeySpec held = recordPending_.vk != 0 ? recordPending_ : recordHeld_;
+    if (held.ctrl) {
+      caps.push_back(L"Ctrl");
+    }
+    if (held.alt) {
+      caps.push_back(L"Alt");
+    }
+    if (held.shift) {
+      caps.push_back(L"Shift");
+    }
+    if (held.win) {
+      caps.push_back(L"Win");
+    }
+    std::wstring keyName;
+    const unsigned int vk = recordPending_.vk != 0 ? recordPending_.vk : pendingVk_;
+    if (vk != 0 && KeyNameFromVk(vk, keyName)) {
+      caps.push_back(keyName);
+    }
+  } else {
+    caps = SplitKeycaps(state_.hotkey);
+  }
+
   for (size_t i = 0; i < caps.size(); ++i) {
     const float textW = renderer_->MeasureText(caps[i], tok::kFontKeycap);
     const float capW = std::max(tok::kKeycapMinW, textW + 12.f);
@@ -296,6 +483,49 @@ void SettingsWindow::DrawHotkeyField(const RectF& rect, float scale) {
                         tok::kFontKeycap * scale, tok::kAccentDeep, 1);
     x += capW + tok::kKeycapGap;
   }
+
+  if (recording_) {
+    if (caps.empty()) {
+      // 文案宽度按缩放后的字号实测；绘制宽度给到框内剩余空间，避免 150% 下被折成两行
+      const float hintW = renderer_->MeasureText(kRecordHint, tok::kFontSizeTag * scale);
+      const float available = (rect.x + rect.w - tok::kHotkeyFieldPadX) * scale - x * scale;
+      renderer_->DrawText(kRecordHint, x * scale, rect.y * scale,
+                          std::max(available, hintW + 4.f), rect.h * scale,
+                          tok::kFontSizeTag * scale, tok::kAccentDeep, 0);
+      x += hintW / scale + 4.f;
+    }
+    if (caretOn_) {
+      // 闪烁光标：1×14 品牌蓝竖条
+      renderer_->FillRect(x * scale, (rect.y + (rect.h - 14.f) / 2.f) * scale, scale, 14.f * scale,
+                          tok::kAccent);
+    }
+  }
+}
+
+void SettingsWindow::DrawTip(const RectF& rect, float scale) {
+  if (rect.w <= 0.f) {
+    return;
+  }
+  const bool error = tipState_ == TipState::NoModifier;
+  const tok::Color color = error ? tok::kDangerText : tok::kOkText;
+  const float iconSize = tok::kSettingsTipIcon * scale;
+  const float iconY = (rect.y + (rect.h - tok::kSettingsTipIcon) / 2.f) * scale;
+  if (error) {
+    // 圆形感叹号：外圈描边 + 竖点（与原型 err-tip 的图标同构，13px 下不追求逐像素）
+    renderer_->StrokeRoundRect(rect.x * scale, iconY, iconSize, iconSize, iconSize / 2.f, color,
+                               1.5f);
+    renderer_->FillRect((rect.x + 6.f) * scale, iconY + 3.5f * scale, 1.5f * scale, 4.f * scale,
+                        color);
+    renderer_->FillRect((rect.x + 6.f) * scale, iconY + 9.f * scale, 1.5f * scale,
+                        1.5f * scale, color);
+  } else {
+    DrawIcon(*renderer_, IconId::Check, rect.x * scale, iconY, iconSize, color);
+  }
+  const float textX = rect.x + tok::kSettingsTipIcon + tok::kSettingsTipGap;
+  const wchar_t* text = error ? kTipNoModifier : kTipRecorded;
+  renderer_->DrawText(text, textX * scale, rect.y * scale,
+                      (rect.w - tok::kSettingsTipIcon - tok::kSettingsTipGap) * scale,
+                      rect.h * scale, tok::kFontSettingsDesc * scale, color, 0);
 }
 
 void SettingsWindow::DrawToggle(const RectF& rect, float scale) {
@@ -412,6 +642,9 @@ void SettingsWindow::DrawSections(const SettingsLayout& layout, float scale) {
     // 控件
     if (s == 0) {
       DrawHotkeyField(section.rows[0].control, scale);
+      if (section.tip.w > 0.f) {
+        DrawTip(section.tip, scale);
+      }
     } else if (s == 1) {
       DrawToggle(section.rows[0].control, scale);
       DrawSeg(section.rows[1].control, L"PNG", L"JPG", state_.format == SaveFormat::Jpg, scale);
@@ -524,7 +757,8 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
         const Rect close = CloseButtonRectForTest();
         const bool onClose = pt.x >= close.x && pt.x < close.x + close.w && pt.y >= close.y &&
                              pt.y < close.y + close.h;
-        ::SetCursor(::LoadCursorW(nullptr, onClose ? IDC_HAND : IDC_ARROW));
+        const bool onHotkey = PointInHotkeyField(pt.x, pt.y);
+        ::SetCursor(::LoadCursorW(nullptr, (onClose || onHotkey) ? IDC_HAND : IDC_ARROW));
         return TRUE;
       }
       break;
@@ -539,17 +773,81 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
         if (onClose_) {
           onClose_();
         }
+        return 0;
+      }
+      if (PointInHotkeyField(pt.x, pt.y)) {
+        // 点录制框＝开始录制；录制中再点＝取消
+        if (recording_) {
+          CancelRecording();
+        } else {
+          StartRecording();
+        }
+        return 0;
+      }
+      // 点到窗口内别处：等于放弃这次录制，但窗口不关
+      if (recording_) {
+        CancelRecording();
       }
       return 0;
     }
-    case WM_KEYDOWN:
-      if (wParam == VK_ESCAPE) {
+    case WM_SYSKEYDOWN:
+    case WM_KEYDOWN: {
+      const unsigned int vk = static_cast<unsigned int>(wParam);
+      if (recording_) {
+        if (vk == VK_ESCAPE) {
+          CancelRecording();
+          return 0;
+        }
+        if (IsModifierVk(vk)) {
+          NoteModifierDown(vk);
+          ::InvalidateRect(hwnd_, nullptr, FALSE);
+          return 0;
+        }
+        // 主键：记下"按下瞬间"的修饰键快照，抬起时定稿（与真实的组合键语义一致）
+        if (pendingVk_ == 0) {
+          pendingVk_ = vk;
+          recordPending_ = recordHeld_;
+          recordPending_.vk = vk;
+          ::InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        return 0;
+      }
+      if (message == WM_KEYDOWN && vk == VK_ESCAPE) {
         Hide();
         if (onClose_) {
           onClose_();
         }
         return 0;
       }
+      break;
+    }
+    case WM_SYSKEYUP:
+    case WM_KEYUP: {
+      if (!recording_) {
+        break;
+      }
+      const unsigned int vk = static_cast<unsigned int>(wParam);
+      if (IsModifierVk(vk)) {
+        NoteModifierUp(vk);
+        ::InvalidateRect(hwnd_, nullptr, FALSE);
+        return 0;
+      }
+      if (pendingVk_ != 0 && vk == pendingVk_) {
+        FinishRecording(vk);
+        return 0;
+      }
+      return 0;
+    }
+    case WM_TIMER:
+      if (wParam == kCaretTimerId && recording_) {
+        caretOn_ = !caretOn_;
+        ::InvalidateRect(hwnd_, nullptr, FALSE);
+        return 0;
+      }
+      break;
+    case WM_KILLFOCUS:
+      // 焦点被抢走（Alt+Tab 等）：放弃录制，避免"按了半天其实没在录"
+      CancelRecording();
       break;
     case WM_CLOSE:
       Hide();

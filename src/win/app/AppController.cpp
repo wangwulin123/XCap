@@ -194,7 +194,11 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   if (!settingsWindow_.Create(instance_, &settingsRenderer_)) {
     SPDLOG_ERROR("创建设置窗失败");
   }
-  settingsWindow_.SetOnClose([]() { SPDLOG_INFO("设置窗关闭"); });
+  settingsWindow_.SetOnClose([this]() { CloseSettings(); });
+  // 录制到新组合：落库与试注册在 T3.2e / T3.3 接线，这里先记录
+  settingsWindow_.SetOnHotkeyRecorded([](const std::wstring& text) {
+    SPDLOG_INFO("录制到新快捷键 {}（保存与试注册待 T3.3 接线）", xcap::ToUtf8(text));
+  });
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });
@@ -246,7 +250,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
         ActivateOverlay();
       }
     });
-    const Result<void> registered = hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
+    const Result<void> registered = hotkey_.Register(hotkeyMods_, hotkeyVk_);
     hotkeyRegistered_ = registered.IsOk();
     if (registered.IsErr()) {
       // F03：热键被别人占用时托盘仍可用，因此只告警不阻断启动
@@ -411,8 +415,13 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     return reply;
   }
   if (command == "settings-close") {
-    settingsWindow_.Hide();
+    CloseSettings();
     return "ok\n";
+  }
+  if (command == "settings-record") {
+    // E2E/真机脚本用：直接进入录制态（真实点击在后台进程上会被系统当成"激活窗口"吃掉）
+    settingsWindow_.StartRecording();
+    return std::string("recording=") + (settingsWindow_.IsRecording() ? "1" : "0") + "\n";
   }
   return "unknown\n";
 }
@@ -675,8 +684,31 @@ void AppController::ShowSettings() {
     SPDLOG_WARN("设置窗：没有可用显示器");
     return;
   }
+  // PRD §7.7：设置窗打开期间暂停自身快捷键，否则按到当前组合会把遮罩盖到设置窗上、
+  // 录制时还会抢走按键
+  if (hotkeyRegistered_) {
+    hotkey_.Unregister();
+    hotkeyRegistered_ = false;
+    SPDLOG_INFO("设置窗打开：暂停全局快捷键");
+  }
   settingsWindow_.Show(*anchor, MakeSettingsViewState());
   SPDLOG_INFO("打开设置窗 屏={}", anchor->id);
+}
+
+void AppController::CloseSettings() {
+  settingsWindow_.Hide();
+  if (hotkeyRegistered_) {
+    return;
+  }
+  const Result<void> restored = hotkey_.Register(hotkeyMods_, hotkeyVk_);
+  hotkeyRegistered_ = restored.IsOk();
+  if (restored.IsErr()) {
+    // T3.3c 会把这里接到 P08 冲突弹窗；当前先明确告知快捷键没恢复
+    SPDLOG_WARN("设置窗关闭：恢复全局快捷键失败 错误码={}", static_cast<int>(restored.error()));
+    ShowToast(ToastKind::Failed, L"快捷键未能恢复", L"该组合已被其他程序占用");
+    return;
+  }
+  SPDLOG_INFO("设置窗关闭：全局快捷键已恢复");
 }
 
 void AppController::ShowTrayMenu() {

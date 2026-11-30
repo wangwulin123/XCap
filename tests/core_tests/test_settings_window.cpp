@@ -114,3 +114,107 @@ TEST(settings_window_exposes_control_rects_for_tests) {
 
   window.Hide();
 }
+
+namespace {
+
+// 在窗口客户区里点某个屏幕坐标（真实消息路径）
+void ClickAt(xcap::SettingsWindow& window, int screenX, int screenY) {
+  const xcap::RectF origin = window.physicalRect();
+  const LPARAM at =
+      MAKELPARAM(screenX - static_cast<int>(origin.x), screenY - static_cast<int>(origin.y));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, at);
+}
+
+int CenterX(const xcap::Rect& rect) { return rect.x + rect.w / 2; }
+int CenterY(const xcap::Rect& rect) { return rect.y + rect.h / 2; }
+
+}  // namespace
+
+// 录制：点框进入录制 → 缺修饰键的单键红框提示且不改原组合
+TEST(settings_hotkey_recording_rejects_single_key) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());
+  EXPECT_FALSE(window.IsRecording());
+
+  const xcap::Rect field = window.ControlRectForTest(0, 0);
+  ClickAt(window, CenterX(field), CenterY(field));
+  EXPECT_TRUE(window.IsRecording());
+
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, 'B', 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, 'B', 0);
+  EXPECT_FALSE(window.IsRecording());
+  EXPECT_TRUE(window.HasRecordError());
+  // 原组合保持不变（不落库）
+  EXPECT_TRUE(window.hotkeyText() == L"Ctrl+Shift+A");
+  // 红框提示行出现，窗口随之变高
+  EXPECT_TRUE(window.layout().sections[0].tip.w > 0.f);
+  EXPECT_TRUE(window.hotkeyText() == L"Ctrl+Shift+A");
+
+  window.Hide();
+}
+
+// 录制：Ctrl+B → 键帽换成 Ctrl+B，提示行为绿色"已录制"，并回调上层
+TEST(settings_hotkey_recording_accepts_combination) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());
+
+  std::wstring recorded;
+  window.SetOnHotkeyRecorded([&recorded](const std::wstring& text) { recorded = text; });
+
+  const xcap::Rect field = window.ControlRectForTest(0, 0);
+  ClickAt(window, CenterX(field), CenterY(field));
+  ASSERT_TRUE(window.IsRecording());
+
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, VK_CONTROL, 0);
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, 'B', 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, 'B', 0);
+  ::SendMessageW(window.hwnd(), WM_KEYUP, VK_CONTROL, 0);
+
+  EXPECT_FALSE(window.IsRecording());
+  EXPECT_FALSE(window.HasRecordError());
+  EXPECT_TRUE(window.hotkeyText() == L"Ctrl+B");
+  EXPECT_TRUE(recorded == L"Ctrl+B");
+  EXPECT_TRUE(window.layout().sections[0].tip.w > 0.f);
+  // 再录制时清掉旧提示
+  ClickAt(window, CenterX(field), CenterY(field));
+  EXPECT_TRUE(window.IsRecording());
+  EXPECT_TRUE(window.layout().sections[0].tip.w == 0.f);
+
+  window.Hide();
+}
+
+// 录制中按 Esc ＝ 放弃录制但不关窗口；非录制态按 Esc 才关窗
+TEST(settings_hotkey_recording_escape_cancels_only_recording) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());
+
+  const xcap::Rect field = window.ControlRectForTest(0, 0);
+  ClickAt(window, CenterX(field), CenterY(field));
+  ASSERT_TRUE(window.IsRecording());
+  ::SendMessageW(window.hwnd(), WM_KEYDOWN, VK_ESCAPE, 0);
+  EXPECT_FALSE(window.IsRecording());
+  EXPECT_TRUE(window.IsVisible());
+  EXPECT_TRUE(window.hotkeyText() == L"Ctrl+Shift+A");
+
+  // 单击窗口别处也放弃录制（窗口保持打开）
+  ClickAt(window, CenterX(field), CenterY(field));
+  ASSERT_TRUE(window.IsRecording());
+  const xcap::RectF rect = window.physicalRect();
+  ClickAt(window, static_cast<int>(rect.x) + 40, static_cast<int>(rect.y + rect.h) - 20);
+  EXPECT_FALSE(window.IsRecording());
+  EXPECT_TRUE(window.IsVisible());
+
+  window.Hide();
+}

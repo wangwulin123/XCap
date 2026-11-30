@@ -273,6 +273,11 @@ inline constexpr float kInputPadX = 10.f;
 inline constexpr float kFnameCardH = 40.f;
 inline constexpr float kFnameCardGapTop = 8.f;
 inline constexpr float kFnameCardPadX = 12.f;
+// 行下方的校验提示（原型 .err-tip / .ok-tip）：图标 13 + 间距 6、单行 18、与上一行隔 8
+inline constexpr float kSettingsTipIcon = 13.f;
+inline constexpr float kSettingsTipGapTop = 8.f;
+inline constexpr float kSettingsTipGap = 6.f;
+inline constexpr float kSettingsTipH = 18.f;
 inline constexpr float kCloseButtonSize = 30.f;
 inline constexpr float kTitlePadLeft = 18.f;
 inline constexpr float kTitlePadRight = 10.f;
@@ -292,6 +297,7 @@ inline constexpr float kFontFnameValue = 12.5f;
 // 设置页配色（原型 .row 分隔线 / .toggle 关闭态 / 错误与成功文案）
 inline constexpr Color kRowLine = Color::FromRgb(0xF2F4F8);
 inline constexpr Color kToggleOff = Color::FromRgb(0xCFD6E2);
+inline constexpr Color kDangerLine = Color::FromRgb(0xF9B6B6);  // .hkfield.err / .input.err 边框
 inline constexpr Color kDangerText = Color::FromRgb(0xD92D20);
 inline constexpr Color kOkText = Color::FromRgb(0x087443);
 inline constexpr Color kFnameCardBg = Color::FromRgb(0xF7F9FC);

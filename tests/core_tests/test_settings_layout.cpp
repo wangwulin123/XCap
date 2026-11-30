@@ -129,6 +129,21 @@ TEST(settings_layout_example_card_and_footer) {
   EXPECT_TRUE(Near(620.f - 18.f, layout.resetButton.x + layout.resetButton.w));
 }
 
+// 校验提示行（原型 .err-tip/.ok-tip）出现时，快捷键组多占一行、窗口整体变高 26
+TEST(settings_layout_reserves_hotkey_tip_line) {
+  const xcap::SettingsLayout plain = xcap::SolveSettingsLayout();
+  const xcap::SettingsLayout withTip = xcap::SolveSettingsLayout(xcap::SettingsMetrics{}, true);
+  EXPECT_TRUE(plain.sections[0].tip.w == 0.f);
+  EXPECT_TRUE(Near(18.f, withTip.sections[0].tip.h));
+  EXPECT_TRUE(Near(plain.height + 26.f, withTip.height));
+  // 提示行紧跟在快捷键那行之下，且仍在第一组下边线之上
+  const xcap::SettingsRowLayout& hotkeyRow = withTip.sections[0].rows[0];
+  EXPECT_TRUE(Near(hotkeyRow.row.y + hotkeyRow.row.h + 8.f, withTip.sections[0].tip.y));
+  EXPECT_TRUE(withTip.sections[0].tip.y + withTip.sections[0].tip.h <=
+              withTip.sections[0].lineY);
+  EXPECT_TRUE(Near(withTip.sections[0].tip.w, withTip.body.w));
+}
+
 // metrics 由调用方实测传入：分段/录制框变宽后，控件右缘仍然贴齐右侧
 TEST(settings_layout_follows_measured_control_widths) {
   xcap::SettingsMetrics metrics;

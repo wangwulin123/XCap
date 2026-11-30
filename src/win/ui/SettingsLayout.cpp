@@ -51,7 +51,7 @@ RowSpec SpecOf(int section, int row, const SettingsMetrics& metrics) {
 
 }  // namespace
 
-SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics) {
+SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics, bool hotkeyTip) {
   SettingsLayout layout;
   layout.width = tok::kSettingsW;
 
@@ -105,6 +105,13 @@ SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics) {
       section.exampleCard = RectF{layout.body.x, rowY + tok::kFnameCardGapTop, layout.body.w,
                                   tok::kFnameCardH};
       rowY = section.exampleCard.y + section.exampleCard.h;
+    }
+
+    // 快捷键组的校验提示（原型 .err-tip/.ok-tip）：显示时把整组撑高一行
+    if (s == 0 && hotkeyTip) {
+      section.tip = RectF{layout.body.x, rowY + tok::kSettingsTipGapTop, layout.body.w,
+                          tok::kSettingsTipH};
+      rowY = section.tip.y + section.tip.h;
     }
 
     const float padBottom =

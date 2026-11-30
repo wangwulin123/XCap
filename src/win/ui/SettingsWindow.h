@@ -13,6 +13,7 @@
 #include <string>
 
 #include "ConfigModel.h"
+#include "HotkeyText.h"
 #include "capture/DpiHelper.h"
 #include "session.h"
 
@@ -42,6 +43,7 @@ struct SettingsSectionLayout {
   RectF title;                        // 分组标题文字区
   RectF badge;                        // 「01/02/03」序号徽标
   RectF desc;                         // 分组说明；空表示该组没有说明
+  RectF tip;                          // 快捷键组的校验提示行；空表示当前不显示
   std::array<SettingsRowLayout, 3> rows{};
   int rowCount = 0;
   float lineY = -1.f;                 // 分组下边线；最后一组为 -1（不画）
@@ -61,8 +63,10 @@ struct SettingsLayout {
 };
 
 // 高度按内容累加：标题 44 + 三组（12 + 标题 18 + 说明/行 + 8）+ 底部 8 + 页脚 56。
+// hotkeyTip=true 时第一组多一行校验提示（原型 .err-tip/.ok-tip 会撑高窗口）。
 // 超出屏幕可用高度时由窗口改为整体滚动（T3.2a 只保证几何正确）。
-SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics = SettingsMetrics{});
+SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics = SettingsMetrics{},
+                                   bool hotkeyTip = false);
 
 // 设置窗当前要显示的内容（一屏即可画完，后续小任务只往里加交互状态）
 struct SettingsViewState {
@@ -99,12 +103,32 @@ class SettingsWindow {
   Rect ControlRectForTest(int section, int row) const;
 
   void SetOnClose(std::function<void()> callback) { onClose_ = std::move(callback); }
+  // 录制成功：把新组合交给上层（落库/试注册在 T3.2e/T3.3 接线）
+  void SetOnHotkeyRecorded(std::function<void(const std::wstring&)> callback) {
+    onHotkeyRecorded_ = std::move(callback);
+  }
+
+  // 快捷键录制（T3.2b）：点击录制框进入；Esc/点别处取消；主键抬起时校验
+  void StartRecording();
+  void CancelRecording();
+  bool IsRecording() const { return recording_; }
+  bool HasRecordError() const { return tipState_ == TipState::NoModifier; }
+  const std::wstring& hotkeyText() const { return state_.hotkey; }
 
  private:
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
 
+  // 校验提示行：无 / 缺修饰键（红） / 已录制（绿）
+  enum class TipState { None, NoModifier, Recorded };
+
   void SolveGeometry();
+  void ApplyGeometry();
+  void SetTipState(TipState state);
+  void FinishRecording(unsigned int vk);
+  void NoteModifierDown(unsigned int vk);
+  void NoteModifierUp(unsigned int vk);
+  bool PointInHotkeyField(int screenX, int screenY) const;
   void Paint();
   void OnPaint();
   void DrawTitle(const SettingsLayout& layout, float scale);
@@ -112,6 +136,7 @@ class SettingsWindow {
   void DrawRowText(const SettingsRowLayout& row, const wchar_t* title, const wchar_t* sub,
                    float scale);
   void DrawHotkeyField(const RectF& rect, float scale);
+  void DrawTip(const RectF& rect, float scale);
   void DrawToggle(const RectF& rect, float scale);
   void DrawSeg(const RectF& rect, const wchar_t* first, const wchar_t* second, bool secondActive,
                float scale);
@@ -129,6 +154,16 @@ class SettingsWindow {
   bool visible_ = false;
   bool closeHover_ = false;
   std::function<void()> onClose_;
+  std::function<void(const std::wstring&)> onHotkeyRecorded_;
+
+  // 录制态：records 修饰键在录制期间持续累积，主键按下时快照，抬起时定稿
+  bool recording_ = false;
+  HotkeySpec recordHeld_;   // 当前按住的修饰键
+  HotkeySpec recordPending_;  // 主键按下瞬间的修饰键快照 + 主键
+  unsigned int pendingVk_ = 0;
+  bool caretOn_ = true;
+  bool caretTimer_ = false;
+  TipState tipState_ = TipState::None;
 
   HDC memoryDc_ = nullptr;
   HBITMAP bitmap_ = nullptr;

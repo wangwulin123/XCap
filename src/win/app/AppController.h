@@ -70,6 +70,7 @@ class AppController {
   void RequestQuit();
   // 设置窗（T3.2）：托盘「设置」与冲突弹窗「修改」共用；内容取自当前配置
   void ShowSettings();
+  void CloseSettings();
   SettingsViewState MakeSettingsViewState();
 
   HINSTANCE instance_ = nullptr;
@@ -103,6 +104,9 @@ class AppController {
   // 首次启动判定：启动时配置文件是否存在（T1.12c）
   bool configExistedAtStartup_ = true;
   bool hotkeyRegistered_ = false;
+  // 当前生效的热键组合（设置窗挂起/恢复用；T3.3 起改为从配置解析）
+  UINT hotkeyMods_ = kModControl | kModShift;
+  UINT hotkeyVk_ = static_cast<UINT>('A');
   bool quitRequested_ = false;
 };
 
