@@ -1,0 +1,126 @@
+#include "AppController.h"
+
+#include "app/AppMessages.h"
+
+namespace xcap {
+
+AppController::~AppController() { DestroyMessageWindow(); }
+
+bool AppController::RegisterWindowClass() {
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = &AppController::WindowProcThunk;
+  wc.hInstance = instance_;
+  wc.lpszClassName = kMessageWindowClass;
+  wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
+  const ATOM atom = ::RegisterClassExW(&wc);
+  // 同一进程内重复注册（测试里多次 Initialize）视为成功
+  return atom != 0 || ::GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+LRESULT CALLBACK AppController::WindowProcThunk(HWND window, UINT message, WPARAM wParam,
+                                                LPARAM lParam) {
+  AppController* self = reinterpret_cast<AppController*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
+  if (message == WM_NCCREATE) {
+    auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+    self = static_cast<AppController*>(create->lpCreateParams);
+    ::SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    if (self != nullptr) {
+      self->messageWindow_ = window;
+    }
+  }
+  if (self != nullptr) {
+    return self->HandleMessage(message, wParam, lParam);
+  }
+  return ::DefWindowProcW(window, message, wParam, lParam);
+}
+
+LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+  // 资源管理器重启后需要重新添加托盘图标
+  if (message == TrayService::TaskbarCreatedMessage()) {
+    tray_.RestoreAfterExplorerRestart();
+    return 0;
+  }
+
+  switch (message) {
+    case WM_HOTKEY:
+      hotkey_.HandleMessage(message, wParam);
+      return 0;
+    case kMsgQuit:
+      quitRequested_ = true;
+      DestroyMessageWindow();
+      EventLoop::PostQuitToCurrentThread(0);
+      return 0;
+    case WM_CLOSE:
+      quitRequested_ = true;
+      DestroyMessageWindow();
+      EventLoop::PostQuitToCurrentThread(0);
+      return 0;
+    case WM_DESTROY:
+      EventLoop::PostQuitToCurrentThread(0);
+      return 0;
+    default:
+      break;
+  }
+  return ::DefWindowProcW(messageWindow_, message, wParam, lParam);
+}
+
+bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLine) {
+  (void)commandLine;
+  instance_ = instance != nullptr ? instance : ::GetModuleHandleW(nullptr);
+  if (!RegisterWindowClass()) {
+    return false;
+  }
+  messageWindow_ = ::CreateWindowExW(0, kMessageWindowClass, kAppWindowTitle, WS_POPUP, 0, 0, 0, 0,
+                                     nullptr, nullptr, instance_, this);
+  if (messageWindow_ == nullptr) {
+    return false;
+  }
+  tray_.Create(messageWindow_, kTrayIcon, kTrayIconId);
+
+  // 占位遮罩 + 全局快捷键：T1.1 起替换为真实遮罩与会话流程
+  if (overlay_.Create(instance_)) {
+    overlay_.SetOnDismiss([this]() { /* 占位态：直接回到托盘 */ });
+  }
+  if (hotkey_.Initialize(messageWindow_, 1)) {
+    hotkey_.SetOnPressed([this]() { overlay_.Show(); });
+    hotkey_.Register(kModControl | kModShift, static_cast<UINT>('A'));
+  }
+  return true;
+}
+
+void AppController::DestroyMessageWindow() {
+  hotkey_.Unregister();
+  tray_.Destroy();
+  if (messageWindow_ != nullptr) {
+    HWND window = messageWindow_;
+    messageWindow_ = nullptr;
+    ::DestroyWindow(window);
+  }
+}
+
+void AppController::Quit() {
+  quitRequested_ = true;
+  if (messageWindow_ != nullptr) {
+    ::PostMessageW(messageWindow_, kMsgQuit, 0, 0);
+  } else {
+    EventLoop::PostQuitToCurrentThread(0);
+  }
+}
+
+int AppController::Run() {
+  while (true) {
+    if (!loop_.Pump()) {
+      break;
+    }
+    const WakeReason reason = loop_.Wait(nullptr, 200);
+    if (reason == WakeReason::Quit) {
+      // 让 Pump 消费掉 WM_QUIT 并设置退出标记
+      continue;
+    }
+  }
+  DestroyMessageWindow();
+  return 0;
+}
+
+}  // namespace xcap
