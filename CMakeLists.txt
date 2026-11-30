@@ -57,7 +57,8 @@ include(resources)
 file(GLOB XCAP_CORE_TEST_SOURCES CONFIGURE_DEPENDS "${XCAP_TESTS}/core_tests/*.cpp")
 add_executable(xcap_core_tests ${XCAP_CORE_TEST_SOURCES})
 target_include_directories(xcap_core_tests PRIVATE "${XCAP_TESTS}" "${XCAP_SRC}/win")
-target_link_libraries(xcap_core_tests PRIVATE xcap_core)
+# 组件层测试（剪贴板/配置存储/自启等 win 服务）与纯函数测试同二进制，便于注入假实现
+target_link_libraries(xcap_core_tests PRIVATE xcap_win)
 target_link_libraries(xcap_core_tests PRIVATE xcap_warnings_core)
 
 enable_testing()
