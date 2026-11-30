@@ -63,6 +63,9 @@ class OverlayWindow {
     onKey_ = std::move(callback);
   }
 
+  // 光标形状（T1.15）：宿主按"当前点落在选区的哪个部位"返回光标，nullptr＝默认箭头
+  void SetOnCursor(std::function<HCURSOR()> callback) { onCursor_ = std::move(callback); }
+
  private:
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -99,6 +102,7 @@ class OverlayWindow {
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
   std::function<void(UINT, bool)> onKey_;
+  std::function<HCURSOR()> onCursor_;
 };
 
 }  // namespace xcap

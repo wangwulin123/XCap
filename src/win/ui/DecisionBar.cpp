@@ -445,6 +445,18 @@ LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
       }
       return HTCLIENT;
     }
+    case WM_SETCURSOR: {
+      // 卡片上（按钮与拖动区都算）显示手型＝"这里可以按/可以拖"（T1.15）；其余交回默认
+      if (LOWORD(lParam) == HTCLIENT) {
+        POINT cursor{};
+        if (::GetCursorPos(&cursor) != 0 &&
+            cardRect_.Contains(Point{cursor.x, cursor.y})) {
+          ::SetCursor(::LoadCursorW(nullptr, IDC_HAND));
+          return TRUE;
+        }
+      }
+      break;
+    }
     case WM_LBUTTONDOWN: {
       // 非按钮区按下＝准备拖动决策条（验收问题 8）；按钮区交给 LBUTTONUP 的命中判定
       POINT downPoint{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};

@@ -94,6 +94,16 @@ int ZIndexOfClass(unsigned long pid, const wchar_t* className) {
   return collector.found ? collector.index : -1;
 }
 
+// 当前系统光标（用于断言"可移动/可缩放"的反馈，T1.15）
+HCURSOR CurrentCursor() {
+  CURSORINFO info{};
+  info.cbSize = sizeof(info);
+  if (::GetCursorInfo(&info) == 0) {
+    return nullptr;
+  }
+  return info.hCursor;
+}
+
 // 真实鼠标动作：右键 / 左键双击（走系统真实事件，覆盖只在真实消息路径才出现的缺陷）
 void RightClickAt(int x, int y) {
   ::SetCursorPos(x, y);
@@ -816,6 +826,62 @@ void ScenarioOverlayInvoke() {
   Check(xcap_e2e::PipeClient::Send("drag=1200,600,600,400") == "state=Decision\n", "双击用例：进入决策态");
   DoubleClickAt(1250, 650);
   Check(xcap_e2e::PipeClient::Send("state") == "state=Idle\n", "决策态左键双击退出截图");
+
+  // 决策态：边框拉伸与光标（T1.15）
+  // 选区内＝手型（可移动）、边框/角＝缩放光标、选区外＝默认箭头；拖边框只改对应边，决策条跟随
+  Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "拉伸用例：重新唤起");
+  Check(xcap_e2e::PipeClient::Send("drag=1200,600,600,400") == "state=Decision\n",
+        "拉伸用例：进入决策态");
+
+  ::SetCursorPos(1500, 800);
+  SleepMs(300);
+  Check(CurrentCursor() == ::LoadCursorW(nullptr, IDC_HAND), "选区内光标为手型（可移动）");
+  ::SetCursorPos(1798, 800);
+  SleepMs(300);
+  Check(CurrentCursor() == ::LoadCursorW(nullptr, IDC_SIZEWE), "右边框光标为水平缩放");
+  ::SetCursorPos(1200, 600);
+  SleepMs(300);
+  Check(CurrentCursor() == ::LoadCursorW(nullptr, IDC_SIZENWSE), "左上角光标为对角缩放");
+  ::SetCursorPos(1000, 500);
+  SleepMs(300);
+  Check(CurrentCursor() == ::LoadCursorW(nullptr, IDC_ARROW), "选区外光标为默认箭头");
+
+  // 右边框右拖 +100：只改宽度，右边到 1900，决策条右对齐跟随
+  DragMouseTo(1798, 800, 1898, 800);
+  Check(xcap_e2e::PipeClient::Send("state") == "state=Decision\n", "拉伸后仍在决策态");
+  int rSel1[4] = {};
+  const std::string resizedSelLine = xcap_e2e::PipeClient::Send("selection");
+  std::printf("    拉伸后选区 %s", resizedSelLine.c_str());
+  Check(::sscanf_s(resizedSelLine.c_str(), "selection=%d,%d,%d,%d", &rSel1[0], &rSel1[1],
+                   &rSel1[2], &rSel1[3]) == 4,
+        "拉伸用例：取到拉伸后的选区");
+  Check(std::abs(rSel1[0] - 1200) <= 2 && std::abs(rSel1[1] - 600) <= 2 &&
+            std::abs(rSel1[2] - 700) <= 3 && std::abs(rSel1[3] - 400) <= 2,
+        "拖右边框只改变宽度（+100）");
+  int rBar[4] = {};
+  const std::string resizedBarLine = xcap_e2e::PipeClient::Send("bar");
+  std::printf("    拉伸后决策条 %s", resizedBarLine.c_str());
+  Check(::sscanf_s(resizedBarLine.c_str(), "bar=%d,%d,%d,%d", &rBar[0], &rBar[1], &rBar[2],
+                   &rBar[3]) == 4 &&
+            std::abs((rBar[0] + rBar[2]) - 1900) <= 6,
+        "决策条跟随新选区右边缘");
+
+  // 决策条上也是手型（表示可拖动，T1.15）
+  ::SetCursorPos(rBar[0] + rBar[2] / 2, rBar[1] + rBar[3] / 2);
+  SleepMs(300);
+  Check(CurrentCursor() == ::LoadCursorW(nullptr, IDC_HAND), "决策条上光标为手型（可拖动）");
+
+  // 右下角内拖：宽度与高度同时收缩
+  DragMouseTo(1898, 998, 1798, 948);
+  int rSel2[4] = {};
+  const std::string shrunkSelLine = xcap_e2e::PipeClient::Send("selection");
+  std::printf("    角拉伸后选区 %s", shrunkSelLine.c_str());
+  Check(::sscanf_s(shrunkSelLine.c_str(), "selection=%d,%d,%d,%d", &rSel2[0], &rSel2[1], &rSel2[2],
+                   &rSel2[3]) == 4 &&
+            std::abs(rSel2[0] - 1200) <= 2 && std::abs(rSel2[1] - 600) <= 2 &&
+            std::abs(rSel2[2] - 598) <= 3 && std::abs(rSel2[3] - 348) <= 3,
+        "拖右下角同时收缩宽高");
+  Check(xcap_e2e::PipeClient::Send("key=esc") == "state=Idle\n", "拉伸用例收尾回待机");
 
   // 决策态：拖动移动（验收问题 8）
   // 选区内拖动＝选区整体平移、决策条跟随；决策条非按钮区拖动＝只挪决策条、选区不动

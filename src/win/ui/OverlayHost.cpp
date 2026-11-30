@@ -61,6 +61,13 @@ void OverlayHost::ApplyCallbacks() {
         onKey_(virtualKey, ctrl);
       }
     });
+    raw->SetOnCursor([this]() {
+      POINT cursor{};
+      if (::GetCursorPos(&cursor) == 0) {
+        return static_cast<HCURSOR>(nullptr);
+      }
+      return CursorForPoint(Point{cursor.x, cursor.y});
+    });
     raw->SetSelection(selection_);
     raw->SetHover(hover_);
     raw->SetDimAlpha(dimAlpha_);
@@ -71,6 +78,10 @@ namespace {
 
 // 误触阈值：小于该边长的拖拽视为点击，静默退回悬停态（原型 4px）
 constexpr int kMinDragPx = 4;
+// 边框抓取带宽（DIP）：太窄抓不住，太宽会吃掉"内部整体移动"的手感（T1.15）
+constexpr float kResizeBandDip = 6.f;
+// 拉伸后的最小宽高（物理像素）：再小就没有可截内容了
+constexpr int kMinResizePx = 8;
 
 }  // namespace
 
@@ -182,6 +193,51 @@ bool OverlayHost::RefreshHoverFromCursor() {
   return true;
 }
 
+namespace {
+
+// 边框抓取带宽按"光标所在屏"的缩放换算，混合 DPI 下不至于一边抓得住一边抓不住
+int ResizeBandPxFor(const std::vector<MonitorInfo>& monitors, Point physical) {
+  float scale = 1.f;
+  for (const MonitorInfo& monitor : monitors) {
+    if (monitor.physicalBounds.Contains(physical)) {
+      scale = monitor.scale > 0.f ? monitor.scale : 1.f;
+      break;
+    }
+  }
+  const int px = static_cast<int>(kResizeBandDip * scale + 0.5f);
+  return px < 2 ? 2 : px;
+}
+
+}  // namespace
+
+HCURSOR OverlayHost::CursorForPoint(Point physical) const {
+  if (!visible_ || selection_.Empty()) {
+    return nullptr;
+  }
+  const SelectionZone zone =
+      SelectionZoneAt(selection_, physical, ResizeBandPxFor(monitors_, physical));
+  switch (zone) {
+    case SelectionZone::Inside:
+      // 手型＝可按住整体移动（验收：决策态矩形内 hover 显示手型）
+      return ::LoadCursorW(nullptr, IDC_HAND);
+    case SelectionZone::Left:
+    case SelectionZone::Right:
+      return ::LoadCursorW(nullptr, IDC_SIZEWE);
+    case SelectionZone::Top:
+    case SelectionZone::Bottom:
+      return ::LoadCursorW(nullptr, IDC_SIZENS);
+    case SelectionZone::TopLeft:
+    case SelectionZone::BottomRight:
+      return ::LoadCursorW(nullptr, IDC_SIZENWSE);
+    case SelectionZone::TopRight:
+    case SelectionZone::BottomLeft:
+      return ::LoadCursorW(nullptr, IDC_SIZENESW);
+    case SelectionZone::Outside:
+      return nullptr;
+  }
+  return nullptr;
+}
+
 Rect OverlayHost::SelectionFromDrag(Point current) const {
   Rect rect = Rect::FromPoints(dragAnchor_, current);
   if (!dragBounds_.Empty()) {
@@ -207,8 +263,22 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
         break;
       }
       if (dragPhase_ == DragPhase::Decided || !selection_.Empty()) {
-        // 已经有确定选区（决策态）：按在选区内部＝准备整体移动（验收问题 8），
-        // 按在选区外面＝忽略（验收问题 6：不重新框选、不回退到悬停）
+        // 已经有确定选区（决策态）：
+        // 1) 按在边框/角上＝开始拉伸（T1.15）
+        // 2) 按在选区内部＝准备整体移动（验收问题 8）
+        // 3) 按在选区外面＝忽略（验收问题 6：不重新框选、不回退到悬停）
+        const SelectionZone zone =
+            SelectionZoneAt(selection_, physical, ResizeBandPxFor(monitors_, physical));
+        if (zone != SelectionZone::Inside && zone != SelectionZone::Outside) {
+          resizing_ = true;
+          resizeZone_ = zone;
+          resizeStartRect_ = selection_;
+          resizeBounds_ = VirtualDesktopBounds(monitors_);
+          captureWindow_ = window->hwnd();
+          ::SetCapture(captureWindow_);
+          ::SetCursor(CursorForPoint(physical));
+          break;
+        }
         if (!selection_.Empty() && selection_.Contains(physical)) {
           moveCandidate_ = true;
           movingSelection_ = false;
@@ -243,6 +313,17 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       RepaintAll();
       break;
     case WM_MOUSEMOVE:
+      if (resizing_) {
+        // 决策态边框拉伸：只有被抓的边跟着光标走，结果夹在虚拟桌面内且不小于最小尺寸；
+        // 选区变化会经 onSelectionChanged_ 让决策条同步重摆（T1.15）
+        SetSelection(
+            ResizeSelection(resizeStartRect_, resizeZone_, physical, resizeBounds_, kMinResizePx));
+        ::SetCursor(CursorForPoint(physical));
+        if (onSelectionChanged_) {
+          onSelectionChanged_(selection_);
+        }
+        break;
+      }
       if (moveCandidate_) {
         // 决策态整体平移选区：超过误触阈值才真正移动，单击仍是无操作
         const int dx = physical.x - moveStart_.x;
@@ -268,6 +349,10 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       }
       if (dragPhase_ != DragPhase::Dragging) {
         UpdateHover(physical);
+        // 显式设置光标：SetCursorPos/合成消息下 WM_SETCURSOR 不一定重发，
+        // 不主动设会出现"移出选区后仍停在手型"的残留（T1.15）
+        const HCURSOR cursor = CursorForPoint(physical);
+        ::SetCursor(cursor != nullptr ? cursor : ::LoadCursorW(nullptr, IDC_ARROW));
         break;
       }
       SetSelection(SelectionFromDrag(physical));
@@ -276,6 +361,16 @@ void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wP
       }
       break;
     case WM_LBUTTONUP: {
+      if (resizing_) {
+        resizing_ = false;
+        resizeZone_ = SelectionZone::Outside;
+        EndDrag();
+        dragPhase_ = DragPhase::Decided;  // 拉伸结束仍停在决策态
+        if (onSelectionChanged_) {
+          onSelectionChanged_(selection_);
+        }
+        break;
+      }
       if (moveCandidate_) {
         const bool moved = movingSelection_;
         moveCandidate_ = false;
@@ -332,6 +427,8 @@ bool OverlayHost::Show() {
   // 每次唤起都不沿用上次会话的选区与高亮：选中目标由唤起瞬间的鼠标命中决定
   moveCandidate_ = false;
   movingSelection_ = false;
+  resizing_ = false;
+  resizeZone_ = SelectionZone::Outside;
   dragPhase_ = DragPhase::None;
   if (!hover_.Empty()) {
     SetHover(Rect{});
@@ -458,6 +555,8 @@ void OverlayHost::Hide() {
   EndDrag();
   moveCandidate_ = false;
   movingSelection_ = false;
+  resizing_ = false;
+  resizeZone_ = SelectionZone::Outside;
   dragPhase_ = DragPhase::None;
   hoverIsWindow_ = false;
   if (floatBarReady_) {

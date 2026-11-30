@@ -9,6 +9,7 @@
 
 #include "capture/CaptureRouter.h"
 #include "capture/WindowHitTest.h"
+#include "SelectionEditing.h"
 #include "session.h"
 #include "ui/D2DRenderer.h"
 #include "ui/FloatBar.h"
@@ -83,6 +84,10 @@ class OverlayHost {
   bool RefreshHoverFromCursor();
 
   DragPhase dragPhase() const { return dragPhase_; }
+  // 决策态边框拉伸中（T1.15）
+  bool resizing() const { return resizing_; }
+  // 当前位置应显示的光标：决策态选区内＝移动手型、边框/角＝缩放；其余 nullptr（默认箭头）
+  HCURSOR CursorForPoint(Point physical) const;
   // 锚定屏：与当前选区交集最大的显示器（并列取拖拽起始屏）；用于浮层定位
   int anchorMonitorIndex() const;
   const MonitorInfo* anchorMonitor() const;
@@ -142,6 +147,11 @@ class OverlayHost {
   Point moveStart_{};
   Rect moveStartSelection_;
   Rect moveBounds_;
+  // 决策态边框拉伸（T1.15）：按下瞬间的选区与抓取部位
+  bool resizing_ = false;
+  SelectionZone resizeZone_ = SelectionZone::Outside;
+  Rect resizeStartRect_;
+  Rect resizeBounds_;
   HWND captureWindow_ = nullptr;
   // 拖拽起始屏：跨屏拖拽时坐标连续、锚定屏在起始屏与最大交集屏之间切换
   int dragStartMonitor_ = 0;
