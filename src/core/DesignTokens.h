@@ -245,4 +245,47 @@ inline constexpr float kToggleKnob = 18.f;
 inline constexpr float kButtonH = 32.f;
 inline constexpr float kButtonPadX = 16.f;
 
+// ---------------------------------------------------------------------------
+// 动效：原型 --d1/--d2/--d3 与 --ease / --ease-spring
+// ---------------------------------------------------------------------------
+struct CubicBezier {
+  float x1 = 0.f;
+  float y1 = 0.f;
+  float x2 = 1.f;
+  float y2 = 1.f;
+};
+
+inline constexpr CubicBezier kEase{0.2f, 0.f, 0.f, 1.f};
+inline constexpr CubicBezier kEaseSpring{0.34f, 1.4f, 0.64f, 1.f};
+
+inline constexpr int kDurationFastMs = 120;  // hover / 按下
+inline constexpr int kDurationBaseMs = 180;  // 浮层出现
+inline constexpr int kDurationSlowMs = 240;  // 窗口 / Toast 出现
+
+// ---------------------------------------------------------------------------
+// DPI 换算：几何真值是物理像素，布局常量按 DIP 书写（实施计划 D5）
+// ---------------------------------------------------------------------------
+inline constexpr uint32_t kDpi100 = 96;
+inline constexpr uint32_t kDpi125 = 120;
+inline constexpr uint32_t kDpi150 = 144;
+inline constexpr uint32_t kDpi200 = 192;
+
+inline constexpr float ScaleFactor(uint32_t dpi) {
+  return static_cast<float>(dpi) / static_cast<float>(kDpi100);
+}
+
+// DIP → 物理像素（不取整，供需要亚像素的绘制使用）
+inline constexpr float Scale(float dip, uint32_t dpi) { return dip * ScaleFactor(dpi); }
+
+// 物理像素 → DIP
+inline constexpr float Dip(float px, uint32_t dpi) {
+  return px / (static_cast<float>(dpi) / static_cast<float>(kDpi100));
+}
+
+// DIP → 物理像素整数，四舍五入；负值远离零取整（副屏在主屏左上时不会越界）
+inline constexpr int RoundToPx(float dip, uint32_t dpi) {
+  const float scaled = Scale(dip, dpi);
+  return static_cast<int>(scaled >= 0.f ? scaled + 0.5f : scaled - 0.5f);
+}
+
 }  // namespace xcap::tok
