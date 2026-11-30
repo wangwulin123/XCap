@@ -432,7 +432,7 @@ void OverlayWindow::PaintSelectionChrome() {
   renderer_->FillRoundRect(tagX, tagY, tagW, tagH, tok::Scale(tok::kRadiusXs, dpi),
                            tok::kPreviewBg.WithAlpha(0.94f));
   renderer_->StrokeRoundRect(tagX, tagY, tagW, tagH, tok::Scale(tok::kRadiusXs, dpi),
-                             tok::kCard.WithAlpha(0.09f), 1.f);
+                             tok::kCard.WithAlpha(0.09f), tok::Scale(1.f, dpi));
   renderer_->DrawText(text, tagX + tok::Scale(tok::kSizeTagPadX, dpi), tagY,
                       tagW - tok::Scale(tok::kSizeTagPadX * 2.f, dpi), tagH,
                       tok::Scale(tok::kFontSizeTag, dpi), tok::kGlassTextDim, 1);

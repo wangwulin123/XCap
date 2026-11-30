@@ -81,7 +81,8 @@ const wchar_t* DecisionActionShortcut(DecisionAction action) {
     case DecisionAction::LongShot:
       return L"";
     case DecisionAction::Save:
-      return L"Ctrl+S";
+      // 原型键帽内是「Ctrl S」（L1079 的 <i>Ctrl S</i>），纯文本渲染时保持空格写法
+      return L"Ctrl S";
     case DecisionAction::Cancel:
       return L"Esc";
     case DecisionAction::Confirm:
