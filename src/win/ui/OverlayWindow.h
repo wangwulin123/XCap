@@ -8,6 +8,7 @@
 #include "IScreenCapture.h"
 #include "geometry.h"
 #include "session.h"
+#include "ui/D2DRenderer.h"
 
 namespace xcap {
 
@@ -21,6 +22,9 @@ class OverlayWindow {
 
   bool Create(HINSTANCE instance, const MonitorInfo& monitor);
   void Destroy();
+
+  // 绘制器（alpha IGNORE，直接画到不透明快照上）；由宿主注入，T1.3c 用
+  void SetRenderer(D2DRenderer* renderer) { renderer_ = renderer; }
 
   // 冻结快照：与显示器物理尺寸一致，绘制时 1:1 不缩放
   void SetSnapshot(CapturedBitmap snapshot);
@@ -49,7 +53,12 @@ class OverlayWindow {
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   void EnsureBackBuffer(HDC targetDc);
+  // 压暗用的纯色底（与后备位图同尺寸，缓存复用）
+  bool EnsureDimSurface();
   void Paint(HDC dc);
+  void PaintDim();
+  // 选区描边（1px 蓝线 + 4px 淡环 + 24px 蓝辉）、角标、尺寸标签
+  void PaintSelectionChrome();
   Point ToPhysical(LPARAM lParam) const;
   void Dismiss();
 
@@ -57,11 +66,18 @@ class OverlayWindow {
   HINSTANCE instance_ = nullptr;
   MonitorInfo monitor_;
   CapturedBitmap snapshot_;
+  D2DRenderer* renderer_ = nullptr;
   HDC backDc_ = nullptr;
   HBITMAP backBitmap_ = nullptr;
   HGDIOBJ backOld_ = nullptr;
+  void* backBits_ = nullptr;
   int backWidth_ = 0;
   int backHeight_ = 0;
+  HDC dimDc_ = nullptr;
+  HBITMAP dimBitmap_ = nullptr;
+  HGDIOBJ dimOld_ = nullptr;
+  int dimWidth_ = 0;
+  int dimHeight_ = 0;
   float dimAlpha_ = 0.0f;
   Rect selection_;
   bool visible_ = false;

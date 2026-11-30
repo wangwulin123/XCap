@@ -20,7 +20,8 @@ class D2DRenderer {
   D2DRenderer(const D2DRenderer&) = delete;
   D2DRenderer& operator=(const D2DRenderer&) = delete;
 
-  bool Initialize();
+  // alphaMode：浮层用 PREMULTIPLIED（分层窗），直接画到不透明快照上用 IGNORE
+  bool Initialize(D2D1_ALPHA_MODE alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED);
 
   // 开始一帧：targetDc 必须是 32 位自上而下 DIB 的内存 DC
   bool BeginFrame(HDC targetDc, int width, int height);

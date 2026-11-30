@@ -280,12 +280,136 @@ void ScenarioOverlayDim() {
   host.Destroy();
 }
 
+// 框选视觉：拖拽中描边为品牌蓝、上方出现尺寸标签、悬浮条隐藏、遮罩加深
+void ScenarioOverlayChrome() {
+  xcap::TargetWindow target;
+  xcap::TargetWindow::Options options;
+  options.width = 480;
+  options.height = 360;
+  options.contentHeight = 360;
+  options.background = RGB(255, 255, 255);
+  options.solid = true;
+  Check(target.Create(::GetModuleHandleW(nullptr), options, L"XCap Chrome Target"),
+        "白色目标窗口创建成功");
+  ::SetWindowPos(target.hwnd(), HWND_TOPMOST, 200, 200, 480, 360, SWP_SHOWWINDOW);
+  PumpFor(350);
+
+  RECT clientRect{};
+  ::GetClientRect(target.hwnd(), &clientRect);
+  POINT origin{0, 0};
+  ::ClientToScreen(target.hwnd(), &origin);
+  const xcap::Rect clientPhysical{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                                  static_cast<int>(clientRect.right - clientRect.left),
+                                  static_cast<int>(clientRect.bottom - clientRect.top)};
+
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  Check(host.InitializeFloatBar(L"Ctrl Shift A"), "顶部悬浮条初始化成功");
+  Check(host.Show(), "遮罩显示成功");
+  PumpFor(250);
+  Check(host.floatBar() != nullptr && host.floatBar()->IsVisible(), "悬停态悬浮条可见");
+
+  // 起点/终点都取在目标窗口客户区内缩 80px，保证标签与描边周围都是白色快照
+  const xcap::Point start{clientPhysical.x + 80, clientPhysical.y + 80};
+  const xcap::Point end{clientPhysical.Right() - 80, clientPhysical.Bottom() - 80};
+
+  // 找到包含起点的遮罩窗（多屏时 windowAt(0) 未必是目标所在屏）
+  size_t index = 0;
+  for (size_t i = 0; i < host.monitors().size(); ++i) {
+    if (host.monitors()[i].physicalBounds.Contains(start)) {
+      index = i;
+      break;
+    }
+  }
+  const xcap::Rect monitor = host.monitors()[index].physicalBounds;
+  const HWND overlayWindow = host.windowAt(index) != nullptr ? host.windowAt(index)->hwnd() : nullptr;
+  Check(overlayWindow != nullptr, "取到遮罩窗口");
+  if (overlayWindow == nullptr) {
+    host.Hide();
+    host.Destroy();
+    return;
+  }
+
+  const auto toClient = [&monitor](xcap::Point p) {
+    return MAKELPARAM(static_cast<short>(p.x - monitor.x), static_cast<short>(p.y - monitor.y));
+  };
+
+  ::PostMessageW(overlayWindow, WM_LBUTTONDOWN, MK_LBUTTON, toClient(start));
+  // 遮罩在按下时 SetCapture，真实鼠标位置也会产生 WM_MOUSEMOVE：
+  // 必须把光标同步到目标点，否则拖拽终点会被桌面上的实际光标位置改写
+  ::SetCursorPos(start.x, start.y);
+  ::PostMessageW(overlayWindow, WM_MOUSEMOVE, MK_LBUTTON, toClient(end));
+  ::SetCursorPos(end.x, end.y);
+  PumpFor(200);
+
+  Check(host.dragPhase() == xcap::OverlayHost::DragPhase::Dragging, "拖拽态生效");
+  Check(host.floatBar() != nullptr && !host.floatBar()->IsVisible(), "拖拽中悬浮条隐藏");
+  Check(std::abs(host.dimAlpha() - 0.62f) < 0.001f, "拖拽中遮罩加深到 0.62");
+
+  const xcap::Result<xcap::CapturedScreen> shot = router.capture().CaptureScreen(clientPhysical);
+  Check(shot.IsOk(), "抓取拖拽中的遮罩成功");
+  if (shot.IsOk()) {
+    const xcap::CapturedBitmap& bmp = shot.value().bitmap;
+    const int left = start.x - clientPhysical.x;
+    const int top = start.y - clientPhysical.y;
+
+    // 描边：选区上边中点 ±3px 内应出现品牌蓝（0x2F6BF6，蓝远大于红）
+    int bestBlueMinusRed = -1000;
+    int bestBlue = 0;
+    for (int dy = -3; dy <= 3; ++dy) {
+      const uint32_t pixel = bmp.At(left + (end.x - start.x) / 2, top + dy);
+      const int r = static_cast<int>((pixel >> 16) & 0xFF);
+      const int b = static_cast<int>(pixel & 0xFF);
+      if (b - r > bestBlueMinusRed) {
+        bestBlueMinusRed = b - r;
+        bestBlue = b;
+      }
+    }
+    std::printf("    描边取样 最蓝像素 B=%d（B-R=%d）\n", bestBlue, bestBlueMinusRed);
+    Check(bestBlue > 150 && bestBlueMinusRed > 60, "选区描边为品牌蓝");
+
+    // 尺寸标签：选区上方 band 内出现深色标签底 + 亮色文字
+    int darkPixels = 0;
+    int maxLum = 0;
+    for (int dy = 6; dy <= 30; ++dy) {
+      for (int dx = 0; dx < 60; ++dx) {
+        const uint32_t pixel = bmp.At(left + dx, top - dy);
+        const int r = static_cast<int>((pixel >> 16) & 0xFF);
+        const int g = static_cast<int>((pixel >> 8) & 0xFF);
+        const int b = static_cast<int>(pixel & 0xFF);
+        if (r < 40 && g < 40 && b < 60) {
+          ++darkPixels;
+        }
+        const int lum = std::max(r, std::max(g, b));
+        if (lum > maxLum) {
+          maxLum = lum;
+        }
+      }
+    }
+    std::printf("    标签底色像素 %d，最亮文字 %d\n", darkPixels, maxLum);
+    Check(darkPixels > 100, "选区上方绘制尺寸标签");
+    Check(maxLum > 120, "尺寸标签文字可见");
+  }
+
+  ::PostMessageW(overlayWindow, WM_LBUTTONUP, 0, toClient(end));
+  PumpFor(200);
+  Check(host.dragPhase() == xcap::OverlayHost::DragPhase::Decided, "松开后进入决策态");
+  Check(std::abs(host.dimAlpha() - 0.54f) < 0.001f, "决策态遮罩回到 0.54");
+  Check(host.selection().w == end.x - start.x && host.selection().h == end.y - start.y,
+        "选区尺寸与拖拽一致");
+
+  host.Hide();
+  host.Destroy();
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
     {L"pixel-diff", ScenarioPixelDiff},
     {L"capture", ScenarioCapture},
     {L"overlay-dim", ScenarioOverlayDim},
+    {L"overlay-chrome", ScenarioOverlayChrome},
 };
 }  // namespace
 

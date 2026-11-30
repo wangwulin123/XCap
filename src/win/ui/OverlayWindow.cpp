@@ -1,6 +1,11 @@
 #include "ui/OverlayWindow.h"
 
 #include <algorithm>
+#include <cstring>
+#include <string>
+
+#include "LayoutArbiter.h"
+#include "capture/DpiHelper.h"
 
 namespace xcap {
 namespace {
@@ -12,6 +17,15 @@ int RoundClamp(float value) { return static_cast<int>(value >= 0.f ? value + 0.5
 }  // namespace
 
 OverlayWindow::~OverlayWindow() {
+  if (dimDc_ != nullptr) {
+    ::SelectObject(dimDc_, dimOld_);
+    ::DeleteDC(dimDc_);
+    dimDc_ = nullptr;
+  }
+  if (dimBitmap_ != nullptr) {
+    ::DeleteObject(dimBitmap_);
+    dimBitmap_ = nullptr;
+  }
   if (backDc_ != nullptr) {
     ::SelectObject(backDc_, backOld_);
     ::DeleteDC(backDc_);
@@ -114,9 +128,57 @@ void OverlayWindow::EnsureBackBuffer(HDC) {
     return;
   }
   backOld_ = ::SelectObject(backDc_, backBitmap_);
+  backBits_ = bits;
   backWidth_ = snapshot_.width;
   backHeight_ = snapshot_.height;
-  std::memcpy(bits, snapshot_.pixels.data(), snapshot_.pixels.size() * sizeof(uint32_t));
+  std::memcpy(backBits_, snapshot_.pixels.data(), snapshot_.pixels.size() * sizeof(uint32_t));
+}
+
+bool OverlayWindow::EnsureDimSurface() {
+  if (dimDc_ != nullptr && dimWidth_ == backWidth_ && dimHeight_ == backHeight_) {
+    return true;
+  }
+  if (dimDc_ != nullptr) {
+    ::SelectObject(dimDc_, dimOld_);
+    ::DeleteDC(dimDc_);
+    dimDc_ = nullptr;
+  }
+  if (dimBitmap_ != nullptr) {
+    ::DeleteObject(dimBitmap_);
+    dimBitmap_ = nullptr;
+  }
+  if (backDc_ == nullptr || backWidth_ <= 0 || backHeight_ <= 0) {
+    return false;
+  }
+
+  dimDc_ = ::CreateCompatibleDC(backDc_);
+  if (dimDc_ == nullptr) {
+    return false;
+  }
+
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = backWidth_;
+  info.bmiHeader.biHeight = -backHeight_;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+
+  void* bits = nullptr;
+  dimBitmap_ = ::CreateDIBSection(dimDc_, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (dimBitmap_ == nullptr || bits == nullptr) {
+    ::DeleteDC(dimDc_);
+    dimDc_ = nullptr;
+    return false;
+  }
+  dimOld_ = ::SelectObject(dimDc_, dimBitmap_);
+  auto* pixels = static_cast<uint32_t*>(bits);
+  // DIB 内存序是 B,G,R,A，正好是 Color 的 0xAARRGGBB 整数按小端存放
+  std::fill(pixels, pixels + static_cast<size_t>(backWidth_) * static_cast<size_t>(backHeight_),
+            tok::kDimBase.ToArgb());
+  dimWidth_ = backWidth_;
+  dimHeight_ = backHeight_;
+  return true;
 }
 
 void OverlayWindow::SetSelection(const Rect& selection) {
@@ -221,19 +283,28 @@ void OverlayWindow::Paint(HDC dc) {
   RECT client{};
   ::GetClientRect(hwnd_, &client);
 
-  if (backDc_ != nullptr && backWidth_ > 0 && backHeight_ > 0) {
-    // 快照 1:1 拷贝，不做任何缩放
-    ::BitBlt(dc, 0, 0, backWidth_, backHeight_, backDc_, 0, 0, SRCCOPY);
-  } else {
+  if (backDc_ == nullptr || backBits_ == nullptr || backWidth_ <= 0 || backHeight_ <= 0 ||
+      snapshot_.width != backWidth_ || snapshot_.height != backHeight_) {
     ::FillRect(dc, &client, static_cast<HBRUSH>(::GetStockObject(BLACK_BRUSH)));
-  }
-
-  if (dimAlpha_ <= 0.f) {
     return;
   }
 
-  // 压暗层：仅压选区以外的部分（选区保持原样），T1.1d 会换成 D2D 的精确版本
-  RECT selectionClient = client;
+  // 每帧从快照重建后备位图：快照 1:1 不缩放，描边/标签不累积
+  std::memcpy(backBits_, snapshot_.pixels.data(), snapshot_.pixels.size() * sizeof(uint32_t));
+
+  PaintDim();
+  PaintSelectionChrome();
+
+  ::BitBlt(dc, 0, 0, backWidth_, backHeight_, backDc_, 0, 0, SRCCOPY);
+}
+
+void OverlayWindow::PaintDim() {
+  if (dimAlpha_ <= 0.f || !EnsureDimSurface()) {
+    return;
+  }
+
+  // 压暗层：仅压选区以外的部分（选区保持原样）
+  RECT selectionClient{0, 0, backWidth_, backHeight_};
   if (!selection_.Empty()) {
     const Rect local = selection_.Intersect(monitor_.physicalBounds);
     if (local.Empty()) {
@@ -247,44 +318,104 @@ void OverlayWindow::Paint(HDC dc) {
   }
 
   const int alpha = std::clamp(RoundClamp(dimAlpha_ * 255.f), 0, 255);
-  HBRUSH dimBrush = ::CreateSolidBrush(RGB(4, 8, 16));
+  const BLENDFUNCTION blend{AC_SRC_OVER, 0, static_cast<BYTE>(alpha), 0};
+
   if (selection_.Empty() || selectionClient.right <= selectionClient.left) {
-    BLENDFUNCTION blend{AC_SRC_OVER, 0, static_cast<BYTE>(alpha), 0};
-    // 用 AlphaBlend 让压暗层可透出快照
-    HDC dimDc = ::CreateCompatibleDC(dc);
-    HBITMAP dimBitmap = ::CreateCompatibleBitmap(dc, client.right, client.bottom);
-    HGDIOBJ oldDim = ::SelectObject(dimDc, dimBitmap);
-    ::FillRect(dimDc, &client, dimBrush);
-    ::AlphaBlend(dc, 0, 0, client.right, client.bottom, dimDc, 0, 0, client.right, client.bottom, blend);
-    ::SelectObject(dimDc, oldDim);
-    ::DeleteObject(dimBitmap);
-    ::DeleteDC(dimDc);
-  } else {
-    RECT parts[4] = {
-        {client.left, client.top, client.right, selectionClient.top},
-        {client.left, selectionClient.bottom, client.right, client.bottom},
-        {client.left, selectionClient.top, selectionClient.left, selectionClient.bottom},
-        {selectionClient.right, selectionClient.top, client.right, selectionClient.bottom},
-    };
-    for (const RECT& part : parts) {
-      if (part.right <= part.left || part.bottom <= part.top) {
-        continue;
-      }
-      const int partW = part.right - part.left;
-      const int partH = part.bottom - part.top;
-      HDC dimDc = ::CreateCompatibleDC(dc);
-      HBITMAP dimBitmap = ::CreateCompatibleBitmap(dc, partW, partH);
-      HGDIOBJ oldDim = ::SelectObject(dimDc, dimBitmap);
-      RECT localPart{0, 0, partW, partH};
-      ::FillRect(dimDc, &localPart, dimBrush);
-      BLENDFUNCTION blend{AC_SRC_OVER, 0, static_cast<BYTE>(alpha), 0};
-      ::AlphaBlend(dc, part.left, part.top, partW, partH, dimDc, 0, 0, partW, partH, blend);
-      ::SelectObject(dimDc, oldDim);
-      ::DeleteObject(dimBitmap);
-      ::DeleteDC(dimDc);
-    }
+    ::AlphaBlend(backDc_, 0, 0, backWidth_, backHeight_, dimDc_, 0, 0, backWidth_, backHeight_, blend);
+    return;
   }
-  ::DeleteObject(dimBrush);
+
+  const RECT parts[4] = {
+      {0, 0, backWidth_, selectionClient.top},
+      {0, selectionClient.bottom, backWidth_, backHeight_},
+      {0, selectionClient.top, selectionClient.left, selectionClient.bottom},
+      {selectionClient.right, selectionClient.top, backWidth_, selectionClient.bottom},
+  };
+  for (const RECT& part : parts) {
+    if (part.right <= part.left || part.bottom <= part.top) {
+      continue;
+    }
+    const int partW = part.right - part.left;
+    const int partH = part.bottom - part.top;
+    ::AlphaBlend(backDc_, part.left, part.top, partW, partH, dimDc_, 0, 0, partW, partH, blend);
+  }
+}
+
+void OverlayWindow::PaintSelectionChrome() {
+  if (renderer_ == nullptr || selection_.Empty()) {
+    return;
+  }
+  const Rect local = selection_.Intersect(monitor_.physicalBounds);
+  if (local.Empty()) {
+    return;
+  }
+  const RectF sel = PhysicalToDip(local, monitor_);
+  if (sel.w <= 0.f || sel.h <= 0.f) {
+    return;
+  }
+  if (!renderer_->BeginFrame(backDc_, backWidth_, backHeight_)) {
+    return;
+  }
+
+  const float scale = monitor_.scale > 0.f ? monitor_.scale : 1.f;
+  const uint32_t dpi = static_cast<uint32_t>(monitor_.scale * 96.f + 0.5f);
+
+  // 绘制目标是物理像素缓冲：几何一律用物理坐标，只有交给布局仲裁的尺寸/位置才折回 DIP
+  const float selX = sel.x * scale;
+  const float selY = sel.y * scale;
+  const float selW = sel.w * scale;
+  const float selH = sel.h * scale;
+
+  // 描边：原型 .outline 的 box-shadow 0 0 0 1px acc / 0 0 0 4px acc.16 / 0 0 24px acc.22
+  const float radius = tok::Scale(1.f, dpi);
+  const float halo = tok::Scale(tok::kOutlineHalo / 2.f, dpi);
+  renderer_->StrokeRoundRect(selX - halo, selY - halo, selW + halo * 2.f, selH + halo * 2.f,
+                             radius, tok::kAccent.WithAlpha(0.22f), tok::Scale(tok::kOutlineHalo, dpi));
+  const float glow = tok::Scale(tok::kOutlineGlow / 2.f, dpi);
+  renderer_->StrokeRoundRect(selX - glow, selY - glow, selW + glow * 2.f, selH + glow * 2.f,
+                             radius, tok::kAccent.WithAlpha(0.16f), tok::Scale(tok::kOutlineGlow, dpi));
+  const float line = tok::Scale(tok::kOutlineWidth, dpi);
+  renderer_->StrokeRoundRect(selX, selY, selW, selH, radius, tok::kAccent, line);
+
+  // 角标：左上与右下各 9×9、线宽 2、外偏 2（原型 .outline::before/::after）
+  const float bracket = tok::Scale(tok::kCornerBracket, dpi);
+  const float bracketW = tok::Scale(tok::kCornerBracketWidth, dpi);
+  const float offset = tok::Scale(2.f, dpi);
+  const float right = selX + selW;
+  const float bottom = selY + selH;
+  renderer_->FillRect(selX - offset, selY - offset, bracket, bracketW, tok::kCard);
+  renderer_->FillRect(selX - offset, selY - offset, bracketW, bracket, tok::kCard);
+  renderer_->FillRect(right + offset - bracket, bottom + offset - bracketW, bracket, bracketW,
+                      tok::kCard);
+  renderer_->FillRect(right + offset - bracketW, bottom + offset - bracket, bracketW, bracket,
+                      tok::kCard);
+
+  // 尺寸标签：物理像素数值，位置走布局仲裁（T1.4b）
+  const std::wstring text = std::to_wstring(local.w) + L" × " + std::to_wstring(local.h);
+  const float tagW = renderer_->MeasureText(text, tok::Scale(tok::kFontSizeTag, dpi)) +
+                     tok::Scale(tok::kSizeTagPadX * 2.f, dpi);
+  const float tagH = tok::Scale(tok::kSizeTagH, dpi);
+
+  LayoutInput in;
+  in.sel = RectD{sel.x, sel.y, sel.w, sel.h};
+  in.workArea = RectD{0.0, 0.0, static_cast<double>(monitor_.physicalWork.w) / scale,
+                      static_cast<double>(monitor_.physicalWork.h) / scale};
+  in.sizeTag = SizeD{static_cast<double>(tagW) / scale, static_cast<double>(tagH) / scale};
+  in.selectionIsFullScreen = local.w * 10 > monitor_.physicalBounds.w * 9 &&
+                             local.h * 10 > monitor_.physicalBounds.h * 9;
+  const LayoutOutput layout = Solve(in);
+
+  const float tagX = static_cast<float>(layout.sizeTagPos.x) * scale;
+  const float tagY = static_cast<float>(layout.sizeTagPos.y) * scale;
+  renderer_->FillRoundRect(tagX, tagY, tagW, tagH, tok::Scale(tok::kRadiusXs, dpi),
+                           tok::kPreviewBg.WithAlpha(0.94f));
+  renderer_->StrokeRoundRect(tagX, tagY, tagW, tagH, tok::Scale(tok::kRadiusXs, dpi),
+                             tok::kCard.WithAlpha(0.09f), 1.f);
+  renderer_->DrawText(text, tagX + tok::Scale(tok::kSizeTagPadX, dpi), tagY,
+                      tagW - tok::Scale(tok::kSizeTagPadX * 2.f, dpi), tagH,
+                      tok::Scale(tok::kFontSizeTag, dpi), tok::kGlassTextDim, 1);
+
+  renderer_->EndFrame();
 }
 
 }  // namespace xcap
