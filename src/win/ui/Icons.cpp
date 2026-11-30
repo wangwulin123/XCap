@@ -2,6 +2,8 @@
 
 #include <d2d1helper.h>
 
+#include <cmath>
+
 namespace xcap {
 namespace {
 
@@ -146,6 +148,128 @@ void BuildConfirm(Pen& pen) {
   pen.End();
 }
 
+// 文件夹（托盘「打开截图文件夹」）：原型 L1154 两段路径
+//   后片 M3 8.6V6.5A1.5 1.5 0 0 1 4.5 5h3.9…L11 7.2h8.5A1.5 1.5 0 0 1 21 8.7v1
+//   前片 M3 9h16.6a1.6 1.6 0 0 1 1.55 2L19.7 17.6A1.8 1.8 0 0 1 17.95 19H5.2…z
+void BuildFolder(Pen& pen) {
+  pen.Begin(3.f, 8.6f);
+  pen.LineTo(3.f, 6.5f);
+  pen.ArcTo(4.5f, 6.5f, 1.5f, 4.5f, 5.f);
+  pen.LineTo(8.4f, 5.f);
+  pen.ArcTo(8.4f, 6.5f, 1.5f, 9.6f, 5.6f);
+  pen.LineTo(11.f, 7.2f);
+  pen.LineTo(19.5f, 7.2f);
+  pen.ArcTo(19.5f, 8.7f, 1.5f, 21.f, 8.7f);
+  pen.LineTo(21.f, 9.7f);
+  pen.End();
+
+  // 前片：1.6/1.8 的圆角在 17px 下不足 1.5 物理像素，交给 Widen 的圆角连接处理
+  pen.Begin(3.f, 9.f);
+  pen.LineTo(19.6f, 9.f);
+  pen.LineTo(21.15f, 11.f);
+  pen.LineTo(19.7f, 17.6f);
+  pen.LineTo(17.95f, 19.f);
+  pen.LineTo(5.2f, 19.f);
+  pen.LineTo(3.44f, 17.58f);
+  pen.LineTo(1.9f, 10.9f);
+  pen.End();
+}
+
+// 齿轮（托盘「设置」）。原型 L1159 是一条含 8 段异形圆弧的连续路径；
+// 17px 下逐段换算圆弧的收益低于可读性风险，这里用「圆环 + 8 齿 + 中心孔」表达同一语义。
+void BuildSettings(Pen& pen) {
+  // 圆环外圈（r=8 的整圆，顺时针四段）
+  pen.Begin(12.f, 4.f);
+  pen.ArcTo(12.f, 12.f, 8.f, 20.f, 12.f);
+  pen.ArcTo(12.f, 12.f, 8.f, 12.f, 20.f);
+  pen.ArcTo(12.f, 12.f, 8.f, 4.f, 12.f);
+  pen.ArcTo(12.f, 12.f, 8.f, 12.f, 4.f);
+  pen.End();
+  for (int i = 0; i < 8; ++i) {
+    const float angle = static_cast<float>(i) * 3.14159265f / 4.f;
+    const float cosv = std::cos(angle);
+    const float sinv = std::sin(angle);
+    pen.Begin(12.f + cosv * 7.4f, 12.f + sinv * 7.4f);
+    pen.LineTo(12.f + cosv * 9.8f, 12.f + sinv * 9.8f);
+    pen.End();
+  }
+  // 中心孔：顺时针四段（Pen::ArcTo 只认顺时针，逆序会让 Widen 退化失败）
+  pen.Begin(12.f, 9.f);
+  pen.ArcTo(12.f, 12.f, 3.f, 15.f, 12.f);
+  pen.ArcTo(12.f, 12.f, 3.f, 12.f, 15.f);
+  pen.ArcTo(12.f, 12.f, 3.f, 9.f, 12.f);
+  pen.ArcTo(12.f, 12.f, 3.f, 12.f, 9.f);
+  pen.End();
+}
+
+// 火箭（托盘「开机自启」）：原型 L1164 四段路径（箭身 / 两片尾翼 / 尾焰）
+void BuildAutoStart(Pen& pen) {
+  pen.Begin(12.f, 15.f);
+  pen.LineTo(9.f, 12.f);
+  pen.CubicTo(9.3f, 10.6f, 10.f, 9.2f, 11.f, 8.05f);
+  pen.CubicTo(14.2f, 4.9f, 18.4f, 2.4f, 22.f, 2.f);
+  pen.CubicTo(22.f, 4.7f, 21.2f, 9.5f, 16.f, 13.f);
+  pen.CubicTo(14.7f, 13.9f, 13.3f, 14.5f, 12.f, 15.f);
+  pen.End();
+
+  pen.Begin(9.f, 12.f);
+  pen.LineTo(4.f, 12.f);
+  pen.CubicTo(4.55f, 8.97f, 6.f, 8.f, 6.f, 8.f);
+  pen.CubicTo(7.62f, 6.92f, 11.f, 8.f, 11.f, 8.f);
+  pen.End();
+
+  pen.Begin(12.f, 15.f);
+  pen.LineTo(12.f, 20.f);
+  pen.CubicTo(14.5f, 19.8f, 16.f, 19.f, 16.f, 18.f);
+  pen.CubicTo(17.1f, 16.4f, 16.f, 13.f, 16.f, 13.f);
+  pen.End();
+
+  pen.Begin(4.5f, 16.5f);
+  pen.CubicTo(3.f, 17.76f, 2.5f, 21.5f, 2.5f, 21.5f);
+  pen.CubicTo(2.5f, 21.5f, 6.24f, 21.f, 7.5f, 19.5f);
+  pen.CubicTo(8.21f, 18.66f, 8.2f, 17.37f, 7.41f, 16.59f);
+  pen.CubicTo(6.7f, 15.9f, 5.4f, 15.9f, 4.5f, 16.5f);
+  pen.End();
+}
+
+// 退出（门 + 右箭头）：原型 L1170
+void BuildExit(Pen& pen) {
+  pen.Begin(9.f, 21.f);
+  pen.LineTo(5.f, 21.f);
+  pen.ArcTo(5.f, 19.f, 2.f, 3.f, 19.f);
+  pen.LineTo(3.f, 5.f);
+  pen.ArcTo(5.f, 5.f, 2.f, 5.f, 3.f);
+  pen.LineTo(9.f, 3.f);
+  pen.End();
+
+  pen.Begin(16.f, 17.f);
+  pen.LineTo(21.f, 12.f);
+  pen.LineTo(16.f, 7.f);
+  pen.End();
+
+  pen.Begin(21.f, 12.f);
+  pen.LineTo(9.f, 12.f);
+  pen.End();
+}
+
+// 勾选标记：与 Confirm 同一路径，级联用 2.4 的粗描边（原型 .cb svg stroke-width=2.4）
+void BuildCheck(Pen& pen) { BuildConfirm(pen); }
+
+// 双折角标记（菜单头部应用图标）：原型 L1138，stroke-width 2.6
+void BuildBrandMark(Pen& pen) {
+  pen.Begin(6.f, 2.f);
+  pen.LineTo(6.f, 15.f);
+  pen.ArcTo(9.f, 15.f, 3.f, 9.f, 18.f);
+  pen.LineTo(22.f, 18.f);
+  pen.End();
+
+  pen.Begin(18.f, 22.f);
+  pen.LineTo(18.f, 9.f);
+  pen.ArcTo(15.f, 9.f, 3.f, 15.f, 6.f);
+  pen.LineTo(2.f, 6.f);
+  pen.End();
+}
+
 struct IconShape {
   void (*build)(Pen&);
   float strokeWidth;  // 24 网格下的描边宽度（原型 stroke-width）
@@ -153,17 +277,24 @@ struct IconShape {
 
 // 顺序与 IconId 一一对应（Unknown 占位，无路径）
 constexpr IconShape kShapes[kIconCount + 1] = {
-    {nullptr, 0.f},          // Unknown
-    {&BuildCapture, 1.75f},  // Capture
-    {&BuildLongShot, 1.75f}, // LongShot
-    {&BuildSave, 1.75f},     // Save
-    {&BuildCancel, 1.9f},    // Cancel
-    {&BuildConfirm, 2.2f},   // Confirm
-    {&BuildCapture, 1.75f},  // ToNormal：与截图同一个取景框
+    {nullptr, 0.f},             // Unknown
+    {&BuildCapture, 1.75f},     // Capture
+    {&BuildLongShot, 1.75f},    // LongShot
+    {&BuildSave, 1.75f},        // Save
+    {&BuildCancel, 1.9f},       // Cancel
+    {&BuildConfirm, 2.2f},      // Confirm
+    {&BuildCapture, 1.75f},     // ToNormal：与截图同一个取景框
+    {&BuildFolder, 1.75f},      // Folder
+    {&BuildSettings, 1.75f},    // Settings
+    {&BuildAutoStart, 1.75f},   // AutoStart
+    {&BuildExit, 1.75f},        // Exit
+    {&BuildCheck, 2.4f},        // Check
+    {&BuildBrandMark, 2.6f},    // BrandMark
 };
 
-constexpr const wchar_t* kNames[kIconCount + 1] = {L"unknown", L"capture",  L"longshot", L"save",
-                                                   L"cancel",  L"confirm", L"to-normal"};
+constexpr const wchar_t* kNames[kIconCount + 1] = {
+    L"unknown", L"capture",    L"longshot", L"save",     L"cancel",  L"confirm", L"to-normal",
+    L"folder",  L"settings",   L"autostart", L"exit",    L"check",   L"brand"};
 
 int IndexOf(IconId id) {
   const int index = static_cast<int>(id);

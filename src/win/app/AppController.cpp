@@ -74,15 +74,23 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
       hotkey_.HandleMessage(message, wParam);
       return 0;
     case kMsgQuit:
-      quitRequested_ = true;
-      DestroyMessageWindow();
-      EventLoop::PostQuitToCurrentThread(0);
+      RequestQuit();
       return 0;
     case WM_CLOSE:
-      quitRequested_ = true;
-      DestroyMessageWindow();
-      EventLoop::PostQuitToCurrentThread(0);
+      RequestQuit();
       return 0;
+    case kTrayIcon:
+      // 左键＝直接截图（PRD §7.6：1.0 不提供切换项）；右键＝弹出菜单
+      switch (LOWORD(lParam)) {
+        case WM_LBUTTONUP:
+          ActivateOverlay();
+          return 0;
+        case WM_RBUTTONUP:
+          ShowTrayMenu();
+          return 0;
+        default:
+          return 0;
+      }
     case WM_DESTROY:
       EventLoop::PostQuitToCurrentThread(0);
       return 0;
@@ -168,6 +176,16 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     conflictDialog_.Hide();
     ShowToast(ToastKind::Info, L"修改快捷键", L"设置页将在下一步提供");
   });
+
+  // 托盘菜单（原型 P06）：右键图标弹出，六项动作在这里分发
+  if (!menuRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化托盘菜单渲染器失败");
+  }
+  if (!trayMenu_.Create(instance_, &menuRenderer_)) {
+    SPDLOG_ERROR("创建托盘菜单失败");
+  }
+  trayMenu_.SetOnActivate([this](TrayCommand command) { HandleTrayCommand(command); });
+  trayMenu_.SetOnDismiss([]() { SPDLOG_INFO("托盘菜单收起"); });
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });
@@ -339,6 +357,27 @@ std::string AppController::HandleTestCommand(const std::string& command) {
   }
   if (command == "quit") {
     Quit();
+    return "ok\n";
+  }
+  if (command == "tray") {
+    // 弹出托盘菜单并回传菜单与六项矩形：E2E 在真实窗口上点项（T3.1d）
+    ShowTrayMenu();
+    std::string reply = "visible=" + std::to_string(trayMenu_.IsVisible() ? 1 : 0) + "\n";
+    const RectF& menuRect = trayMenu_.physicalRect();
+    reply += "menu=" + std::to_string(static_cast<int>(menuRect.x)) + "," +
+             std::to_string(static_cast<int>(menuRect.y)) + "," +
+             std::to_string(static_cast<int>(menuRect.w)) + "," +
+             std::to_string(static_cast<int>(menuRect.h)) + "\n";
+    for (int i = 0; i < static_cast<int>(TrayMenu::kItemCount); ++i) {
+      const Rect item = trayMenu_.ButtonRectForTest(i);
+      reply += "item" + std::to_string(i) + "=" + std::to_string(item.x) + "," +
+               std::to_string(item.y) + "," + std::to_string(item.w) + "," +
+               std::to_string(item.h) + "\n";
+    }
+    return reply;
+  }
+  if (command == "tray-hide") {
+    trayMenu_.Hide();
     return "ok\n";
   }
   return "unknown\n";
@@ -557,6 +596,67 @@ void AppController::Quit() {
     ::PostMessageW(messageWindow_, kMsgQuit, 0, 0);
   } else {
     EventLoop::PostQuitToCurrentThread(0);
+  }
+}
+
+void AppController::RequestQuit() {
+  SPDLOG_INFO("退出应用：释放快捷键与托盘");
+  quitRequested_ = true;
+  DestroyMessageWindow();
+  EventLoop::PostQuitToCurrentThread(0);
+}
+
+void AppController::ShowTrayMenu() {
+  const std::vector<MonitorInfo>& monitors = overlayHost_.monitors();
+  if (monitors.empty()) {
+    SPDLOG_WARN("托盘菜单：没有可用显示器");
+    return;
+  }
+  // 菜单弹在托盘图标所在的屏：按光标位置挑屏，取不到就用主屏
+  POINT cursor{};
+  ::GetCursorPos(&cursor);
+  const MonitorInfo* anchor = nullptr;
+  for (const MonitorInfo& monitor : monitors) {
+    const Rect& bounds = monitor.physicalBounds;
+    if (cursor.x >= bounds.x && cursor.x < bounds.Right() && cursor.y >= bounds.y &&
+        cursor.y < bounds.Bottom()) {
+      anchor = &monitor;
+      break;
+    }
+  }
+  if (anchor == nullptr) {
+    anchor = &monitors.front();
+  }
+  const RectF workArea = PhysicalToDip(anchor->physicalWork, *anchor);
+  trayMenu_.Show(*anchor, workArea, config_.autoStart);
+  SPDLOG_INFO("弹出托盘菜单 屏={} 自启勾选={}", anchor->id, config_.autoStart);
+}
+
+void AppController::HandleTrayCommand(TrayCommand command) {
+  switch (command) {
+    case TrayCommand::Screenshot:
+      ActivateOverlay();
+      return;
+    case TrayCommand::LongScreenshot:
+      // 采集在长截图阶段交付（C-35）：与两个悬浮入口同口径，只给提示、不切半成品状态
+      SPDLOG_INFO("托盘菜单选择长截图（采集尚未交付）");
+      ShowToast(ToastKind::Info, L"长截图", L"将在下一版提供");
+      return;
+    case TrayCommand::OpenFolder:
+      SPDLOG_INFO("托盘菜单选择打开截图文件夹（T3.5 交付）");
+      ShowToast(ToastKind::Info, L"打开截图文件夹", L"将在下一步提供");
+      return;
+    case TrayCommand::Settings:
+      SPDLOG_INFO("托盘菜单选择设置（T3.2 交付）");
+      ShowToast(ToastKind::Info, L"设置", L"将在下一步提供");
+      return;
+    case TrayCommand::ToggleAutoStart:
+      SPDLOG_INFO("托盘菜单切换开机自启（T3.4 交付）");
+      ShowToast(ToastKind::Info, L"开机自启", L"将在下一步提供");
+      return;
+    case TrayCommand::Exit:
+      Quit();
+      return;
   }
 }
 
