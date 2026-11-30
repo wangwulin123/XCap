@@ -17,11 +17,12 @@ xcap::MonitorInfo PrimaryMonitor() { return xcap::EnumerateMonitors().front(); }
 uint32_t DpiOf(const xcap::MonitorInfo& monitor) { return static_cast<uint32_t>(monitor.scale * 96.f + 0.5f); }
 
 // 卡片内 DIP 坐标 → 分层窗表面像素（分层窗无法 BitBlt 回读，测试直接读提交前的 DIB）
+// 表面比卡片高出一条气泡带，所以要先补上卡片相对窗口的偏移
 uint32_t CardPixel(const xcap::DecisionBar& bar, const xcap::MonitorInfo& monitor, float dipX,
                    float dipY) {
   const uint32_t dpi = DpiOf(monitor);
-  const int x = xcap::tok::RoundToPx(dipX, dpi);
-  const int y = xcap::tok::RoundToPx(dipY, dpi);
+  const int x = (bar.physicalRect().x - bar.windowRect().x) + xcap::tok::RoundToPx(dipX, dpi);
+  const int y = (bar.physicalRect().y - bar.windowRect().y) + xcap::tok::RoundToPx(dipY, dpi);
   const int clampedX = x < 0 ? 0 : (x >= bar.surfaceWidthForTest() ? bar.surfaceWidthForTest() - 1 : x);
   const int clampedY = y < 0 ? 0 : (y >= bar.surfaceHeightForTest() ? bar.surfaceHeightForTest() - 1 : y);
   return bar.surfaceBitsForTest()[static_cast<size_t>(clampedY) *

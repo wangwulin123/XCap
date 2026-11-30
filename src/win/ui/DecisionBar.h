@@ -49,6 +49,8 @@ const wchar_t* DecisionActionLabel(DecisionAction action);
 // 原型气泡里的快捷键（保存 Ctrl S / 取消 Esc / 确认 Enter；长截图无键位）
 const wchar_t* DecisionActionShortcut(DecisionAction action);
 IconId DecisionActionIcon(DecisionAction action);
+// 气泡文案：名称 + 快捷键（无键位时只有名称）
+std::wstring DecisionActionBubbleText(DecisionAction action);
 
 // 分层窗渲染的决策条（与 FloatBar 同一套 UpdateLayeredWindow 提交范式）
 class DecisionBar {
@@ -69,11 +71,23 @@ class DecisionBar {
   HWND hwnd() const { return hwnd_; }
 
   const Rect& physicalRect() const { return cardRect_; }  // 卡片本身（物理像素）
-  const Rect& windowRect() const { return windowRect_; }  // 分层窗（物理像素）
+  const Rect& windowRect() const { return windowRect_; }  // 分层窗（物理像素，含气泡带）
   LayoutOutput::DBPlace place() const { return place_; }
   const DecisionBarLayout& layout() const { return layout_; }
   float widthDip() const { return layout_.width; }
   float heightDip() const { return layout_.height; }
+
+  // 命中区（虚拟桌面物理坐标）：0=长截图 1=保存 2=取消 3=确认；主键优先，未命中 -1
+  int HitTest(Point physical) const;
+
+  int hoverIndex() const { return hoverIndex_; }
+  // 悬停态注入点：真实鼠标消息与测试共用同一条重绘路径
+  void SetHoverIndexForTest(int index);
+  // 气泡矩形（物理像素）；索引非法或渲染器不可用时为空
+  Rect BubbleRectForTest(int index) const;
+
+  // 供 T1.5d 接线：用户点了某个键（不在此处执行动作语义）
+  void SetOnButton(std::function<void(int)> callback) { onButton_ = std::move(callback); }
 
   // 分层窗内容无法用 BitBlt 回读，测试直接取提交前的预乘 DIB 像素（BGRA）
   const uint32_t* surfaceBitsForTest() const { return surfaceBits_; }
@@ -86,6 +100,9 @@ class DecisionBar {
   void MeasureContent(const std::wstring& sizeText);
   void EnsureSurface();
   void Paint();
+  void PaintBubble(DecisionAction action);
+  // 气泡几何（分层窗表面内 DIP）：水平居中于按钮并夹紧在表面内
+  bool BubbleGeometry(DecisionAction action, float& x, float& y, float& w, float& h) const;
 
   HWND hwnd_ = nullptr;
   HINSTANCE instance_ = nullptr;
@@ -98,6 +115,9 @@ class DecisionBar {
   DecisionBarLayout layout_;
   std::wstring sizeText_;
   float scale_ = 1.f;
+  // 卡片在分层窗表面内的纵向偏移（DIP）：气泡在上方时表面向上让出气泡带
+  float bandTopDip_ = 0.f;
+  int hoverIndex_ = -1;
 
   HDC memoryDc_ = nullptr;
   HBITMAP bitmap_ = nullptr;
@@ -105,6 +125,8 @@ class DecisionBar {
   uint32_t* surfaceBits_ = nullptr;
   int surfaceWidth_ = 0;
   int surfaceHeight_ = 0;
+
+  std::function<void(int)> onButton_;
 };
 
 }  // namespace xcap
