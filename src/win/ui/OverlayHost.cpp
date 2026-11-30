@@ -13,6 +13,14 @@ void OverlayHost::Initialize(HINSTANCE instance, CaptureRouter* router) {
   CreateWindowsForMonitors();
 }
 
+bool OverlayHost::InitializeFloatBar(const std::wstring& hotkeyText) {
+  if (!renderer_.Initialize()) {
+    return false;
+  }
+  floatBarReady_ = floatBar_.Create(instance_, &renderer_, hotkeyText);
+  return floatBarReady_;
+}
+
 void OverlayHost::CreateWindowsForMonitors() {
   for (const MonitorInfo& monitor : monitors_) {
     auto window = std::make_unique<OverlayWindow>();
@@ -64,10 +72,27 @@ bool OverlayHost::Show() {
     windows_[i]->Show();
   }
   visible_ = true;
+  // 悬浮条：出现在主屏（或首块屏）顶部居中
+  if (floatBarReady_ && !monitors_.empty()) {
+    const MonitorInfo& anchor = PrimaryOrFirstMonitor();
+    floatBar_.Show(anchor);
+  }
   return allCaptured;
 }
 
+const MonitorInfo& OverlayHost::PrimaryOrFirstMonitor() const {
+  for (const MonitorInfo& monitor : monitors_) {
+    if (monitor.primary) {
+      return monitor;
+    }
+  }
+  return monitors_.front();
+}
+
 void OverlayHost::Hide() {
+  if (floatBarReady_) {
+    floatBar_.Hide();
+  }
   for (auto& window : windows_) {
     window->Hide();
   }

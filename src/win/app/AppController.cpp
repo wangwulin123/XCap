@@ -80,6 +80,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
 
   // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
   overlayHost_.Initialize(instance_, &captureRouter_);
+  overlayHost_.InitializeFloatBar(L"Ctrl Shift A");
   overlayHost_.SetOnDismiss([this]() { /* 占位态：回到待机，T1.10 接入状态机 */ });
   if (hotkey_.Initialize(messageWindow_, 1)) {
     hotkey_.SetOnPressed([this]() {

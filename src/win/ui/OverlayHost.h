@@ -1,4 +1,4 @@
-// 遮罩宿主：每块显示器一个遮罩窗，负责抓快照、显示/隐藏、显示器热插拔重建（实施计划 T1.1c）
+﻿// 遮罩宿主：每块显示器一个遮罩窗，负责抓快照、显示/隐藏、显示器热插拔重建（实施计划 T1.1c）
 #pragma once
 
 #include <windows.h>
@@ -9,6 +9,8 @@
 
 #include "capture/CaptureRouter.h"
 #include "session.h"
+#include "ui/D2DRenderer.h"
+#include "ui/FloatBar.h"
 #include "ui/OverlayWindow.h"
 
 namespace xcap {
@@ -22,6 +24,9 @@ class OverlayHost {
   OverlayHost& operator=(const OverlayHost&) = delete;
 
   void Initialize(HINSTANCE instance, CaptureRouter* router);
+  // 悬浮条由宿主统一管理：遮罩显示时出现在锚定屏顶部
+  bool InitializeFloatBar(const std::wstring& hotkeyText);
+  FloatBar* floatBar() { return floatBarReady_ ? &floatBar_ : nullptr; }
 
   // 抓取每屏快照并显示遮罩；返回是否全部成功
   bool Show();
@@ -50,6 +55,7 @@ class OverlayHost {
  private:
   void CreateWindowsForMonitors();
   void ApplyCallbacks();
+  const MonitorInfo& PrimaryOrFirstMonitor() const;
 
   HINSTANCE instance_ = nullptr;
   CaptureRouter* router_ = nullptr;
@@ -60,6 +66,10 @@ class OverlayHost {
   float dimAlpha_ = 0.f;
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
+  D2DRenderer renderer_;
+  FloatBar floatBar_;
+  bool floatBarReady_ = false;
 };
 
 }  // namespace xcap
+
