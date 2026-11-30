@@ -311,8 +311,7 @@ TEST(visual_p01_outline_is_one_pixel_accent) {
   for (int dy = -4; dy <= 4; ++dy) {
     const uint32_t pixel = shot.At(centerX, 300 + dy);
     const int delta = ChBlue(pixel) - ChRed(pixel);
-    // 4px 光晕带（蓝红差约 75）与 24px 蓝辉带（约 49）都在描边外侧，
-    // 只有 1px 描边本身的蓝红差 > 120，用这个阈值把描边单独框出来。
+    // 外侧已无光晕（C-28），只有 1px 描边本身的蓝红差 > 120，用这个阈值把描边框出来
     if (delta >= 120) {
       ++strokeRows;
     }
@@ -335,46 +334,26 @@ TEST(visual_p01_outline_is_one_pixel_accent) {
 }
 
 // --------------------------------------------------------------------------
-// 3. 4px 淡环 16%：紧贴描边外侧，2 DIP 处取样
+// 3. 描边外侧没有光晕/蓝辉：2 DIP 与 28 DIP 处都是同一档压暗灰（验收问题 1）
 // --------------------------------------------------------------------------
-TEST(visual_p01_outline_glow_ring_4px) {
-  const xcap::Rect bounds = xcap::EnumerateMonitors().front().physicalBounds;
-  const xcap::Rect selection{bounds.x + 300, bounds.y + 300, 600, 400};
-  OverlayShot shot;
-  ASSERT_TRUE(shot.Init(xcap::tok::kDimAlpha, selection, xcap::Rect{}));
-
-  const int dpi = static_cast<int>(shot.monitor.scale * 96.f + 0.5f);
-  const int inset = xcap::tok::RoundToPx(2.f, static_cast<uint32_t>(dpi));
-  const uint32_t pixel = shot.At(300 + 300, 300 - inset);
-  // 光晕叠在蓝辉之上：0.16×品牌蓝 + 0.84×(0.22×品牌蓝 + 0.78×压暗)
-  std::printf("    4px 环 R=%d G=%d B=%d（叠加理论 94/117/167）\n", ChRed(pixel), ChGreen(pixel),
-              ChBlue(pixel));
-  EXPECT_TRUE(AbsDiff(94, ChRed(pixel)) <= 4);
-  EXPECT_TRUE(AbsDiff(117, ChGreen(pixel)) <= 4);
-  EXPECT_TRUE(AbsDiff(167, ChBlue(pixel)) <= 4);
-}
-
-// --------------------------------------------------------------------------
-// 4. 24px 蓝辉 22%：12 DIP 处仍是蓝调，28 DIP 处已回到纯压暗灰
-// --------------------------------------------------------------------------
-TEST(visual_p01_outline_halo_24px) {
+TEST(visual_p01_outline_has_no_glow) {
   const xcap::Rect bounds = xcap::EnumerateMonitors().front().physicalBounds;
   const xcap::Rect selection{bounds.x + 300, bounds.y + 300, 600, 400};
   OverlayShot shot;
   ASSERT_TRUE(shot.Init(xcap::tok::kDimAlpha, selection, xcap::Rect{}));
 
   const uint32_t dpi = static_cast<uint32_t>(shot.monitor.scale * 96.f + 0.5f);
-  const uint32_t inside = shot.At(300 + 300, 300 - xcap::tok::RoundToPx(12.f, dpi));
-  const uint32_t beyond = shot.At(300 + 300, 300 - xcap::tok::RoundToPx(28.f, dpi));
-  std::printf("    24px 辉 R=%d B=%d（B-R=%d）；范围外 R=%d B=%d（B-R=%d）\n", ChRed(inside),
-              ChBlue(inside), ChBlue(inside) - ChRed(inside), ChRed(beyond), ChBlue(beyond),
-              ChBlue(beyond) - ChRed(beyond));
-  // 蓝辉带内：明显偏蓝
-  EXPECT_TRUE(ChBlue(inside) - ChRed(inside) >= 35);
-  EXPECT_TRUE(ChBlue(inside) >= 140);
-  // 24px 之外：回到压暗灰（与 119/126 同档）
-  EXPECT_TRUE(AbsDiff(119, ChRed(beyond)) <= 3);
-  EXPECT_TRUE(AbsDiff(126, ChBlue(beyond)) <= 3);
+  // 注意：不能用 near/far 作变量名（windef.h 里有同名宏）
+  const uint32_t nearPixel = shot.At(300 + 300, 300 - xcap::tok::RoundToPx(2.f, dpi));
+  const uint32_t beyondPixel = shot.At(300 + 300, 300 - xcap::tok::RoundToPx(28.f, dpi));
+  std::printf("    描边外 2 DIP R=%d B=%d（B-R=%d）；28 DIP R=%d B=%d（B-R=%d）\n",
+              ChRed(nearPixel), ChBlue(nearPixel), ChBlue(nearPixel) - ChRed(nearPixel),
+              ChRed(beyondPixel), ChBlue(beyondPixel), ChBlue(beyondPixel) - ChRed(beyondPixel));
+  // 紧贴描边处与远处一致：不允许出现"越靠边越蓝"的过渡带
+  EXPECT_TRUE(AbsDiff(static_cast<int>(ChRed(nearPixel)), static_cast<int>(ChRed(beyondPixel))) <= 2);
+  EXPECT_TRUE(AbsDiff(static_cast<int>(ChBlue(nearPixel)), static_cast<int>(ChBlue(beyondPixel))) <= 2);
+  // 也不该再是蓝调（旧实现此处 B-R 约 41~75）
+  EXPECT_TRUE(static_cast<int>(ChBlue(nearPixel)) - static_cast<int>(ChRed(nearPixel)) < 20);
 }
 
 // --------------------------------------------------------------------------

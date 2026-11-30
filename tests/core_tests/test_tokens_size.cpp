@@ -29,9 +29,7 @@ TEST(size_float_bar_matches_prototype) {
 
 TEST(size_selection_visuals_match_prototype) {
   EXPECT_NEAR(4.f, kSafe, 0.001f);              // 误触阈值 4px
-  EXPECT_NEAR(1.f, kOutlineWidth, 0.001f);      // 描边 1px
-  EXPECT_NEAR(4.f, kOutlineGlow, 0.001f);       // 光晕 4px
-  EXPECT_NEAR(24.f, kOutlineHalo, 0.001f);      // 蓝辉 24px
+  EXPECT_NEAR(1.f, kOutlineWidth, 0.001f);      // 描边 1px（无外侧光晕）
   EXPECT_NEAR(9.f, kCornerBracket, 0.001f);     // 角标 9×9
   EXPECT_NEAR(2.f, kCornerBracketWidth, 0.001f);  // 角标线宽 2
   EXPECT_NEAR(6.f, kSizeTagGap, 0.001f);        // 标签距选区上边 6

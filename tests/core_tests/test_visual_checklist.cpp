@@ -8,6 +8,8 @@
 //   1. 气泡无软阴影（原型 box-shadow 0 8px 20px rgba(0,0,0,.35)）——需要位图模糊管线。
 //   2. 气泡快捷键不是 mono 小键帽（DWrite 单一文本格式，无内联富文本）。
 //   3. 卡片/气泡描边是 4 条填充拼出的直角环，12px 圆角处与原型有亚像素差异。
+//   4. 选区描边外侧没有光晕/蓝辉（原型 box-shadow 4px 16% + 24px 22%）：人工验收判定为
+//      "非预期蓝色阴影"，按需求改成 1px 实线（实施计划 §2.1 C-28）。
 #include "LayoutArbiter.h"
 #include "TestRunner.h"
 #include "ui/DecisionBar.h"
@@ -24,9 +26,7 @@ TEST(checklist_mask_and_selection_visuals) {
   // 03 描边 1px 品牌蓝
   EXPECT_NEAR(1.f, xcap::tok::kOutlineWidth, 0.001);
   EXPECT_EQ(xcap::tok::Color::FromRgb(0x2F6BF6), kAccent);
-  // 04 淡环 4px（16%）、05 蓝辉 24px（22%）
-  EXPECT_NEAR(4.f, xcap::tok::kOutlineGlow, 0.001);
-  EXPECT_NEAR(24.f, xcap::tok::kOutlineHalo, 0.001);
+  // 04/05 原型的外侧淡环与蓝辉在验收里被判定为"非预期蓝色阴影"，已移除（C-28）
   // 06 角标 9×9、线宽 2
   EXPECT_NEAR(9.f, xcap::tok::kCornerBracket, 0.001);
   EXPECT_NEAR(2.f, xcap::tok::kCornerBracketWidth, 0.001);

@@ -166,9 +166,7 @@ inline constexpr float kFloatIcon = 17.f;
 // 选区交互
 // ---------------------------------------------------------------------------
 inline constexpr float kSafe = 4.f;                  // 小于 4px 视为误触
-inline constexpr float kOutlineWidth = 1.f;          // 1px 描边
-inline constexpr float kOutlineGlow = 4.f;           // 4px 光晕
-inline constexpr float kOutlineHalo = 24.f;          // 24px 蓝辉
+inline constexpr float kOutlineWidth = 1.f;          // 1px 描边（外侧无光晕：验收要求无蓝色阴影）
 inline constexpr float kCornerBracket = 9.f;         // 角标 9×9
 inline constexpr float kCornerBracketWidth = 2.f;    // 角标线宽 2
 inline constexpr float kSizeTagGap = 6.f;            // 距选区上边 6

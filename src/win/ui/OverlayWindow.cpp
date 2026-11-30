@@ -388,14 +388,9 @@ void OverlayWindow::PaintSelectionChrome() {
   const float selW = sel.w * scale;
   const float selH = sel.h * scale;
 
-  // 描边：原型 .outline 的 box-shadow 0 0 0 1px acc / 0 0 0 4px acc.16 / 0 0 24px acc.22
+  // 描边：只有 1px 品牌蓝实线。原型 .outline 的 box-shadow（4px 16% + 24px 22%）
+  // 在验收里被判定为"非预期蓝色阴影"，因此不再绘制外侧光晕/蓝辉
   const float radius = tok::Scale(1.f, dpi);
-  const float halo = tok::Scale(tok::kOutlineHalo / 2.f, dpi);
-  renderer_->StrokeRoundRect(selX - halo, selY - halo, selW + halo * 2.f, selH + halo * 2.f,
-                             radius, tok::kAccent.WithAlpha(0.22f), tok::Scale(tok::kOutlineHalo, dpi));
-  const float glow = tok::Scale(tok::kOutlineGlow / 2.f, dpi);
-  renderer_->StrokeRoundRect(selX - glow, selY - glow, selW + glow * 2.f, selH + glow * 2.f,
-                             radius, tok::kAccent.WithAlpha(0.16f), tok::Scale(tok::kOutlineGlow, dpi));
   const float line = tok::Scale(tok::kOutlineWidth, dpi);
   renderer_->StrokeRoundRect(selX, selY, selW, selH, radius, tok::kAccent, line);
 
