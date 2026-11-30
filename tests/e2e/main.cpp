@@ -480,6 +480,26 @@ void ScenarioOverlayHover() {
       }
     }
     Check(bestBlueMinusRed > 60, "悬停高亮描边为品牌蓝");
+
+    // 尺寸标签：命中矩形上方 6..30 出现深色标签底
+    int darkPixels = 0;
+    int maxLum = 0;
+    for (int dy = 6; dy <= 30; ++dy) {
+      for (int dx = 0; dx < 60; ++dx) {
+        const uint32_t pixel = bmp.At(left + dx, top - dy);
+        const int r = static_cast<int>((pixel >> 16) & 0xFF);
+        const int b = static_cast<int>(pixel & 0xFF);
+        if (r < 40 && b < 60) {
+          ++darkPixels;
+        }
+        if (std::max(r, b) > maxLum) {
+          maxLum = std::max(r, b);
+        }
+      }
+    }
+    std::printf("    悬停标签底色像素 %d，最亮 %d\n", darkPixels, maxLum);
+    Check(darkPixels > 100, "悬停时显示尺寸标签");
+    Check(maxLum > 120, "悬停尺寸标签文字可见");
   }
 
   host.Hide();

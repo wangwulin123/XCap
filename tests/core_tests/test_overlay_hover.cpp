@@ -1,5 +1,7 @@
 // 悬停高亮：命中计算接线、16ms 节流、拖拽态不抢高亮、桌面回退（T1.2c/T1.2d）
 #include "TestRunner.h"
+#include "LayoutArbiter.h"
+#include "capture/DpiHelper.h"
 #include "ui/OverlayHost.h"
 
 #include <windows.h>
@@ -162,6 +164,45 @@ TEST(hover_is_suspended_while_dragging) {
 
   ::PostMessageW(window, WM_LBUTTONUP, 0, ToClientLParam(monitor, xcap::Point{400, 350}));
   PumpOnce();
+  host.Hide();
+  host.Destroy();
+}
+
+TEST(hover_size_tag_follows_hit_rect) {
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  ASSERT_TRUE(host.Show());
+  PumpOnce();
+
+  const xcap::Rect monitor = host.monitors().front().physicalBounds;
+  const HWND window = host.windowAt(0)->hwnd();
+  xcap::Rect hit{monitor.x + 100, monitor.y + 220, 320, 180};
+  host.SetHitTest([&hit](xcap::Point) { return xcap::WindowHit{hit, false}; });
+
+  ::PostMessageW(window, WM_MOUSEMOVE, 0, ToClientLParam(monitor, xcap::Point{120, 240}));
+  PumpOnce();
+  ASSERT_TRUE(host.windowAt(0)->displayRect() == hit);
+  // 标签内容用物理像素数值，位置由布局仲裁按命中矩形求解（上方 6px、贴顶内移）
+  const xcap::RectF selDip = xcap::PhysicalToDip(hit, host.monitors().front());
+  xcap::LayoutInput in;
+  in.sel = xcap::RectD{selDip.x, selDip.y, selDip.w, selDip.h};
+  in.workArea = xcap::RectD{0.0, 0.0,
+                            static_cast<double>(host.monitors().front().physicalWork.w),
+                            static_cast<double>(host.monitors().front().physicalWork.h)};
+  in.sizeTag = xcap::SizeD{96.0, xcap::tok::kSizeTagH};
+  const xcap::LayoutOutput layout = xcap::Solve(in);
+  EXPECT_NEAR(selDip.x, layout.sizeTagPos.x, 0.001);
+  EXPECT_NEAR(selDip.y - xcap::tok::kSizeTagGap - xcap::tok::kSizeTagH, layout.sizeTagPos.y, 0.001);
+
+  // 命中矩形变化后高亮与标签一起跟随
+  hit = xcap::Rect{monitor.x + 400, monitor.y + 260, 280, 200};
+  ::Sleep(25);
+  ::PostMessageW(window, WM_MOUSEMOVE, 0, ToClientLParam(monitor, xcap::Point{420, 280}));
+  PumpOnce();
+  EXPECT_EQ(hit, host.hover());
+  EXPECT_EQ(hit, host.windowAt(0)->displayRect());
+
   host.Hide();
   host.Destroy();
 }
