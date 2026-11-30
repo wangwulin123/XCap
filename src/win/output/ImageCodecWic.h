@@ -12,6 +12,9 @@ namespace xcap {
 // 编码为 PNG 字节流（BGRA 输入，带 alpha）
 Result<std::vector<uint8_t>> EncodePng(const CapturedBitmap& bitmap);
 
+// 编码为 JPEG 字节流（质量 0..100，默认 90）；JPEG 无 alpha 通道，透明像素按不透明处理
+Result<std::vector<uint8_t>> EncodeJpeg(const CapturedBitmap& bitmap, int quality = 90);
+
 // 解码 PNG 字节流；失败返回错误
 Result<CapturedBitmap> DecodePng(const std::vector<uint8_t>& bytes);
 

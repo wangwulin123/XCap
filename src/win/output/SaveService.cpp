@@ -5,15 +5,21 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <string>
 
 #include "PathRules.h"
+#include "infra/ConfigStoreWin.h"
 #include "infra/PathsWin.h"
+#include "output/ImageCodecWic.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace xcap {
 namespace {
+
+// 截图存档用 0.9：肉眼看不出压缩痕迹，体积又比 1.0 小一半
+constexpr int kDefaultJpegQuality = 90;
 
 // RAII：声明在函数最前面，保证比所有 COM 智能指针更晚销毁，
 // 避免"COM 对象还活着就 CoUninitialize"导致访问冲突。
@@ -113,6 +119,32 @@ std::wstring_view ExtensionOf(std::wstring_view path) {
 // 只认截图相关的扩展名：其它扩展名视为用户显式选择，不去覆盖
 bool IsScreenshotExtension(std::wstring_view extensionLower) {
   return extensionLower == L".png" || extensionLower == L".jpg" || extensionLower == L".jpeg";
+}
+
+bool WriteFileBytes(const std::wstring& path, const std::vector<uint8_t>& bytes) {
+  HANDLE handle = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  size_t offset = 0;
+  bool ok = true;
+  while (offset < bytes.size()) {
+    const DWORD chunk =
+        static_cast<DWORD>(std::min<size_t>(bytes.size() - offset, static_cast<size_t>(1) << 20));
+    DWORD written = 0;
+    if (!::WriteFile(handle, bytes.data() + offset, chunk, &written, nullptr) || written == 0) {
+      ok = false;
+      break;
+    }
+    offset += written;
+  }
+  if (ok) {
+    // 落盘后再改名，否则断电时可能换上一个空壳文件
+    ok = ::FlushFileBuffers(handle) != 0;
+  }
+  ::CloseHandle(handle);
+  return ok && offset == bytes.size();
 }
 
 }  // namespace
@@ -264,6 +296,47 @@ Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options) {
   result.path = EnsureExtension(std::wstring(raw), result.format);
   ::CoTaskMemFree(raw);
   return Ok(std::move(result));
+}
+
+Result<void> SaveScreenshot(const CapturedBitmap& bitmap, const std::wstring& targetPath,
+                            SaveFormat format, Config* config,
+                            const std::wstring& configFilePath) {
+  if (!bitmap.IsValid() || targetPath.empty()) {
+    return Err(ErrorCode::SaveFailed);
+  }
+  if (format != SaveFormat::Png && format != SaveFormat::Jpg) {
+    return Err(ErrorCode::SaveFailed);  // 枚举越界直接拒绝，别在磁盘上留半成品
+  }
+
+  // 先编码再落盘：编码失败时磁盘上连临时文件都不会出现
+  const Result<std::vector<uint8_t>> encoded =
+      format == SaveFormat::Jpg ? EncodeJpeg(bitmap, kDefaultJpegQuality) : EncodePng(bitmap);
+  if (encoded.IsErr()) {
+    return Err(ErrorCode::SaveFailed);
+  }
+
+  // 临时文件必须和目标同目录：跨卷移动会退化成"复制+删除"，拿不到原子替换
+  const std::wstring tempPath = targetPath + L".tmp";
+  if (!WriteFileBytes(tempPath, encoded.value())) {
+    ::DeleteFileW(tempPath.c_str());  // 写了一半也是垃圾，用户目录里不能留
+    return Err(ErrorCode::SaveFailed);
+  }
+  if (!::MoveFileExW(tempPath.c_str(), targetPath.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    ::DeleteFileW(tempPath.c_str());
+    return Err(ErrorCode::SaveFailed);
+  }
+
+  if (config != nullptr) {
+    const size_t slash = targetPath.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+      config->lastSaveDir = WideToUtf8(targetPath.substr(0, slash));
+      const std::wstring path = configFilePath.empty() ? DefaultConfigPath() : configFilePath;
+      // 记忆目录失败不回滚保存结果：图已经在用户手里了
+      SaveConfigToFile(path, *config);
+    }
+  }
+  return Ok();
 }
 
 }  // namespace xcap

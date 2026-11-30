@@ -1,6 +1,7 @@
 ﻿#include "output/ImageCodecWic.h"
 
 #include <windows.h>
+#include <oleauto.h>
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -35,6 +36,22 @@ class ComScope {
  private:
   bool initialized_ = false;
 };
+
+// 把编码器写进内存流的字节拷出来（PNG/JPEG 共用）
+bool ReadStreamBytes(IStream* stream, std::vector<uint8_t>* out) {
+  HGLOBAL global = nullptr;
+  if (stream == nullptr || FAILED(::GetHGlobalFromStream(stream, &global)) || global == nullptr) {
+    return false;
+  }
+  const SIZE_T size = ::GlobalSize(global);
+  const void* data = ::GlobalLock(global);
+  if (data == nullptr || size == 0) {
+    return false;
+  }
+  out->assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+  ::GlobalUnlock(global);
+  return true;
+}
 
 }  // namespace
 
@@ -98,19 +115,101 @@ Result<std::vector<uint8_t>> EncodePng(const CapturedBitmap& bitmap) {
 
   std::vector<uint8_t> bytes;
   if (SUCCEEDED(hr)) {
-    HGLOBAL global = nullptr;
-    hr = ::GetHGlobalFromStream(stream.Get(), &global);
-    if (SUCCEEDED(hr) && global != nullptr) {
-      const SIZE_T size = ::GlobalSize(global);
-      const void* data = ::GlobalLock(global);
-      if (data != nullptr && size > 0) {
-        bytes.assign(static_cast<const uint8_t*>(data),
-                     static_cast<const uint8_t*>(data) + size);
-        ::GlobalUnlock(global);
-      }
-    }
+    ReadStreamBytes(stream.Get(), &bytes);
   }
 
+  if (!SUCCEEDED(hr) || bytes.empty()) {
+    return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
+  }
+  return Ok(std::move(bytes));
+}
+
+Result<std::vector<uint8_t>> EncodeJpeg(const CapturedBitmap& bitmap, int quality) {
+  if (!bitmap.IsValid()) {
+    return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
+  }
+  const int clampedQuality = quality < 0 ? 0 : (quality > 100 ? 100 : quality);
+
+  ComScope com;
+  ComPtr<IWICImagingFactory> factory;
+  ::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+  if (!factory) {
+    return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
+  }
+
+  ComPtr<IWICBitmap> wicBitmap;
+  const UINT stride = static_cast<UINT>(bitmap.width) * 4u;
+  const UINT bufferSize = stride * static_cast<UINT>(bitmap.height);
+  HRESULT hr = factory->CreateBitmapFromMemory(
+      static_cast<UINT>(bitmap.width), static_cast<UINT>(bitmap.height), GUID_WICPixelFormat32bppBGRA,
+      stride, bufferSize, const_cast<BYTE*>(reinterpret_cast<const BYTE*>(bitmap.pixels.data())),
+      &wicBitmap);
+  if (FAILED(hr)) {
+    return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
+  }
+
+  // JPEG 编码器只吃 24bppBGR：先转一次，alpha 在这里被丢弃
+  ComPtr<IWICFormatConverter> converter;
+  hr = factory->CreateFormatConverter(&converter);
+  if (SUCCEEDED(hr)) {
+    hr = converter->Initialize(wicBitmap.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone,
+                               nullptr, 0.f, WICBitmapPaletteTypeCustom);
+  }
+  if (FAILED(hr)) {
+    return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
+  }
+
+  ComPtr<IStream> stream;
+  hr = ::CreateStreamOnHGlobal(nullptr, TRUE, &stream);
+  if (FAILED(hr) || !stream) {
+    return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
+  }
+
+  ComPtr<IWICBitmapEncoder> encoder;
+  hr = factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder);
+  if (SUCCEEDED(hr)) {
+    hr = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
+  }
+  ComPtr<IWICBitmapFrameEncode> frame;
+  ComPtr<IPropertyBag2> properties;
+  if (SUCCEEDED(hr)) {
+    hr = encoder->CreateNewFrame(&frame, &properties);
+  }
+  if (SUCCEEDED(hr) && properties) {
+    PROPBAG2 option = {};
+    option.pstrName = const_cast<wchar_t*>(L"ImageQuality");
+    VARIANT value;
+    ::VariantInit(&value);
+    value.vt = VT_R4;
+    value.fltVal = static_cast<float>(clampedQuality) / 100.0f;
+    // 写质量失败不致命：编码器会用自己的默认质量，图还是能存下来
+    properties->Write(1, &option, &value);
+    ::VariantClear(&value);
+  }
+  if (SUCCEEDED(hr)) {
+    hr = frame->Initialize(properties.Get());
+  }
+  if (SUCCEEDED(hr)) {
+    hr = frame->SetSize(static_cast<UINT>(bitmap.width), static_cast<UINT>(bitmap.height));
+  }
+  WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+  if (SUCCEEDED(hr)) {
+    hr = frame->SetPixelFormat(&format);
+  }
+  if (SUCCEEDED(hr)) {
+    hr = frame->WriteSource(converter.Get(), nullptr);
+  }
+  if (SUCCEEDED(hr)) {
+    hr = frame->Commit();
+  }
+  if (SUCCEEDED(hr)) {
+    hr = encoder->Commit();
+  }
+
+  std::vector<uint8_t> bytes;
+  if (SUCCEEDED(hr)) {
+    ReadStreamBytes(stream.Get(), &bytes);
+  }
   if (!SUCCEEDED(hr) || bytes.empty()) {
     return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
   }

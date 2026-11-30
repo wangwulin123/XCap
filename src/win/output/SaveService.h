@@ -8,6 +8,7 @@
 
 #include "ConfigModel.h"
 #include "FileNameGenerator.h"
+#include "IScreenCapture.h"
 #include "result.h"
 
 namespace xcap {
@@ -58,5 +59,13 @@ std::wstring EnsureExtension(const std::wstring& path, SaveFormat format);
 // 弹出系统另存为对话框（PNG/JPEG 两种类型，切换时扩展名联动）；
 // 用户取消返回 ErrorCode::SaveCanceled，不当作失败处理。
 Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options);
+
+// 原子保存（实施计划 T1.8c）：先编码到同目录 .tmp，再 MoveFileEx 覆盖目标，
+// 中途失败（编码/写入/替换）都不留下半张图或 0 字节残留。
+// 成功后把所在目录记入 config->lastSaveDir 并落盘；configFilePath 为空时用默认配置路径。
+// 记忆目录失败不影响"图已经存好"这个事实，因此不向上报错。
+Result<void> SaveScreenshot(const CapturedBitmap& bitmap, const std::wstring& targetPath,
+                            SaveFormat format, Config* config = nullptr,
+                            const std::wstring& configFilePath = std::wstring());
 
 }  // namespace xcap
