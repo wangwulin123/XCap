@@ -205,3 +205,64 @@ TEST(文件名列表_读回目录内文件) {
   EXPECT_TRUE(xcap::ListFileNamesUtf8(dir + L"\\not-exists").empty());
   RemoveDirQuietly(dir);
 }
+
+TEST(扩展名_没有扩展名时追加) {
+  EXPECT_EQ(std::wstring(L"C:\\tmp\\截图_0001.png"),
+            xcap::EnsureExtension(L"C:\\tmp\\截图_0001", SaveFormat::Png));
+  EXPECT_EQ(std::wstring(L"C:\\tmp\\shot.jpg"), xcap::EnsureExtension(L"C:\\tmp\\shot", SaveFormat::Jpg));
+}
+
+TEST(扩展名_切换类型时联动替换) {
+  const std::wstring png = L"截图_0001.png";
+  const std::wstring jpg = L"截图_0001.jpg";
+  // 对话框里把类型从 PNG 切到 JPG（或反过来），名字里的扩展名要跟着变
+  EXPECT_EQ(jpg, xcap::EnsureExtension(png, SaveFormat::Jpg));
+  EXPECT_EQ(png, xcap::EnsureExtension(L"截图_0001.JPG", SaveFormat::Png));
+  EXPECT_EQ(jpg, xcap::EnsureExtension(L"截图_0001.jpeg", SaveFormat::Jpg));
+}
+
+TEST(扩展名_已经匹配时保持原样) {
+  EXPECT_EQ(std::wstring(L"shot.png"), xcap::EnsureExtension(L"shot.png", SaveFormat::Png));
+  EXPECT_EQ(std::wstring(L"shot.PNG"), xcap::EnsureExtension(L"shot.PNG", SaveFormat::Png));
+  EXPECT_EQ(std::wstring(L"shot.jpg"), xcap::EnsureExtension(L"shot.jpg", SaveFormat::Jpg));
+}
+
+TEST(扩展名_用户自定义扩展名不改写) {
+  // 用户显式写了别的扩展名，说明他知道自己想要什么，不去覆盖
+  EXPECT_EQ(std::wstring(L"shot.txt"), xcap::EnsureExtension(L"shot.txt", SaveFormat::Png));
+  EXPECT_EQ(std::wstring(L"shot.tar.gz"), xcap::EnsureExtension(L"shot.tar.gz", SaveFormat::Png));
+}
+
+TEST(扩展名_目录名里的点不算扩展名) {
+  EXPECT_EQ(std::wstring(L"C:\\my.docs\\shot.png"),
+            xcap::EnsureExtension(L"C:\\my.docs\\shot", SaveFormat::Png));
+}
+
+TEST(另存为对话框_注入预置路径时不弹窗) {
+  // 测试里不能真弹模态对话框：注入预置路径后必须直接返回
+  xcap::SaveDialogOptions options;
+  options.format = SaveFormat::Png;
+  options.presetPathForTest = L"C:\\tmp\\shot";
+  const xcap::Result<xcap::SaveDialogResult> result = xcap::ShowSaveDialog(options);
+  ASSERT_TRUE(result.IsOk());
+  EXPECT_EQ(std::wstring(L"C:\\tmp\\shot.png"), result.value().path);
+  EXPECT_TRUE(result.value().format == SaveFormat::Png);
+}
+
+TEST(另存为对话框_类型切换扩展到返回路径) {
+  xcap::SaveDialogOptions options;
+  options.format = SaveFormat::Jpg;
+  options.presetPathForTest = L"C:\\tmp\\shot.png";
+  const xcap::Result<xcap::SaveDialogResult> result = xcap::ShowSaveDialog(options);
+  ASSERT_TRUE(result.IsOk());
+  EXPECT_EQ(std::wstring(L"C:\\tmp\\shot.jpg"), result.value().path);
+  EXPECT_TRUE(result.value().format == SaveFormat::Jpg);
+}
+
+TEST(另存为对话框_用户取消返回取消错误码) {
+  xcap::SaveDialogOptions options;
+  options.simulateCancelForTest = true;
+  const xcap::Result<xcap::SaveDialogResult> result = xcap::ShowSaveDialog(options);
+  EXPECT_TRUE(result.IsErr());
+  EXPECT_TRUE(result.error() == xcap::ErrorCode::SaveCanceled);
+}

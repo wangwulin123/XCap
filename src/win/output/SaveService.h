@@ -8,6 +8,7 @@
 
 #include "ConfigModel.h"
 #include "FileNameGenerator.h"
+#include "result.h"
 
 namespace xcap {
 
@@ -31,5 +32,31 @@ std::string ResolveInitialSaveDirectory(const Config& config);
 
 // 读取目录内文件名（UTF-8，供自增序号扫描）；目录不可读返回空列表
 std::vector<std::string> ListFileNamesUtf8(const std::wstring& directory);
+
+// 另存为对话框（实施计划 T1.8b）
+struct SaveDialogOptions {
+  std::wstring initialDirectory;         // 初始目录
+  std::wstring defaultFileName;          // 预填文件名（不含路径）
+  SaveFormat format = SaveFormat::Png;   // 初始类型：决定过滤器与扩展名
+
+  // 测试注入：非空时不创建任何窗口，直接把它当作用户确认的路径返回
+  std::wstring presetPathForTest;
+  // 测试注入：true 时不创建任何窗口，直接返回"用户取消"
+  bool simulateCancelForTest = false;
+};
+
+struct SaveDialogResult {
+  std::wstring path;
+  SaveFormat format = SaveFormat::Png;
+};
+
+// 让扩展名与所存格式一致（纯函数）：
+// 没有扩展名 → 追加；还是另一截图扩展名（png/jpg/jpeg）→ 替换；
+// 用户自己写的其它扩展名（如 .txt）保持不动，不擅自改写用户输入。
+std::wstring EnsureExtension(const std::wstring& path, SaveFormat format);
+
+// 弹出系统另存为对话框（PNG/JPEG 两种类型，切换时扩展名联动）；
+// 用户取消返回 ErrorCode::SaveCanceled，不当作失败处理。
+Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options);
 
 }  // namespace xcap
