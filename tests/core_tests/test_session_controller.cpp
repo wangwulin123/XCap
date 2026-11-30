@@ -1,0 +1,123 @@
+// 会话状态机：表驱动迁移（实施计划 §4.2）
+#include "TestRunner.h"
+#include "SessionController.h"
+#include "session.h"
+
+using xcap::SessionController;
+using xcap::SessionEvent;
+using xcap::SessionState;
+
+TEST(session_transitions_follow_contract_table) {
+  // §4.2 逐行：唤起 → 悬停 → 按下 → 松开 → 决策 → 长截图 → 滚轮
+  EXPECT_TRUE(xcap::NextState(SessionState::Idle, SessionEvent::Activate) ==
+              SessionState::Overlay);
+  EXPECT_TRUE(xcap::NextState(SessionState::Overlay, SessionEvent::HoverMove) ==
+              SessionState::HoverSelect);
+  EXPECT_TRUE(xcap::NextState(SessionState::HoverSelect, SessionEvent::HoverMove) ==
+              SessionState::HoverSelect);
+  EXPECT_TRUE(xcap::NextState(SessionState::Overlay, SessionEvent::PrimaryDown) ==
+              SessionState::Selecting);
+  EXPECT_TRUE(xcap::NextState(SessionState::HoverSelect, SessionEvent::PrimaryDown) ==
+              SessionState::Selecting);
+  EXPECT_TRUE(xcap::NextState(SessionState::Selecting, SessionEvent::PrimaryUpLarge) ==
+              SessionState::Decision);
+  EXPECT_TRUE(xcap::NextState(SessionState::Selecting, SessionEvent::PrimaryUpTiny) ==
+              SessionState::Overlay);
+  EXPECT_TRUE(xcap::NextState(SessionState::Overlay, SessionEvent::ClickNoDrag) ==
+              SessionState::Decision);
+  EXPECT_TRUE(xcap::NextState(SessionState::HoverSelect, SessionEvent::ClickNoDrag) ==
+              SessionState::Decision);
+  EXPECT_TRUE(xcap::NextState(SessionState::Overlay, SessionEvent::LongShotRequest) ==
+              SessionState::ScrollSelect);
+  EXPECT_TRUE(xcap::NextState(SessionState::ScrollSelect, SessionEvent::ScrollSelectDone) ==
+              SessionState::CapLong);
+  EXPECT_TRUE(xcap::NextState(SessionState::Decision, SessionEvent::DecideLongShot) ==
+              SessionState::CapLong);
+  EXPECT_TRUE(xcap::NextState(SessionState::CapLong, SessionEvent::WheelScroll) ==
+              SessionState::Scrolling);
+  EXPECT_TRUE(xcap::NextState(SessionState::Scrolling, SessionEvent::WheelScroll) ==
+              SessionState::Scrolling);
+  EXPECT_TRUE(xcap::NextState(SessionState::CapLong, SessionEvent::SwitchToNormalShot) ==
+              SessionState::Decision);
+  EXPECT_TRUE(xcap::NextState(SessionState::Scrolling, SessionEvent::SwitchToNormalShot) ==
+              SessionState::Decision);
+}
+
+TEST(session_confirm_and_cancel_end_the_session) {
+  // Enter 在决策/长截图三态都等价「确认」→ 回待机
+  EXPECT_TRUE(xcap::NextState(SessionState::Decision, SessionEvent::ConfirmEnter) ==
+              SessionState::Idle);
+  EXPECT_TRUE(xcap::NextState(SessionState::CapLong, SessionEvent::ConfirmEnter) ==
+              SessionState::Idle);
+  EXPECT_TRUE(xcap::NextState(SessionState::Scrolling, SessionEvent::ConfirmEnter) ==
+              SessionState::Idle);
+
+  // Esc/右键/取消：任意截图态回待机
+  const SessionState active[] = {SessionState::Overlay,  SessionState::HoverSelect,
+                                 SessionState::Selecting, SessionState::Decision,
+                                 SessionState::ScrollSelect, SessionState::CapLong,
+                                 SessionState::Scrolling};
+  for (const SessionState from : active) {
+    EXPECT_TRUE(xcap::NextState(from, SessionEvent::Cancel) == SessionState::Idle);
+  }
+  // 待机下取消是非法事件：保持原态
+  EXPECT_TRUE(xcap::NextState(SessionState::Idle, SessionEvent::Cancel) == SessionState::Idle);
+}
+
+TEST(session_illegal_events_keep_state) {
+  // §4.2 最后一行：Overlay/HoverSelect/Selecting 下 Enter 无效
+  EXPECT_TRUE(xcap::NextState(SessionState::Overlay, SessionEvent::ConfirmEnter) ==
+              SessionState::Overlay);
+  EXPECT_TRUE(xcap::NextState(SessionState::HoverSelect, SessionEvent::ConfirmEnter) ==
+              SessionState::HoverSelect);
+  EXPECT_TRUE(xcap::NextState(SessionState::Selecting, SessionEvent::ConfirmEnter) ==
+              SessionState::Selecting);
+
+  // 其它明显非法组合
+  EXPECT_TRUE(xcap::NextState(SessionState::Idle, SessionEvent::HoverMove) == SessionState::Idle);
+  EXPECT_TRUE(xcap::NextState(SessionState::Idle, SessionEvent::PrimaryDown) ==
+              SessionState::Idle);
+  EXPECT_TRUE(xcap::NextState(SessionState::Decision, SessionEvent::HoverMove) ==
+              SessionState::Decision);
+  EXPECT_TRUE(xcap::NextState(SessionState::Scrolling, SessionEvent::Activate) ==
+              SessionState::Scrolling);
+}
+
+TEST(session_controller_dispatches_and_tracks_state) {
+  SessionController controller;
+  EXPECT_TRUE(controller.state() == SessionState::Idle);
+
+  // 合法事件：返回 true 并改状态
+  EXPECT_TRUE(controller.Dispatch(SessionEvent::Activate));
+  EXPECT_TRUE(controller.state() == SessionState::Overlay);
+
+  // 非法事件：返回 false 且状态不变
+  EXPECT_FALSE(controller.Dispatch(SessionEvent::Activate));
+  EXPECT_TRUE(controller.state() == SessionState::Overlay);
+
+  EXPECT_TRUE(controller.Dispatch(SessionEvent::HoverMove));
+  EXPECT_TRUE(controller.Dispatch(SessionEvent::PrimaryDown));
+  EXPECT_TRUE(controller.Dispatch(SessionEvent::PrimaryUpLarge));
+  EXPECT_TRUE(controller.state() == SessionState::Decision);
+
+  EXPECT_TRUE(controller.Dispatch(SessionEvent::ConfirmEnter));
+  EXPECT_TRUE(controller.state() == SessionState::Idle);
+}
+
+TEST(session_controller_can_use_injected_table) {
+  std::vector<xcap::Transition> table = {
+      xcap::Transition{SessionState::Idle, SessionEvent::Activate, SessionState::Decision}};
+  SessionController controller(table);
+  EXPECT_TRUE(controller.Dispatch(SessionEvent::Activate));
+  EXPECT_TRUE(controller.state() == SessionState::Decision);
+  // 表里没有的事件不会被接受
+  EXPECT_FALSE(controller.Dispatch(SessionEvent::Cancel));
+  EXPECT_TRUE(controller.state() == SessionState::Decision);
+}
+
+TEST(session_event_names_are_stable) {
+  EXPECT_EQ(std::string("Activate"), std::string(xcap::SessionEventName(SessionEvent::Activate)));
+  EXPECT_EQ(std::string("PrimaryDown"),
+            std::string(xcap::SessionEventName(SessionEvent::PrimaryDown)));
+  EXPECT_EQ(std::string("Cancel"), std::string(xcap::SessionEventName(SessionEvent::Cancel)));
+}
