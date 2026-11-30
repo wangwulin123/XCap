@@ -81,12 +81,32 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   // 真实遮罩：每屏一个快照窗；热键唤起、Esc 静默退回托盘
   overlayHost_.Initialize(instance_, &captureRouter_);
   overlayHost_.InitializeFloatBar(L"Ctrl Shift A");
-  overlayHost_.SetOnDismiss([this]() { /* 占位态：回到待机，T1.10 接入状态机 */ });
+  // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
+  overlayHost_.SetOnDismiss([this]() { session_.Dispatch(SessionEvent::Cancel); });
+  overlayHost_.SetOnHoverChanged([this](const Rect& hover) {
+    if (!hover.Empty()) {
+      session_.Dispatch(SessionEvent::HoverMove);
+    }
+  });
+  overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
+    if (message == WM_LBUTTONDOWN) {
+      pointerDown_ = true;
+      session_.Dispatch(SessionEvent::PrimaryDown);
+    } else if (message == WM_LBUTTONUP && pointerDown_) {
+      pointerDown_ = false;
+      // 遮罩内部已判定过阈值：Decided＝有效框选，None＝误触回退
+      const bool large = overlayHost_.dragPhase() == OverlayHost::DragPhase::Decided;
+      session_.Dispatch(large ? SessionEvent::PrimaryUpLarge : SessionEvent::PrimaryUpTiny);
+    }
+  });
   if (hotkey_.Initialize(messageWindow_, 1)) {
     hotkey_.SetOnPressed([this]() {
       if (overlayHost_.IsVisible()) {
         overlayHost_.Hide();
-      } else {
+        session_.Dispatch(SessionEvent::Cancel);
+        return;
+      }
+      if (session_.Dispatch(SessionEvent::Activate)) {
         overlayHost_.Show();
       }
     });
@@ -105,8 +125,7 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     return "pong\n";
   }
   if (command == "state") {
-    // T0.7 阶段只有"待机 / 占位遮罩可见"两种状态，T1.10 接入真实状态机
-    return std::string("state=") + (overlayHost_.IsVisible() ? "Overlay" : "Idle") + "\n";
+    return std::string("state=") + SessionStateName(session_.state()) + "\n";
   }
   if (command == "hover") {
     // 悬停命中结果与上次重算耗时（T1.2c 的 16ms 门禁靠它上报）

@@ -8,6 +8,7 @@
 #include "app/SingleInstance.h"
 #include "app/TestChannel.h"
 #include "capture/CaptureRouter.h"
+#include "SessionController.h"
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
 #include "shell/TrayService.h"
@@ -49,6 +50,9 @@ class AppController {
   HotkeyService hotkey_;
   CaptureRouter captureRouter_;
   OverlayHost overlayHost_;
+  // 会话状态机：遮罩/悬停/框选/决策的迁移都走它，窗口层不再各自维护状态（T1.10）
+  SessionController session_;
+  bool pointerDown_ = false;
   TestChannel testChannel_;
   bool testMode_ = false;
   bool quitRequested_ = false;
