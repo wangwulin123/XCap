@@ -377,25 +377,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     SPDLOG_INFO("设置：已恢复默认并保存");
   });
 
-  // 长截图浮层（T2.4）：预览条 / 引导卡 / 状态提示，每个分层窗一套渲染器
-  if (!previewRenderer_.Initialize()) {
-    SPDLOG_ERROR("初始化预览条渲染器失败");
-  }
-  if (!previewBar_.Create(instance_, &previewRenderer_)) {
-    SPDLOG_ERROR("创建长截图预览条失败");
-  }
-  if (!guideRenderer_.Initialize()) {
-    SPDLOG_ERROR("初始化引导卡渲染器失败");
-  }
-  if (!guideCard_.Create(instance_, &guideRenderer_)) {
-    SPDLOG_ERROR("创建长截图引导卡失败");
-  }
-  if (!pillRenderer_.Initialize()) {
-    SPDLOG_ERROR("初始化状态提示渲染器失败");
-  }
-  if (!statePill_.Create(instance_, &pillRenderer_)) {
-    SPDLOG_ERROR("创建长截图状态提示失败");
-  }
+  // 长截图浮层（T2.4）按需创建：常驻态不占 D2D 设备与 DirectWrite 缓存（T4.1b 内存预算）
   // 上次异常退出的分片残留：启动即清扫（T2.2c / 技术方案 §7.3）
   SweepStaleFrameDirs(std::filesystem::path(TempWorkDir()));
 
@@ -747,6 +729,32 @@ void AppController::HideDecisionBar() { decisionBar_.Hide(); }
 // 长截图（T2.4/T2.6/T2.7）
 // ---------------------------------------------------------------------------
 
+void AppController::EnsureLongShotUi() {
+  if (longShotUiReady_) {
+    return;
+  }
+  longShotUiReady_ = true;
+  // 三个浮层各自一套渲染器（D2D 的 DC 目标不可重入），首次进入长截图时才创建
+  if (!previewRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化预览条渲染器失败");
+  }
+  if (!previewBar_.Create(instance_, &previewRenderer_)) {
+    SPDLOG_ERROR("创建长截图预览条失败");
+  }
+  if (!guideRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化引导卡渲染器失败");
+  }
+  if (!guideCard_.Create(instance_, &guideRenderer_)) {
+    SPDLOG_ERROR("创建长截图引导卡失败");
+  }
+  if (!pillRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化状态提示渲染器失败");
+  }
+  if (!statePill_.Create(instance_, &pillRenderer_)) {
+    SPDLOG_ERROR("创建长截图状态提示失败");
+  }
+}
+
 void AppController::EnterLongShot() {
   if (longShotActive_) {
     return;
@@ -757,6 +765,7 @@ void AppController::EnterLongShot() {
     ShowToast(ToastKind::Info, L"长截图", L"请先框选要采集的区域");
     return;
   }
+  EnsureLongShotUi();
   // 同选区续拼（T2.5b）：切回普通截图再进长截图，帧数与累计高度都保留
   const bool reuseCache = longShotCached_ && stitch_ != nullptr && !stitch_->broken() &&
                           longShotSelection_ == selection;
