@@ -1,4 +1,4 @@
-// E2E 目标窗口：内容完全确定（色带 + 网格 + 行号），支持滚轮滚动并上报偏移（实施计划 T0.8b）
+﻿// E2E 目标窗口：内容完全确定（色带 + 网格 + 行号），支持滚轮滚动并上报偏移（实施计划 T0.8b）
 #pragma once
 
 #include <windows.h>
@@ -12,6 +12,7 @@ class TargetWindow {
     int height = 600;
     int contentHeight = 4000;  // 可滚动内容总高
     COLORREF background = RGB(255, 255, 255);
+    bool solid = false;        // true = 只填充背景色（像素比对用）
   };
 
   TargetWindow() = default;
@@ -45,6 +46,8 @@ class TargetWindow {
   int width_ = 800;
   int height_ = 600;
   COLORREF background_ = RGB(255, 255, 255);
+  bool solid_ = false;
 };
 
 }  // namespace xcap
+

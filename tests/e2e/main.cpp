@@ -14,6 +14,7 @@
 #include "TargetWindow.h"
 #include "capture/CaptureRouter.h"
 #include "capture/MonitorManager.h"
+#include "ui/OverlayHost.h"
 
 namespace {
 
@@ -212,11 +213,79 @@ void ScenarioCapture() {
   }
 }
 
+// 遮罩渲染：选区外压暗（0.54 遮罩）、选区内与桌面快照 1:1 一致
+void ScenarioOverlayDim() {
+  xcap::TargetWindow target;
+  xcap::TargetWindow::Options options;
+  options.width = 480;
+  options.height = 360;
+  options.contentHeight = 360;
+  options.background = RGB(255, 255, 255);
+  options.solid = true;
+  Check(target.Create(::GetModuleHandleW(nullptr), options, L"XCap Overlay Target"), "白色目标窗口创建成功");
+  ::SetWindowPos(target.hwnd(), HWND_TOPMOST, 200, 200, 480, 360, SWP_SHOWWINDOW);
+  PumpFor(350);
+
+  RECT clientRect{};
+  ::GetClientRect(target.hwnd(), &clientRect);
+  POINT origin{0, 0};
+  ::ClientToScreen(target.hwnd(), &origin);
+  const xcap::Rect clientPhysical{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                                  static_cast<int>(clientRect.right - clientRect.left),
+                                  static_cast<int>(clientRect.bottom - clientRect.top)};
+
+  xcap::CaptureRouter router;
+  xcap::OverlayHost host;
+  host.Initialize(::GetModuleHandleW(nullptr), &router);
+  host.SetDimAlpha(0.54f);
+  // 选区取客户区内缩 80px，保证选区内外都有白色可取样
+  const xcap::Rect selection{clientPhysical.x + 80, clientPhysical.y + 80, clientPhysical.w - 160,
+                             clientPhysical.h - 160};
+  host.SetSelection(selection);
+  Check(host.Show(), "遮罩显示成功");
+  PumpFor(250);
+
+  // 抓遮罩之后的屏幕（遮罩窗是普通弹出窗，BitBlt 能抓到）
+  const xcap::Result<xcap::CapturedScreen> shot = router.capture().CaptureScreen(clientPhysical);
+  Check(shot.IsOk(), "抓取遮罩后的屏幕成功");
+  if (shot.IsOk()) {
+    const xcap::CapturedBitmap& bmp = shot.value().bitmap;
+
+    const int insideX = selection.x - clientPhysical.x + selection.w / 2;
+    const int insideY = selection.y - clientPhysical.y + selection.h / 2;
+    const uint32_t inside = bmp.At(insideX, insideY);
+    const int inR = static_cast<int>((inside >> 16) & 0xFF);
+    const int inG = static_cast<int>((inside >> 8) & 0xFF);
+    const int inB = static_cast<int>(inside & 0xFF);
+    std::printf("    选区内取样 RGB(%d,%d,%d)\n", inR, inG, inB);
+    Check(std::abs(inR - 255) <= 2 && std::abs(inG - 255) <= 2 && std::abs(inB - 255) <= 2,
+          "选区内保持桌面快照原色（1:1 未压暗）");
+
+    const int outsideX = 20;
+    const int outsideY = 20;
+    const uint32_t outside = bmp.At(outsideX, outsideY);
+    const int outR = static_cast<int>((outside >> 16) & 0xFF);
+    const int outG = static_cast<int>((outside >> 8) & 0xFF);
+    const int outB = static_cast<int>(outside & 0xFF);
+    // 期望：0.46×255 + 0.54×dim(4,8,16) ≈ (119,122,126)
+    std::printf("    选区外取样 RGB(%d,%d,%d)（期望约 119,122,126）\n", outR, outG, outB);
+    Check(std::abs(outR - 119) <= 4 && std::abs(outG - 122) <= 4 && std::abs(outB - 126) <= 4,
+          "选区外按 0.54 遮罩压暗");
+
+    // 选区内必须比选区外亮得多，证明"挖洞"真实存在
+    Check(inR > outR + 100, "选区内亮度显著高于选区外");
+  }
+
+  host.Hide();
+  host.Destroy();
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
     {L"pixel-diff", ScenarioPixelDiff},
     {L"capture", ScenarioCapture},
+    {L"overlay-dim", ScenarioOverlayDim},
 };
 }  // namespace
 
@@ -251,4 +320,5 @@ int wmain(int argc, wchar_t** argv) {
   std::printf("== 通过 %d / 失败 %d ==\n", g_passed, g_failed);
   return g_failed == 0 ? 0 : 1;
 }
+
 
