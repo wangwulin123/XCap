@@ -26,3 +26,11 @@ TEST(startup_test_mode_never_auto_invokes) {
   context.hotkeyRegistered = true;
   EXPECT_FALSE(ShouldInvokeOverlayOnStartup(context));
 }
+
+// 开机自启（--minimized）必须安静待在托盘，否则每次登录都铺满遮罩
+TEST(startup_minimized_never_auto_invokes) {
+  StartupContext context;
+  context.minimized = true;
+  context.hotkeyRegistered = true;
+  EXPECT_FALSE(ShouldInvokeOverlayOnStartup(context));
+}

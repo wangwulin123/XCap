@@ -36,6 +36,10 @@ const char* ErrorMessage(ErrorCode code) {
       return "注册快捷键失败";
     case ErrorCode::HotkeyInvalid:
       return "快捷键组合不合法";
+    case ErrorCode::AutoStartWriteFailed:
+      return "写入开机自启失败";
+    case ErrorCode::AutoStartReadFailed:
+      return "读取开机自启状态失败";
     case ErrorCode::NotSupported:
       return "当前环境不支持该操作";
     case ErrorCode::Canceled:

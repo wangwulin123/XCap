@@ -12,6 +12,7 @@
 #include "SessionController.h"
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
+#include "shell/AutoStartService.h"
 #include "shell/TrayMenu.h"
 #include "shell/TrayService.h"
 #include "ui/ConflictDialog.h"
@@ -80,6 +81,9 @@ class AppController {
   EventLoop loop_;
   TrayService tray_;
   HotkeyService hotkey_;
+  AutoStartService autoStart_;
+  // 本进程可执行文件路径：写 Run 值、回显自启状态都拿它比对
+  std::wstring executablePath_;
   CaptureRouter captureRouter_;
   OverlayHost overlayHost_;
   // 会话状态机：遮罩/悬停/框选/决策的迁移都走它，窗口层不再各自维护状态（T1.10）

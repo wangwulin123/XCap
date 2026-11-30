@@ -147,6 +147,15 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLine) {
   instance_ = instance != nullptr ? instance : ::GetModuleHandleW(nullptr);
   testMode_ = commandLine.find(L"--test-mode") != std::wstring::npos;
+  // 开机自启用 --minimized 启动：只常驻托盘，不铺遮罩（C-39 的例外）
+  const bool minimizedMode = commandLine.find(L"--minimized") != std::wstring::npos;
+  {
+    wchar_t modulePath[MAX_PATH] = {};
+    const DWORD length = ::GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) {
+      executablePath_ = modulePath;
+    }
+  }
   if (!RegisterWindowClass()) {
     SPDLOG_ERROR("注册消息窗口类失败 error={}", ::GetLastError());
     return false;
@@ -190,6 +199,13 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   }
   hotkeyMods_ = ModifiersOf(savedHotkey);
   hotkeyVk_ = savedHotkey.vk;
+
+  // 开机自启以注册表实际值为准回显：用户可能手工删了/改了 Run 项
+  if (config_.autoStart != autoStart_.IsEnabledFor(executablePath_)) {
+    SPDLOG_INFO("开机自启状态与配置不一致，按注册表实际值回显 配置={} 注册表={}",
+                config_.autoStart ? 1 : 0, autoStart_.IsEnabledFor(executablePath_) ? 1 : 0);
+    config_.autoStart = autoStart_.IsEnabledFor(executablePath_);
+  }
 
   // 悬浮条：左侧键帽提示取当前组合（配置里可能已经不是 Ctrl+Shift+A）
   overlayHost_.InitializeFloatBar(FloatBarHotkeyText(savedHotkey));
@@ -291,8 +307,15 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     SPDLOG_INFO("快捷键试注册成功并已保存 {}", xcap::ToUtf8(text));
     return true;
   });
-  // 开关与分段：改内存配置后立刻落盘（自启的注册表读写在 T3.4）
+  // 开机自启：真实写 HKCU\Run
   settingsWindow_.SetOnAutoStartToggled([this](bool enabled) {
+    const Result<void> applied =
+        enabled ? autoStart_.Enable(executablePath_) : autoStart_.Disable();
+    if (applied.IsErr()) {
+      SPDLOG_WARN("开机自启{}失败 错误码={}", enabled ? "开启" : "关闭",
+                  static_cast<int>(applied.error()));
+      return;
+    }
     config_.autoStart = enabled;
     PersistConfig();
   });
@@ -309,8 +332,14 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     config_.namePrefix = ToUtf8(text);
     PersistConfig();
   });
-  // 恢复默认（原型 P07 页脚按钮）：五项回默认并立即保存；自启的注册表撤销在 T3.4
+  // 恢复默认（原型 P07 页脚按钮）：五项回默认并立即保存；自启项同时从注册表撤销
   settingsWindow_.SetOnResetDefaults([this]() {
+    if (autoStart_.IsEnabledFor(executablePath_)) {
+      const Result<void> removed = autoStart_.Disable();
+      if (removed.IsErr()) {
+        SPDLOG_WARN("恢复默认：撤销开机自启失败 错误码={}", static_cast<int>(removed.error()));
+      }
+    }
     config_ = ResetConfigToDefaults(config_);  // 保留上次保存目录
     hotkeyMods_ = kModControl | kModShift;
     hotkeyVk_ = static_cast<UINT>('A');
@@ -407,7 +436,9 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   StartupContext startup;
   startup.testMode = testMode_;
   startup.hotkeyRegistered = hotkeyRegistered_;
-  if (!hotkeyRegistered_ && !testMode_) {
+  startup.minimized = minimizedMode;
+  // 开机自启被最小化时不要在登录时弹 P08：安静留在托盘，托盘仍可截图
+  if (!hotkeyRegistered_ && !testMode_ && !minimizedMode) {
     SPDLOG_WARN("启动时快捷键被占用：弹出冲突提示");
     const std::vector<MonitorInfo>& monitors = overlayHost_.monitors();
     if (!monitors.empty()) {
@@ -808,7 +839,8 @@ void AppController::PersistConfig() {
 SettingsViewState AppController::MakeSettingsViewState() {
   SettingsViewState state;
   state.hotkey = Utf8ToWide(config_.hotkey);
-  state.autoStart = config_.autoStart;
+  // 开关显示注册表实际值：用户手改/删除 Run 项后界面不会骗人
+  state.autoStart = autoStart_.IsEnabledFor(executablePath_);
   state.format = config_.format;
   state.prefix = Utf8ToWide(config_.namePrefix);
   state.suffix = config_.suffix;

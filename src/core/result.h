@@ -35,6 +35,10 @@ enum class ErrorCode {
   HotkeyRegisterFailed = 51,
   HotkeyInvalid = 52,
 
+  // 开机自启（注册表）
+  AutoStartWriteFailed = 60,
+  AutoStartReadFailed = 61,
+
   // 通用
   NotSupported = 90,
   Canceled = 91,
