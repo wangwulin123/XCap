@@ -199,6 +199,10 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   settingsWindow_.SetOnHotkeyRecorded([](const std::wstring& text) {
     SPDLOG_INFO("录制到新快捷键 {}（保存与试注册待 T3.3 接线）", xcap::ToUtf8(text));
   });
+  // 开关与分段：先改内存配置（落盘在 T3.2e，自启读写注册表在 T3.4）
+  settingsWindow_.SetOnAutoStartToggled([this](bool enabled) { config_.autoStart = enabled; });
+  settingsWindow_.SetOnFormatChanged([this](SaveFormat format) { config_.format = format; });
+  settingsWindow_.SetOnSuffixChanged([this](SuffixMode mode) { config_.suffix = mode; });
 
   // 会话事件全部喂给状态机：退出走 Cancel（迁移到待机时自动释放截图资源）
   overlayHost_.SetOnDismiss([this]() { DismissSession(); });

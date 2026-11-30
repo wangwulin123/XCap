@@ -68,8 +68,7 @@ int TextIndexOf(int section, int row) {
   return 3 + row;
 }
 
-std::vector<std::wstring> SplitKeycaps(const std::wstring& hotkey) {
-  std::vector<std::wstring> parts;
+std::vector<std::wstring> SplitKeycaps(const std::wstring& hotkey) {  std::vector<std::wstring> parts;
   std::wstring current;
   for (wchar_t ch : hotkey) {
     if (ch == L'+') {
@@ -333,9 +332,79 @@ void SettingsWindow::NoteModifierUp(unsigned int vk) {
 }
 
 bool SettingsWindow::PointInHotkeyField(int screenX, int screenY) const {
-  const Rect control = ControlRectForTest(0, 0);
-  return screenX >= control.x && screenX < control.x + control.w && screenY >= control.y &&
-         screenY < control.y + control.h;
+  return HitTest(screenX, screenY).control == Control::Hotkey;
+}
+
+// 分段控件两格的矩形：先按文字实测宽度分配，剩余空间均分（与绘制共用）
+std::array<RectF, 2> SettingsWindow::SegItemRects(const RectF& seg, const wchar_t* first,
+                                                  const wchar_t* second) const {
+  std::array<RectF, 2> items{};
+  const float inner = seg.w - tok::kSegPad * 2.f;
+  float w1 = std::max(26.f, (renderer_ != nullptr ? renderer_->MeasureText(first, tok::kFontSegItem)
+                                                  : 0.f) + tok::kSegItemPadX * 2.f);
+  float w2 = std::max(26.f, (renderer_ != nullptr ? renderer_->MeasureText(second, tok::kFontSegItem)
+                                                  : 0.f) + tok::kSegItemPadX * 2.f);
+  const float wanted = w1 + w2 + tok::kSegGap;
+  if (wanted < inner) {
+    w1 += (inner - wanted) / 2.f;
+    w2 += (inner - wanted) / 2.f;
+  }
+  const float itemH = seg.h - tok::kSegPad * 2.f;
+  items[0] = RectF{seg.x + tok::kSegPad, seg.y + tok::kSegPad, w1, itemH};
+  items[1] = RectF{items[0].x + w1 + tok::kSegGap, items[0].y, w2, itemH};
+  return items;
+}
+
+SettingsWindow::HitResult SettingsWindow::HitTest(int screenX, int screenY) const {
+  HitResult result;
+  if (!visible_) {
+    return result;
+  }
+  const float scale = ScaleOf(monitor_);
+  const int originX = RoundToInt(physicalRect_.x);
+  const int originY = RoundToInt(physicalRect_.y);
+  const float localX = (static_cast<float>(screenX) - static_cast<float>(originX)) / scale;
+  const float localY = (static_cast<float>(screenY) - static_cast<float>(originY)) / scale;
+  const auto insideDip = [localX, localY](const RectF& rect) {
+    return localX >= rect.x && localX < rect.x + rect.w && localY >= rect.y &&
+           localY < rect.y + rect.h;
+  };
+  const auto itemOf = [this](int section, int row) {
+    return layout_.sections[static_cast<size_t>(section)].rows[static_cast<size_t>(row)].control;
+  };
+
+  if (insideDip(layout_.closeButton)) {
+    result.control = Control::Close;
+    return result;
+  }
+  if (insideDip(itemOf(0, 0))) {
+    result.control = Control::Hotkey;
+    return result;
+  }
+  if (insideDip(itemOf(1, 0))) {
+    result.control = Control::Toggle;
+    return result;
+  }
+  if (insideDip(itemOf(1, 1))) {
+    result.control = Control::FormatSeg;
+    const std::array<RectF, 2> items = SegItemRects(itemOf(1, 1), L"PNG", L"JPG");
+    result.sub = localX >= items[1].x ? 1 : 0;
+    return result;
+  }
+  if (insideDip(itemOf(2, 0))) {
+    result.control = Control::PrefixEdit;
+    return result;
+  }
+  if (insideDip(itemOf(2, 1))) {
+    result.control = Control::SuffixSeg;
+    const std::array<RectF, 2> items = SegItemRects(itemOf(2, 1), L"日期", L"数字自增");
+    result.sub = localX >= items[1].x ? 1 : 0;
+    return result;
+  }
+  if (insideDip(layout_.resetButton)) {
+    result.control = Control::Reset;
+  }
+  return result;
 }
 
 void SettingsWindow::Hide() {
@@ -363,6 +432,12 @@ Rect SettingsWindow::ControlRectForTest(int section, int row) const {
     return Rect{};
   }
   const Rect local = DipToPhysical(target.rows[static_cast<size_t>(row)].control, monitor_);
+  return Rect{RoundToInt(physicalRect_.x) + local.x, RoundToInt(physicalRect_.y) + local.y, local.w,
+              local.h};
+}
+
+Rect SettingsWindow::ResetButtonRectForTest() const {
+  const Rect local = DipToPhysical(layout_.resetButton, monitor_);
   return Rect{RoundToInt(physicalRect_.x) + local.x, RoundToInt(physicalRect_.y) + local.y, local.w,
               local.h};
 }
@@ -544,31 +619,20 @@ void SettingsWindow::DrawSeg(const RectF& rect, const wchar_t* first, const wcha
                            tok::kRadiusMd * scale, tok::kPaper2);
   renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
                              tok::kRadiusMd * scale, tok::kLine, 1.f);
-  const float inner = rect.w - tok::kSegPad * 2.f;
-  float w1 = std::max(26.f, renderer_->MeasureText(first, tok::kFontSegItem) +
-                                tok::kSegItemPadX * 2.f);
-  float w2 = std::max(26.f, renderer_->MeasureText(second, tok::kFontSegItem) +
-                                tok::kSegItemPadX * 2.f);
-  const float wanted = w1 + w2 + tok::kSegGap;
-  if (wanted < inner) {
-    w1 += (inner - wanted) / 2.f;
-    w2 += (inner - wanted) / 2.f;
-  }
-  const float itemH = rect.h - tok::kSegPad * 2.f;
-  const float y = rect.y + tok::kSegPad;
-  const float x1 = rect.x + tok::kSegPad;
-  const float x2 = x1 + w1 + tok::kSegGap;
-  if (!secondActive) {
-    renderer_->FillRoundRect(x1 * scale, y * scale, w1 * scale, itemH * scale,
-                             tok::kSegItemRadius * scale, tok::kCard);
-  } else {
-    renderer_->FillRoundRect(x2 * scale, y * scale, w2 * scale, itemH * scale,
-                             tok::kSegItemRadius * scale, tok::kCard);
-  }
-  renderer_->DrawText(first, x1 * scale, y * scale, w1 * scale, itemH * scale,
-                      tok::kFontSegItem * scale, secondActive ? tok::kTxt2 : tok::kTxt, 1);
-  renderer_->DrawText(second, x2 * scale, y * scale, w2 * scale, itemH * scale,
-                      tok::kFontSegItem * scale, secondActive ? tok::kTxt : tok::kTxt2, 1);
+  const std::array<RectF, 2> items = SegItemRects(rect, first, second);
+  // 选中格用白底浮起；未选中格在悬停时文字加深（原型 .seg-i:hover span）
+  const int selected = secondActive ? 1 : 0;
+  renderer_->FillRoundRect(items[selected].x * scale, items[selected].y * scale,
+                           items[selected].w * scale, items[selected].h * scale,
+                           tok::kSegItemRadius * scale, tok::kCard);
+  const tok::Color firstColor =
+      selected == 0 ? tok::kTxt : (hoverSegItem_ == 0 ? tok::kTxt : tok::kTxt2);
+  const tok::Color secondColor =
+      selected == 1 ? tok::kTxt : (hoverSegItem_ == 1 ? tok::kTxt : tok::kTxt2);
+  renderer_->DrawText(first, items[0].x * scale, items[0].y * scale, items[0].w * scale,
+                      items[0].h * scale, tok::kFontSegItem * scale, firstColor, 1);
+  renderer_->DrawText(second, items[1].x * scale, items[1].y * scale, items[1].w * scale,
+                      items[1].h * scale, tok::kFontSegItem * scale, secondColor, 1);
 }
 
 void SettingsWindow::DrawPrefixInput(const RectF& rect, float scale) {
@@ -666,10 +730,15 @@ void SettingsWindow::DrawFooter(const SettingsLayout& layout, float scale) {
   renderer_->DrawText(kFooterNote, layout.note.x * scale, layout.footer.y * scale,
                       layout.note.w * scale, layout.footer.h * scale,
                       tok::kFontSettingsDesc * scale, tok::kTxt3, 0);
-  // 恢复默认：ghost 按钮（无底无框，仅文字）
+  // 恢复默认：ghost 按钮（悬停时铺一层浅灰底，原型 .btn.ghost:hover）
   const RectF& button = layout.resetButton;
+  if (hoverReset_) {
+    renderer_->FillRoundRect(button.x * scale, button.y * scale, button.w * scale, button.h * scale,
+                             tok::kRadiusSm * scale, tok::kPaper2);
+  }
   renderer_->DrawText(kResetLabel, button.x * scale, button.y * scale, button.w * scale,
-                      button.h * scale, tok::kFontBtn * scale, tok::kTxt3, 1);
+                      button.h * scale, tok::kFontBtn * scale,
+                      hoverReset_ ? tok::kTxt : tok::kTxt3, 1);
 }
 
 void SettingsWindow::OnPaint() {
@@ -741,11 +810,16 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
     case WM_MOUSEMOVE: {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
       ::ClientToScreen(hwnd_, &pt);
-      const Rect close = CloseButtonRectForTest();
-      const bool hover = pt.x >= close.x && pt.x < close.x + close.w && pt.y >= close.y &&
-                         pt.y < close.y + close.h;
-      if (hover != closeHover_) {
-        closeHover_ = hover;
+      const HitResult hit = HitTest(pt.x, pt.y);
+      const bool closeHover = hit.control == Control::Close;
+      const int segHover = (hit.control == Control::FormatSeg || hit.control == Control::SuffixSeg)
+                               ? hit.sub
+                               : -1;
+      const bool resetHover = hit.control == Control::Reset;
+      if (closeHover != closeHover_ || segHover != hoverSegItem_ || resetHover != hoverReset_) {
+        closeHover_ = closeHover;
+        hoverSegItem_ = segHover;
+        hoverReset_ = resetHover;
         ::InvalidateRect(hwnd_, nullptr, FALSE);
       }
       return 0;
@@ -754,11 +828,9 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
       if (LOWORD(lParam) == HTCLIENT) {
         POINT pt{};
         ::GetCursorPos(&pt);
-        const Rect close = CloseButtonRectForTest();
-        const bool onClose = pt.x >= close.x && pt.x < close.x + close.w && pt.y >= close.y &&
-                             pt.y < close.y + close.h;
-        const bool onHotkey = PointInHotkeyField(pt.x, pt.y);
-        ::SetCursor(::LoadCursorW(nullptr, (onClose || onHotkey) ? IDC_HAND : IDC_ARROW));
+        const HitResult hit = HitTest(pt.x, pt.y);
+        const bool clickable = hit.control != Control::None && hit.control != Control::PrefixEdit;
+        ::SetCursor(::LoadCursorW(nullptr, clickable ? IDC_HAND : IDC_ARROW));
         return TRUE;
       }
       break;
@@ -766,29 +838,70 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
     case WM_LBUTTONUP: {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
       ::ClientToScreen(hwnd_, &pt);
-      const Rect close = CloseButtonRectForTest();
-      if (pt.x >= close.x && pt.x < close.x + close.w && pt.y >= close.y &&
-          pt.y < close.y + close.h) {
-        Hide();
-        if (onClose_) {
-          onClose_();
+      const HitResult hit = HitTest(pt.x, pt.y);
+      switch (hit.control) {
+        case Control::Close:
+          Hide();
+          if (onClose_) {
+            onClose_();
+          }
+          return 0;
+        case Control::Hotkey:
+          // 点录制框＝开始录制；录制中再点＝取消
+          if (recording_) {
+            CancelRecording();
+          } else {
+            StartRecording();
+          }
+          return 0;
+        case Control::Toggle: {
+          state_.autoStart = !state_.autoStart;
+          SPDLOG_INFO("设置：开机自启切换为 {}", state_.autoStart ? 1 : 0);
+          ::InvalidateRect(hwnd_, nullptr, FALSE);
+          if (onAutoStartToggled_) {
+            onAutoStartToggled_(state_.autoStart);
+          }
+          return 0;
         }
-        return 0;
-      }
-      if (PointInHotkeyField(pt.x, pt.y)) {
-        // 点录制框＝开始录制；录制中再点＝取消
-        if (recording_) {
-          CancelRecording();
-        } else {
-          StartRecording();
+        case Control::FormatSeg: {
+          const SaveFormat format = hit.sub == 1 ? SaveFormat::Jpg : SaveFormat::Png;
+          if (format != state_.format) {
+            state_.format = format;
+            SPDLOG_INFO("设置：保存格式切换为 {}", SaveFormatExtension(format));
+            ::InvalidateRect(hwnd_, nullptr, FALSE);
+            if (onFormatChanged_) {
+              onFormatChanged_(format);
+            }
+          }
+          return 0;
         }
-        return 0;
+        case Control::SuffixSeg: {
+          const SuffixMode mode = hit.sub == 1 ? SuffixMode::Sequence : SuffixMode::Date;
+          if (mode != state_.suffix) {
+            state_.suffix = mode;
+            SPDLOG_INFO("设置：后缀方式切换为 {}", SuffixModeName(mode));
+            ::InvalidateRect(hwnd_, nullptr, FALSE);
+            if (onSuffixChanged_) {
+              onSuffixChanged_(mode);
+            }
+          }
+          return 0;
+        }
+        case Control::Reset:
+          SPDLOG_INFO("设置：点击恢复默认");
+          if (onResetDefaults_) {
+            onResetDefaults_();
+          }
+          return 0;
+        case Control::PrefixEdit:
+        case Control::None:
+        default:
+          // 点到窗口内别处：等于放弃这次录制，但窗口不关
+          if (recording_) {
+            CancelRecording();
+          }
+          return 0;
       }
-      // 点到窗口内别处：等于放弃这次录制，但窗口不关
-      if (recording_) {
-        CancelRecording();
-      }
-      return 0;
     }
     case WM_SYSKEYDOWN:
     case WM_KEYDOWN: {

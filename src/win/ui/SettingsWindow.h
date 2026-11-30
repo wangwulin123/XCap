@@ -101,11 +101,31 @@ class SettingsWindow {
   const SettingsLayout& layout() const { return layout_; }
   Rect CloseButtonRectForTest() const;
   Rect ControlRectForTest(int section, int row) const;
+  Rect ResetButtonRectForTest() const;
 
   void SetOnClose(std::function<void()> callback) { onClose_ = std::move(callback); }
   // 录制成功：把新组合交给上层（落库/试注册在 T3.2e/T3.3 接线）
   void SetOnHotkeyRecorded(std::function<void(const std::wstring&)> callback) {
     onHotkeyRecorded_ = std::move(callback);
+  }
+  // 开关与分段控件：点击即改本窗状态并回调上层（落库在 T3.2e）
+  void SetOnAutoStartToggled(std::function<void(bool)> callback) {
+    onAutoStartToggled_ = std::move(callback);
+  }
+  void SetOnFormatChanged(std::function<void(SaveFormat)> callback) {
+    onFormatChanged_ = std::move(callback);
+  }
+  void SetOnSuffixChanged(std::function<void(SuffixMode)> callback) {
+    onSuffixChanged_ = std::move(callback);
+  }
+  void SetOnResetDefaults(std::function<void()> callback) { onResetDefaults_ = std::move(callback); }
+
+  // 当前显示状态（测试与 E2E 断言用）
+  const SettingsViewState& viewState() const { return state_; }
+  HWND prefixEditForTest() const { return prefixEdit_; }
+  bool prefixInvalid() const { return prefixInvalid_; }
+  void SetOnPrefixCommitted(std::function<void(const std::wstring&)> callback) {
+    onPrefixCommitted_ = std::move(callback);
   }
 
   // 快捷键录制（T3.2b）：点击录制框进入；Esc/点别处取消；主键抬起时校验
@@ -122,6 +142,16 @@ class SettingsWindow {
   // 校验提示行：无 / 缺修饰键（红） / 已录制（绿）
   enum class TipState { None, NoModifier, Recorded };
 
+  // 命中结果：点击与光标共用一份判定；分段控件用 sub 区分左右两格
+  enum class Control { None, Close, Hotkey, Toggle, FormatSeg, SuffixSeg, PrefixEdit, Reset };
+  struct HitResult {
+    Control control = Control::None;
+    int sub = 0;
+  };
+  HitResult HitTest(int screenX, int screenY) const;
+  std::array<RectF, 2> SegItemRects(const RectF& seg, const wchar_t* first,
+                                    const wchar_t* second) const;
+
   void SolveGeometry();
   void ApplyGeometry();
   void SetTipState(TipState state);
@@ -129,6 +159,12 @@ class SettingsWindow {
   void NoteModifierDown(unsigned int vk);
   void NoteModifierUp(unsigned int vk);
   bool PointInHotkeyField(int screenX, int screenY) const;
+  // 前缀输入：原生 EDIT（IME 需要），父窗负责边框与校验提示
+  void CreatePrefixEdit(HINSTANCE instance);
+  void SyncPrefixEditGeometry();
+  void OnPrefixChanged();
+  void CommitPrefixOnBlur();
+  void RebuildExample();
   void Paint();
   void OnPaint();
   void DrawTitle(const SettingsLayout& layout, float scale);
@@ -155,6 +191,17 @@ class SettingsWindow {
   bool closeHover_ = false;
   std::function<void()> onClose_;
   std::function<void(const std::wstring&)> onHotkeyRecorded_;
+  std::function<void(bool)> onAutoStartToggled_;
+  std::function<void(SaveFormat)> onFormatChanged_;
+  std::function<void(SuffixMode)> onSuffixChanged_;
+  std::function<void()> onResetDefaults_;
+  std::function<void(const std::wstring&)> onPrefixCommitted_;
+  HWND prefixEdit_ = nullptr;
+  bool prefixInvalid_ = false;
+  HFONT prefixFont_ = nullptr;
+  // 悬停：分段控件左/右格（0/1，-1 无）与「恢复默认」按钮
+  int hoverSegItem_ = -1;
+  bool hoverReset_ = false;
 
   // 录制态：records 修饰键在录制期间持续累积，主键按下时快照，抬起时定稿
   bool recording_ = false;

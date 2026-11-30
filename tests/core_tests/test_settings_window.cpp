@@ -130,6 +130,69 @@ int CenterY(const xcap::Rect& rect) { return rect.y + rect.h / 2; }
 
 }  // namespace
 
+// 开关与分段控件：点击即改状态并回调（落库见 T3.2e）
+TEST(settings_toggle_and_segments_change_state) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_IGNORE));
+  xcap::SettingsWindow window;
+  ASSERT_TRUE(window.Create(::GetModuleHandleW(nullptr), &renderer));
+  const xcap::MonitorInfo monitor = xcap::EnumerateMonitors().front();
+  window.Show(monitor, SampleState());  // 初始：自启开、JPG、数字自增
+
+  bool autoStartValue = true;
+  bool autoStartFired = false;
+  xcap::SaveFormat formatValue = xcap::SaveFormat::Jpg;
+  bool formatFired = false;
+  xcap::SuffixMode suffixValue = xcap::SuffixMode::Sequence;
+  bool suffixFired = false;
+  window.SetOnAutoStartToggled([&](bool value) {
+    autoStartValue = value;
+    autoStartFired = true;
+  });
+  window.SetOnFormatChanged([&](xcap::SaveFormat value) {
+    formatValue = value;
+    formatFired = true;
+  });
+  window.SetOnSuffixChanged([&](xcap::SuffixMode value) {
+    suffixValue = value;
+    suffixFired = true;
+  });
+
+  // 开关：开 → 关
+  const xcap::Rect toggle = window.ControlRectForTest(1, 0);
+  ClickAt(window, CenterX(toggle), CenterY(toggle));
+  EXPECT_TRUE(autoStartFired);
+  EXPECT_FALSE(autoStartValue);
+  EXPECT_FALSE(window.viewState().autoStart);
+
+  // 保存格式：JPG → PNG（点左半格）
+  const xcap::Rect format = window.ControlRectForTest(1, 1);
+  ClickAt(window, format.x + format.w / 4, CenterY(format));
+  EXPECT_TRUE(formatFired);
+  EXPECT_TRUE(formatValue == xcap::SaveFormat::Png);
+  EXPECT_TRUE(window.viewState().format == xcap::SaveFormat::Png);
+
+  // 后缀：数字自增 → 日期（点左半格）
+  const xcap::Rect suffix = window.ControlRectForTest(2, 1);
+  ClickAt(window, suffix.x + suffix.w / 4, CenterY(suffix));
+  EXPECT_TRUE(suffixFired);
+  EXPECT_TRUE(suffixValue == xcap::SuffixMode::Date);
+  EXPECT_TRUE(window.viewState().suffix == xcap::SuffixMode::Date);
+
+  // 再点右半格切回去（验证不是单向）
+  ClickAt(window, suffix.x + suffix.w * 3 / 4, CenterY(suffix));
+  EXPECT_TRUE(window.viewState().suffix == xcap::SuffixMode::Sequence);
+
+  // 点「恢复默认」按钮：回调触发
+  bool resetFired = false;
+  window.SetOnResetDefaults([&resetFired]() { resetFired = true; });
+  const xcap::Rect reset = window.ResetButtonRectForTest();
+  ClickAt(window, CenterX(reset), CenterY(reset));
+  EXPECT_TRUE(resetFired);
+
+  window.Hide();
+}
+
 // 录制：点框进入录制 → 缺修饰键的单键红框提示且不改原组合
 TEST(settings_hotkey_recording_rejects_single_key) {
   xcap::D2DRenderer renderer;
