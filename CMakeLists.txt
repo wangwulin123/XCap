@@ -49,6 +49,8 @@ add_executable(XCap WIN32 "${XCAP_SRC}/win/app/main.cpp")
 target_link_libraries(XCap PRIVATE xcap_win)
 target_link_libraries(XCap PRIVATE xcap_warnings_win)
 
+include(resources)
+
 # ---------------------------------------------------------------------------
 # 单元测试（ctest）
 # ---------------------------------------------------------------------------
