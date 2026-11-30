@@ -9,6 +9,7 @@
 
 #include "AppProcess.h"
 #include "PipeClient.h"
+#include "PixelDiff.h"
 #include "TargetWindow.h"
 
 namespace {
@@ -83,8 +84,7 @@ struct Scenario {
 };
 
 // 应用冒烟：连续启动/退出 3 次，验证控制通道、退出码与无残留进程
-void ScenarioAppSmoke() {
-  for (int round = 1; round <= 3; ++round) {
+void ScenarioAppSmoke() {  for (int round = 1; round <= 3; ++round) {
     xcap_e2e::AppProcess app;
     Check(app.Launch(g_exePath), "应用启动成功");
     Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
@@ -101,9 +101,36 @@ void ScenarioAppSmoke() {
   }
 }
 
+// 像素比对工具自检：相同图 0 差异、改 1 像素能检出、尺寸不一致能报错、差异图可存档
+void ScenarioPixelDiff() {
+  xcap_e2e::Bitmap left(64, 32, 0xFF204060u);
+  xcap_e2e::Bitmap right = left;
+  xcap_e2e::DiffResult same = xcap_e2e::Compare(left, right);
+  Check(!same.sizeMismatch, "同尺寸不报尺寸不一致");
+  Check(same.identical, "相同位图判定为 0 差异");
+  Check(same.differingPixels == 0, "相同位图差异像素数为 0");
+
+  right.Set(17, 9, 0xFF112233u);
+  xcap_e2e::DiffResult changed = xcap_e2e::Compare(left, right);
+  Check(!changed.identical, "改 1 像素后判定为有差异");
+  Check(changed.differingPixels == 1, "差异像素数恰为 1");
+  Check(changed.firstDiffX == 17 && changed.firstDiffY == 9, "差异坐标定位正确");
+
+  xcap_e2e::Bitmap narrower(32, 32, 0xFF000000u);
+  xcap_e2e::DiffResult mismatch = xcap_e2e::Compare(left, narrower);
+  Check(mismatch.sizeMismatch, "尺寸不一致被识别");
+
+  wchar_t tempPath[MAX_PATH] = {};
+  ::GetTempPathW(MAX_PATH, tempPath);
+  const std::wstring diffPath = std::wstring(tempPath) + L"xcap-e2e-diff.bmp";
+  Check(xcap_e2e::SaveBmp(diffPath, changed.diffImage), "差异图可写入 BMP");
+  ::DeleteFileW(diffPath.c_str());
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
+    {L"pixel-diff", ScenarioPixelDiff},
 };
 
 }  // namespace
