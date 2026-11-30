@@ -13,6 +13,7 @@
 #include "infra/EventLoopWin.h"
 #include "shell/HotkeyService.h"
 #include "shell/TrayService.h"
+#include "ui/ConflictDialog.h"
 #include "ui/DecisionBar.h"
 #include "ui/OverlayHost.h"
 #include "ui/Toast.h"
@@ -74,12 +75,14 @@ class AppController {
   bool pointerDown_ = false;
   // 按下瞬间的命中目标（窗口/桌面/任务栏），用于"单击未拖动即选中"
   Rect hoverBeforeDown_;
-  // 决策条与 Toast 各自一套 D2D 渲染器（分层窗，预乘 alpha）：
-  // D2D 的 DC 渲染目标不可重入，两者共用一套时"Toast 在画"与"决策条刷新"并发就会崩
+  // 决策条、Toast、冲突弹窗各自一套 D2D 渲染器（分层窗，预乘 alpha）：
+  // D2D 的 DC 渲染目标不可重入，共用一套时"Toast 在画"与"决策条刷新"并发就会崩
   D2DRenderer decisionRenderer_;
   D2DRenderer toastRenderer_;
+  D2DRenderer conflictRenderer_;
   DecisionBar decisionBar_;
   Toast toast_;
+  ConflictDialog conflictDialog_;
   Config config_;
   std::wstring configPath_;
   TestChannel testChannel_;

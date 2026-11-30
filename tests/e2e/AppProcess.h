@@ -16,7 +16,8 @@ class AppProcess {
   AppProcess& operator=(const AppProcess&) = delete;
 
   // 启动应用；exePath 为空时使用与 xcap_e2e 同目录的 XCap.exe
-  bool Launch(const std::wstring& exePath = std::wstring());
+  // testMode=false 用于验证"真实启动路径"（启动即进遮罩、快捷键冲突弹窗），此时没有控制通道
+  bool Launch(const std::wstring& exePath = std::wstring(), bool testMode = true);
   bool IsRunning() const;
   // 被测进程 id（用于按进程枚举窗口/Z 序断言）；未启动返回 0
   unsigned long pid() const;

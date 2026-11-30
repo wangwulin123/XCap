@@ -6,9 +6,7 @@ bool ShouldInvokeOverlayOnStartup(const StartupContext& context) {
   if (context.testMode) {
     return false;
   }
-  if (context.configFileExists) {
-    return false;  // 只有首次启动才直接进遮罩
-  }
+  // 双击启动就等于按了一次快捷键：不再区分首次/非首次启动（C-39）
   return context.hotkeyRegistered;
 }
 
