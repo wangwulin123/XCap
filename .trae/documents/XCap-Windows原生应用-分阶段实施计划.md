@@ -1,4 +1,4 @@
-# XCap 1.0 实施计划（Windows 原生 · TDD · 分阶段 · 子代理并行）
+﻿# XCap 1.0 实施计划（Windows 原生 · TDD · 分阶段 · 子代理并行）
 
 > 计划日期：2026-11-30 ｜ 目标：把 `docs/XCap-原型-v2-2026-11-29.html` 描述的产品**真实交付**为可用截图工具
 > 参考输入：`docs/截图工具-PRD-2026-11-29.md`、`docs/XCap-技术方案-2026-11-29.md`、`docs/XCap-原型-v2-2026-11-29.html`（同时是 UX 设计基准）
@@ -148,15 +148,15 @@ c:\github\xcap\
 | C-09 | 计划期 | 技术方案 §13 Inno 安装包 | 本机无 Inno Setup | portable 优先，iss 可选 | 技术方案 §13 | 已同步 2e86030 |
 | C-10 | 计划期 | 原型 P09 页脚"目录固定 图片\Screenshots" | PRD F11 记忆上次目录 | 按 PRD | 不改原型；在登记表说明 | 已一致 |
 | C-11 | T1.1d | 技术方案 §4.1 的"四向 dim + 中央不绘制"在普通截图下会让描边/标签与桌面像素对不齐 | 原型 P01-P04 要求选区 1:1、描边与标签贴合像素 | 普通态用「GDI 冻结快照 + AlphaBlend 压暗挖洞」，描边/标签用 D2D(alpha IGNORE) 画进同一快照；长截图再切真透明 | 技术方案 §4.1（C-06 已覆盖口径） | 已同步 2e86030 |
-| C-12 | T1.3c | D2D 的 `DrawRectangle/DrawRoundedRectangle` 在 DC 渲染目标上不落像素（实测） | 原型所有边框都是 1px 实线；软阴影需要模糊管线 | `StrokeRoundRect` 改为 4 条填充矩形拼环；圆角处与原型有亚像素直角差异 | 技术方案 §4.1 追加一条实现注记 | 待同步（随 T4.1 文档同步） |
+| C-12 | T1.3c | D2D 的 `DrawRectangle/DrawRoundedRectangle` 在 DC 渲染目标上不落像素（实测） | 原型所有边框都是 1px 实线；软阴影需要模糊管线 | `StrokeRoundRect` 改为 4 条填充矩形拼环；圆角处与原型有亚像素直角差异 | 技术方案 §4.1 追加一条实现注记 | 已同步 aa8ba20 |
 | C-13 | T1.3c | 150% DPI 下把 DIP 坐标直接当物理像素画，描边整体偏移约 1/3 屏 | 原型按物理像素绘制 | 遮罩内绘制统一用物理像素，只有交给布局仲裁的尺寸折回 DIP | 无需改文档（C-07 已定口径） | 已一致 |
-| C-14 | T1.2c | 契约表没有"悬停清空"迁移，鼠标移出窗口后仍停在 HoverSelect | §4.2 未列该事件 | 保持现状（无可见差异），T2 长截图前若需要再补 `HoverCleared` 行 | 技术方案 §4.3（后续补行） | 待同步（Phase 2 前处理） |
+| C-14 | T1.2c | 契约表没有"悬停清空"迁移，鼠标移出窗口后仍停在 HoverSelect | §4.2 未列该事件 | 保持现状（无可见差异），T2 长截图前若需要再补 `HoverCleared` 行 | 技术方案 §4.3（后续补行） | 已同步 aa8ba20 |
 | C-15 | T1.10b | Ctrl+S 不产生状态迁移（保存后仍停在决策态） | §4.2 只定义 Enter 结束会话 | 保存保持会话，符合"可继续复制或进长截图" | 无需改文档 | 已一致 |
 | C-16 | T1.5d | 决策条「长截图」键在 Phase 1 只迁移状态，未开始采集 | Phase 2 才交付长截图 | 由 T2.1/T2.4 接线，届时按键直接进 CapLong | 无需改文档 | 已一致 |
-| C-17 | T1.8b | 系统另存为对话框只做了注入点覆盖，未自动化点击真实对话框 | 模态对话框无法在 CI 内驱动 | 真实对话框走查列入 T4 验收清单 | 计划 §6（T4 验收清单） | 待同步（T4 前处理） |
-| C-18 | T1.11c | 三项视觉差异无法用现有原语实现：气泡软阴影、mono 键帽、圆角描边直角化 | 原型 box-shadow 0 8px 20px、键帽 monospace | 接受，已在 test_visual_checklist.cpp 文件头登记理由 | 技术方案 §4.1 追加注记 | 待同步（随 T4.1 文档同步） |
-| C-19 | T1.3b | 组件测试进程需与产品同为 PerMonitorV2，否则 150% 下坐标被虚拟化 | 产品清单即 PMv2 | 在 `tests/core_tests/main.cpp` 启动时声明 | 技术方案 §12 追加注记 | 待同步（随 T4.1 文档同步） |
-| C-20 | T1.5d | 为驱动真实进程闭环，测试通道新增 `activate/drag/key` 命令（仅 `--test-mode`） | 计划 §6.2 允许测试缝 | 命令只在 test-mode 注册，正常使用不监听 IPC | 技术方案 §12 追加注记 | 待同步（随 T4.1 文档同步） |
+| C-17 | T1.8b | 系统另存为对话框只做了注入点覆盖，未自动化点击真实对话框 | 模态对话框无法在 CI 内驱动 | 真实对话框走查列入 T4 验收清单 | 计划 §6（T4 验收清单） | 已同步 aa8ba20 |
+| C-18 | T1.11c | 三项视觉差异无法用现有原语实现：气泡软阴影、mono 键帽、圆角描边直角化 | 原型 box-shadow 0 8px 20px、键帽 monospace | 接受，已在 test_visual_checklist.cpp 文件头登记理由 | 技术方案 §4.1 追加注记 | 已同步 aa8ba20 |
+| C-19 | T1.3b | 组件测试进程需与产品同为 PerMonitorV2，否则 150% 下坐标被虚拟化 | 产品清单即 PMv2 | 在 `tests/core_tests/main.cpp` 启动时声明 | 技术方案 §12 追加注记 | 已同步 aa8ba20 |
+| C-20 | T1.5d | 为驱动真实进程闭环，测试通道新增 `activate/drag/key` 命令（仅 `--test-mode`） | 计划 §6.2 允许测试缝 | 命令只在 test-mode 注册，正常使用不监听 IPC | 技术方案 §12 追加注记 | 已同步 aa8ba20 |
 
 ---
 
@@ -581,7 +581,7 @@ LayoutOutput Solve(const LayoutInput&);   // 严格降级顺序，见原型 L187
 > - `win/ui/Icons.*`：24 网格图标用 PathGeometry + Widen + FillGeometry（绕开 DC 渲染目标不落描边的问题）。
 > - `win/ui/DecisionBar.*`、`win/ui/Toast.*`、`win/output/SaveService.*`：决策条、结果提示、另存为（默认名/目录记忆/原子写）。
 > - 测试缝：`OverlayHost::SetHitTest` 注入命中、`FloatBar/DecisionBar/Toast` 的 `surfaceBitsForTest` 像素回读、测试通道 `activate/drag/key/hover/state` 命令（仅 `--test-mode`）。
-> - 偏差登记：C-11–C-20（详见 §2.1），其中 C-12/C-14/C-17/C-18/C-19/C-20 标记为"待同步"，按 C-14 在 Phase 2 前、其余随 T4.1 一并同步。
+> - 偏差登记：C-11–C-20（详见 §2.1）。Phase 1 收尾时已全部同步完毕（C-01–C-03、C-05–C-09 → `2e86030`；C-11–C-20 → `aa8ba20`），表中不再有"待同步"。
 
 **T1.1 显示器/DPI + 快照遮罩 + 抓屏｜分支 `feat/T1.1-overlay-capture`**
 
