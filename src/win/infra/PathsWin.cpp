@@ -46,6 +46,23 @@ std::wstring TempWorkDir() {
   return base + L"\\XCap";
 }
 
+std::wstring EnsureLogsDirectory() {
+  const std::wstring localAppData = KnownFolder(FOLDERID_LocalAppData);
+  std::wstring base = localAppData;
+  if (base.empty()) {
+    // 已知文件夹查询失败时回退环境变量；再失败就退回漫游目录，总之别让日志把程序拖垮
+    base = EnvironmentPath(L"LOCALAPPDATA");
+    if (base.empty()) {
+      return EnsureDirectoryExists(AppDataXCapDir() + L"\\logs")
+                 ? AppDataXCapDir() + L"\\logs"
+                 : std::wstring();
+    }
+  }
+  const std::wstring dir = base + L"\\XCap\\logs";
+  return EnsureDirectoryExists(dir) ? dir : std::wstring();
+}
+
+
 std::wstring PicturesKnownFolder() { return KnownFolder(FOLDERID_Pictures); }
 
 std::wstring PicturesKnownFolderOrFallback() {
