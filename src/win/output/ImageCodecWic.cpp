@@ -45,7 +45,12 @@ bool ReadStreamBytes(IStream* stream, std::vector<uint8_t>* out) {
   }
   const SIZE_T size = ::GlobalSize(global);
   const void* data = ::GlobalLock(global);
-  if (data == nullptr || size == 0) {
+  if (data == nullptr) {
+    return false;
+  }
+  // GlobalLock 成功后每条退出路径都要解锁：size 为 0 也是正常返回值，不是提前退出
+  if (size == 0) {
+    ::GlobalUnlock(global);
     return false;
   }
   out->assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
