@@ -486,7 +486,8 @@ LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
       if (LOWORD(lParam) == HTCLIENT) {
         POINT cursor{};
         if (::GetCursorPos(&cursor) != 0 &&
-            cardRect_.Contains(Point{cursor.x, cursor.y})) {
+            cardRect_.Contains(Point{cursor.x, cursor.y}) &&
+            (!longMode_ || HitTest(Point{cursor.x, cursor.y}) >= 0)) {
           ::SetCursor(::LoadCursorW(nullptr, IDC_HAND));
           return TRUE;
         }
@@ -494,10 +495,11 @@ LRESULT DecisionBar::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
       break;
     }
     case WM_LBUTTONDOWN: {
-      // 非按钮区按下＝准备拖动决策条（验收问题 8）；按钮区交给 LBUTTONUP 的命中判定
+      // 非按钮区按下＝准备拖动决策条（验收问题 8）；按钮区交给 LBUTTONUP 的命中判定。
+      // 长截图期间条不可拖动，避免误触把决策条挪走
       POINT downPoint{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
       ::ClientToScreen(window, &downPoint);
-      if (HitTest(Point{downPoint.x, downPoint.y}) < 0) {
+      if (!longMode_ && HitTest(Point{downPoint.x, downPoint.y}) < 0) {
         dragging_ = true;
         dragOrigin_ = downPoint;
         dragOriginCard_ = cardRect_;

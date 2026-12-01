@@ -149,8 +149,9 @@ void PreviewBar::Paint(const PreviewImage& image) {
   const uint32_t dpi = DpiOf(monitor_);
   const int w = surfaceWidth_;
   const int h = surfaceHeight_;
-  std::memset(surfaceBits_, 0,
-              static_cast<size_t>(w) * static_cast<size_t>(h) * sizeof(uint32_t));
+  // 分层窗按像素 alpha 参与命中：整面填 alpha=1 的黑，保证四角/留白也能吞掉点击
+  // （alpha=0 的像素会让鼠标穿透到下面，正是"点一下预览，浮层消失"的来源）
+  std::fill_n(surfaceBits_, static_cast<size_t>(w) * static_cast<size_t>(h), 0x01000000u);
 
   const float radiusPx = tok::Scale(tok::kPreviewRadius, dpi);
   const int insetPx = std::max(1, tok::RoundToPx(tok::kPreviewInset, dpi));
@@ -245,9 +246,25 @@ LRESULT CALLBACK PreviewBar::WndProcThunk(HWND window, UINT message, WPARAM wPar
 }
 
 LRESULT PreviewBar::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
-  // 纯展示：不抢焦点、不吃点击（点穿到遮罩，滚轮照常落到滚轮钩子）
-  if (message == WM_NCHITTEST) {
-    return HTTRANSPARENT;
+  // 纯展示：点击既不响应也不穿透——穿透会让下面的遮罩把点击当成框选/移动，
+  // 长截图里出现过"点一下预览，决策条与预览消失"的问题；滚轮仍由全局钩子处理
+  switch (message) {
+    case WM_NCHITTEST:
+      return HTCLIENT;
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+      return 0;
+    default:
+      break;
   }
   return ::DefWindowProcW(hwnd_, message, wParam, lParam);
 }

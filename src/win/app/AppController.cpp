@@ -298,7 +298,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
       }
       // 点过悬浮条后焦点会落到它身上，不抢回遮罩 Esc/Enter 就失灵
       overlayHost_.FocusOverlay();
-      // 抢焦点会把遮罩提到置顶层最前，悬浮条需要重新压回去（长截图期间它也要保持可见）
+      // 抢焦点可能把遮罩提到悬浮条上面；条该显示时重新压回去（长截图/决策态下表本来隐藏）
       overlayHost_.RaiseFloatBar();
     });
   }
@@ -459,6 +459,10 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     }
   });
   overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
+    // 长截图复用决策条：目标矩形区不做任何点击/拖动语义（右键/双击退出由遮罩自己处理）
+    if (overlayHost_.longShot()) {
+      return;
+    }
     // 决策态下遮罩不接收指针事件（验收问题 6）：既不能重新框选，也不能把选区清掉退回悬停
     if (session_.state() == SessionState::Decision) {
       return;
@@ -1010,8 +1014,6 @@ void AppController::UpdateLongShotUi() {
                    decisionBar_.heightDip());
   decisionBar_.SetLongShotFrames(frames);
   decisionBar_.Show(*anchor, overlayHost_.selection(), CurrentSizeText());
-  // 预览/决策条 Show 会把它们置到最顶层，悬浮条要重新压回去（长截图期间必须可见）
-  overlayHost_.RaiseFloatBar();
 }
 
 void AppController::RefreshLongShotPreview() {
@@ -1082,43 +1084,34 @@ void AppController::CaptureLongFrame() {
     return;
   }
   const Rect selection = overlayHost_.selection();
+  // 锚定屏取不到时先别藏浮层：一旦藏了就没有人负责再显示回来
+  const MonitorInfo* anchor = overlayHost_.anchorMonitor();
+  if (anchor == nullptr) {
+    SPDLOG_WARN("长截图：取不到锚定屏，跳过本帧（不隐藏浮层，避免藏了不再显示）");
+    return;
+  }
   const StitchStats stats = stitchWorker_.stats();
   const bool bannerWasVisible = banner_.IsVisible();
   const std::wstring bannerText = banner_.text();
   const BannerKind bannerKind = banner_.kind();
-  // 悬浮条只有压在采集区里才会被拼进长图；不重叠时保持常显，避免逐帧隐藏造成闪烁
-  const FloatBar* floatBar = overlayHost_.floatBar();
-  const bool floatBarOverlaps =
-      floatBar != nullptr && floatBar->IsVisible() &&
-      !floatBar->physicalRect().Intersect(selection).Empty();
   // 浮层若压在采集区里会被一起抓进长图：抓帧瞬间统一藏起来
   previewBar_.Hide();
   banner_.Hide();
   decisionBar_.Hide();
-  if (floatBarOverlaps) {
-    overlayHost_.SetFloatBarHiddenForCapture(true);
-  }
   // 隐藏是异步的：不等 DWM 合成完，BitBlt 抓到的还是上一帧（浮层还在屏幕上）
   ::DwmFlush();
   const Result<CapturedScreen> shot = captureRouter_.capture().CaptureRect(selection);
   // 抓屏一结束就恢复常驻浮层：拼接交给工作线程，界面不能跟着一起等
-  const MonitorInfo* anchor = overlayHost_.anchorMonitor();
-  if (anchor != nullptr) {
-    const PreviewImage image = previewSnapshot_.pixels.empty()
-                                   ? PreviewImage{}
-                                   : PreviewImage{previewSnapshot_.pixels.data(),
-                                                  previewSnapshot_.width, previewSnapshot_.height};
-    previewBar_.Show(*anchor, selection, std::max(0, stats.frameCount - 1), image,
-                     decisionBar_.widthDip(), decisionBar_.heightDip());
-    decisionBar_.SetLongShotFrames(std::max(0, stats.frameCount - 1));
-    decisionBar_.Show(*anchor, selection, CurrentSizeText());
-    if (bannerWasVisible) {
-      banner_.Show(*anchor, selection, bannerText, bannerKind);
-    }
-  }
-  // 抓完恢复悬浮条；放在预览/决策条之后，保证它仍压在浮层最上面
-  if (floatBarOverlaps) {
-    overlayHost_.SetFloatBarHiddenForCapture(false);
+  const PreviewImage image = previewSnapshot_.pixels.empty()
+                                 ? PreviewImage{}
+                                 : PreviewImage{previewSnapshot_.pixels.data(),
+                                                previewSnapshot_.width, previewSnapshot_.height};
+  previewBar_.Show(*anchor, selection, std::max(0, stats.frameCount - 1), image,
+                   decisionBar_.widthDip(), decisionBar_.heightDip());
+  decisionBar_.SetLongShotFrames(std::max(0, stats.frameCount - 1));
+  decisionBar_.Show(*anchor, selection, CurrentSizeText());
+  if (bannerWasVisible) {
+    banner_.Show(*anchor, selection, bannerText, bannerKind);
   }
   if (shot.IsErr()) {
     SPDLOG_WARN("长截图：抓帧失败 错误码={}", static_cast<int>(shot.error()));
@@ -1207,8 +1200,6 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
                    decisionBar_.heightDip());
   decisionBar_.SetLongShotFrames(frames);
   decisionBar_.Show(*anchor, selection, CurrentSizeText());
-  // 同上：浮层刚重新置顶过，悬浮条压回最上层
-  overlayHost_.RaiseFloatBar();
 }
 
 bool AppController::BuildLongShotBitmap(CapturedBitmap* out) {

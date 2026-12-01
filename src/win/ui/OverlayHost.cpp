@@ -152,10 +152,9 @@ void OverlayHost::SyncFloatBar() {
   if (!floatBarReady_ || !visible_ || monitors_.empty()) {
     return;
   }
-  // 抓取态（含悬停到具体窗口）与长截图抓取期间都显示悬浮条；
-  // 拖拽框选（P03）、已有选区的决策态（P04）以及抓帧瞬间让位
-  const bool show =
-      !floatBarCaptureHidden_ && (longShot_ || (selection_.Empty() && dragPhase_ == DragPhase::None));
+  // 唤起后的抓取态都显示悬浮条；拖拽框选（P03）、已有选区的决策态（P04）
+  // 与长截图（复用决策条，观感＝决策态）一律让位
+  const bool show = selection_.Empty() && dragPhase_ == DragPhase::None;
   if (show == floatBarShown_) {
     return;
   }
@@ -165,14 +164,6 @@ void OverlayHost::SyncFloatBar() {
   } else {
     floatBar_.Hide();
   }
-}
-
-void OverlayHost::SetFloatBarHiddenForCapture(bool hidden) {
-  if (floatBarCaptureHidden_ == hidden) {
-    return;
-  }
-  floatBarCaptureHidden_ = hidden;
-  SyncFloatBar();
 }
 
 
@@ -222,6 +213,10 @@ HCURSOR OverlayHost::CursorForPoint(Point physical) const {
   if (!visible_ || selection_.Empty()) {
     return nullptr;
   }
+  // 长截图复用决策态外观但选区别动：不显示可移动/可拉伸光标，回到默认箭头
+  if (longShot_) {
+    return ::LoadCursorW(nullptr, IDC_ARROW);
+  }
   const SelectionZone zone =
       SelectionZoneAt(selection_, physical, ResizeBandPxFor(monitors_, physical));
   switch (zone) {
@@ -265,6 +260,10 @@ void OverlayHost::EndDrag() {
 
 void OverlayHost::HandlePointer(OverlayWindow* window, UINT message, WPARAM /*wParam*/,
                                 Point physical) {
+  // 长截图（复用决策条）期间目标矩形区不可移动/拉伸：指针事件一律不参与选区的编辑
+  if (longShot_) {
+    return;
+  }
   switch (message) {
     case WM_LBUTTONDOWN:
       if (dragPhase_ == DragPhase::Dragging) {
@@ -462,7 +461,6 @@ bool OverlayHost::Show() {
   // 悬浮条不在这里无条件显示：唤起后 AppController 会立刻按光标重算悬停，
   // 由 SyncFloatBar 决定显隐（悬停在窗口上要隐藏，验收问题 9）
   floatBarShown_ = false;
-  floatBarCaptureHidden_ = false;
   if (floatBarReady_) {
     floatBar_.Hide();
   }
@@ -509,8 +507,9 @@ void OverlayHost::FocusOverlay() {
 }
 
 void OverlayHost::RaiseFloatBar() {
-  // 只负责把已经该显示的条重新压到置顶层最前，不参与显隐判定
-  if (floatBarReady_ && visible_ && floatBarShown_ && !floatBarCaptureHidden_) {
+  // 只负责把已经该显示的条重新压到置顶层最前，不参与显隐判定；
+  // 长截图/决策态下表本来就是隐藏的，这里自然 no-op
+  if (floatBarReady_ && visible_ && floatBarShown_) {
     floatBar_.Show(PrimaryOrFirstMonitor());
   }
 }
@@ -573,14 +572,8 @@ void OverlayHost::SetLongShot(bool longShot) {
   for (auto& window : windows_) {
     window->SetHoleRect(hole);
   }
-  // 长截图抓取期间保持顶部悬浮条（只作「截图后进入决策态」的入口标识）；
-  // 退出长截图回到决策态时由 SyncFloatBar 按"已有选区"重新隐藏
-  const bool shownBefore = floatBarShown_;
+  // 长截图复用决策条（观感＝决策态）：悬浮条保持隐藏，与普通决策态一致
   SyncFloatBar();
-  if (longShot_ && shownBefore && floatBarShown_) {
-    // 进长截图前刚抢过焦点，遮罩会压在悬浮条上面；状态没变也要重新压回去
-    RaiseFloatBar();
-  }
   RepaintAll();
 }
 
@@ -602,7 +595,6 @@ void OverlayHost::Hide() {
     floatBar_.Hide();
   }
   floatBarShown_ = false;
-  floatBarCaptureHidden_ = false;
   for (auto& window : windows_) {
     window->Hide();
   }

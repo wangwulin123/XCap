@@ -46,8 +46,7 @@ class OverlayHost {
   // 把键盘焦点抢回遮罩：点过悬浮条/决策条之后，焦点会落到那些分层窗上，
   // 不抢回来 Esc/Enter/Ctrl+S 就全部失灵（真机交互验收发现）
   void FocusOverlay();
-  // 抢焦点/重绘会把遮罩提到置顶层最前，悬浮条会被压在下面：
-  // 需要它可见时（抓取态、长截图抓取期间）重新压回最上层
+  // 抢焦点会把遮罩提到置顶层最前：抓取态下需要悬浮条可见时重新压回最上层
   void RaiseFloatBar();
 
   bool IsVisible() const { return visible_; }
@@ -88,10 +87,9 @@ class OverlayHost {
 
   // 长截图态（T2.4/T2.7）：遮罩对采集区挖洞，露出目标窗口的实时内容，
   // GDI 抓帧才能抓到滚动后的画面；退出时恢复整块遮罩。
+  // 长截图复用决策条（观感＝决策态），悬浮条与普通决策态一样保持隐藏。
   void SetLongShot(bool longShot);
   bool longShot() const { return longShot_; }
-  // 抓帧瞬间把悬浮条也藏起来：它压在采集区里会被 BitBlt 拼进长图；抓完恢复
-  void SetFloatBarHiddenForCapture(bool hidden);
 
   DragPhase dragPhase() const { return dragPhase_; }
   // 决策态边框拉伸中（T1.15）
@@ -121,8 +119,8 @@ class OverlayHost {
   Rect SelectionFromDrag(Point current) const;
   // 非拖拽态的悬停重算（16ms 节流）：命中窗口取窗口矩形，命中桌面/任务栏整屏层取虚拟桌面
   void UpdateHover(Point physical);
-  // 悬浮条可见性统一由这里决定：纯悬停 + 悬停目标是桌面、或长截图抓取期间才显示；
-  // 悬停命中具体窗口（P02）与已有选区（P03/P04）都隐藏（验收问题 9、C-48）
+  // 悬浮条可见性统一由这里决定：无选区且未拖拽（含悬停到具体窗口）就显示；
+  // 拖拽框选（P03）、已有选区（P04）与长截图（复用决策态）都隐藏（验收问题 9、C-48/C-64）
   void SyncFloatBar();
   void EndDrag();
 
@@ -142,8 +140,6 @@ class OverlayHost {
   Rect hover_;
   // 悬浮条当前是否显示：避免每次鼠标移动都 SetWindowPos
   bool floatBarShown_ = false;
-  // 抓帧瞬间临时压制悬浮条（见 SetFloatBarHiddenForCapture）
-  bool floatBarCaptureHidden_ = false;
   // 按下（拖拽/单击）那一刻的悬停目标，供"单击选中"使用
   Rect hoverAtDown_;
   long long lastHitTick_ = 0;
