@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -46,7 +47,7 @@ class AppController {
   // 进入消息循环，退出码 0 表示正常退出
   int Run();
 
-  // 请求退出（可从任意线程调用）
+  // 请求退出：可从任意线程调用（只写原子标记 + PostMessage，窗口已销毁时投递自然失败）
   void Quit();
 
   HWND messageWindow() const { return messageWindow_; }
@@ -174,7 +175,7 @@ class AppController {
   // 当前生效的热键组合（设置窗挂起/恢复用；T3.3 起改为从配置解析）
   UINT hotkeyMods_ = kModControl | kModShift;
   UINT hotkeyVk_ = static_cast<UINT>('A');
-  bool quitRequested_ = false;
+  std::atomic<bool> quitRequested_{false};
 };
 
 }  // namespace xcap
