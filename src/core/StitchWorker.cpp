@@ -20,7 +20,11 @@ bool StitchWorker::Start(std::filesystem::path tempDir, StitchConfig config,
     tempDir_ = std::move(tempDir);
     config_ = config;
     dropped_ = 0;
-    preview_ = StitchPreview{};
+    {
+      std::lock_guard<std::mutex> publishLock(publishMutex_);
+      preview_ = StitchPreview{};
+      publishedStats_ = StatsLocked();
+    }
     UpdatePreviewLocked();
     running_ = true;
   }
@@ -63,7 +67,11 @@ void StitchWorker::Reset() {
     engine_->Reset();
     engine_.reset();
   }
-  preview_ = StitchPreview{};
+  {
+    std::lock_guard<std::mutex> publishLock(publishMutex_);
+    preview_ = StitchPreview{};
+    publishedStats_ = StitchStats{};
+  }
   tempDir_.clear();
   dropped_ = 0;
 }
@@ -98,8 +106,9 @@ void StitchWorker::SetResultCallback(ResultCallback callback) {
 }
 
 StitchStats StitchWorker::stats() const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return StatsLocked();
+  // 只读发布快照：不去抢拼接线程手里的引擎锁，滚动时 UI 每帧取统计不再被单帧匹配卡住
+  std::lock_guard<std::mutex> lock(publishMutex_);
+  return publishedStats_;
 }
 
 int StitchWorker::droppedFrames() const {
@@ -187,6 +196,10 @@ StitchFrameOutcome StitchWorker::ProcessFrame(const Bitmap& frame) {
     outcome.debugMeanAbsDiff = match.meanAbsDiff;
   }
   outcome.stats = StatsLocked();
+  {
+    std::lock_guard<std::mutex> publishLock(publishMutex_);
+    publishedStats_ = outcome.stats;
+  }
   UpdatePreviewLocked();
   return outcome;
 }
@@ -195,7 +208,8 @@ bool StitchWorker::FetchPreview(StitchPreview* out) const {
   if (out == nullptr) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(mutex_);
+  // 同 stats()：只碰发布快照锁
+  std::lock_guard<std::mutex> lock(publishMutex_);
   if (preview_.width <= 0 || preview_.height <= 0 || preview_.pixels.empty()) {
     return false;
   }
@@ -206,6 +220,9 @@ bool StitchWorker::FetchPreview(StitchPreview* out) const {
 }
 
 void StitchWorker::UpdatePreviewLocked() {
+  // 调用方已持有 mutex_（要读 engine_），这里再拿发布锁把新行写进 UI 可见的快照。
+  // 锁顺序全局固定为 mutex_ → publishMutex_，UI 侧只拿 publishMutex_，不会反向嵌套
+  std::lock_guard<std::mutex> publishLock(publishMutex_);
   if (engine_ == nullptr || engine_->buffer() == nullptr) {
     return;
   }

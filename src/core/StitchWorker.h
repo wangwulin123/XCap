@@ -93,6 +93,9 @@ class StitchWorker {
   void UpdatePreviewLocked();
 
   mutable std::mutex mutex_;
+  // 发布快照专用锁：UI 线程每帧都要读统计/预览，不能让它去等拼接线程手里那把引擎锁
+  //（AddFrame 单帧就要 10~25ms，等锁等于整帧卡住 UI）。锁顺序固定为 mutex_ → publishMutex_
+  mutable std::mutex publishMutex_;
   std::condition_variable frameCv_;  // worker 等新帧
   std::condition_variable idleCv_;   // WaitIdle/Materialize 等空闲
   std::deque<Bitmap> queue_;
@@ -104,6 +107,7 @@ class StitchWorker {
   bool busy_ = false;
   int dropped_ = 0;
   StitchPreview preview_;
+  StitchStats publishedStats_;
   ResultCallback callback_;
 };
 
