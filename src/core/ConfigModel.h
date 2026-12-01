@@ -14,6 +14,12 @@ enum class SaveFormat {
   Jpg = 1,
 };
 
+// 快捷键唤起状态：按热键（含启动即进遮罩）后直接进入哪种模式
+enum class HotkeyMode {
+  Capture = 0,   // 普通截图
+  LongShot = 1,  // 长截图（选好区域直接开始拼接）
+};
+
 enum class SuffixMode {
   Date = 0,      // 截图_20260101_120000
   Sequence = 1,  // 截图_0001
@@ -23,6 +29,7 @@ struct Config {
   std::string hotkey = "Ctrl+Shift+A";
   bool autoStart = false;
   SaveFormat format = SaveFormat::Png;
+  HotkeyMode hotkeyMode = HotkeyMode::Capture;
   std::string namePrefix = "截图";
   SuffixMode suffix = SuffixMode::Date;
   std::string lastSaveDir;  // 最近一次成功保存的目录，空表示尚未保存过
@@ -52,7 +59,9 @@ std::string SanitizeNamePrefix(std::string_view prefix);
 
 const char* SaveFormatExtension(SaveFormat format);  // "png" / "jpg"
 bool ParseSaveFormat(std::string_view text, SaveFormat* out);
-bool ParseSuffixMode(std::string_view text, SuffixMode* out);
 const char* SuffixModeName(SuffixMode mode);  // "date" / "seq"
+bool ParseSuffixMode(std::string_view text, SuffixMode* out);
+const char* HotkeyModeName(HotkeyMode mode);  // "capture" / "longshot"
+bool ParseHotkeyMode(std::string_view text, HotkeyMode* out);
 
 }  // namespace xcap

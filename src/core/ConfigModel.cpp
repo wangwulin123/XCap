@@ -43,6 +43,7 @@ std::string ConfigToJson(const Config& config) {
   root.Set("hotkey", JsonValue::MakeString(config.hotkey));
   root.Set("autoStart", JsonValue::MakeBool(config.autoStart));
   root.Set("format", JsonValue::MakeString(SaveFormatExtension(config.format)));
+  root.Set("hotkeyMode", JsonValue::MakeString(HotkeyModeName(config.hotkeyMode)));
   root.Set("namePrefix", JsonValue::MakeString(config.namePrefix));
   root.Set("suffix", JsonValue::MakeString(SuffixModeName(config.suffix)));
   root.Set("lastSaveDir", JsonValue::MakeString(config.lastSaveDir));
@@ -71,6 +72,11 @@ Result<Config> ConfigFromJson(std::string_view json) {
   SaveFormat format = SaveFormat::Png;
   if (ParseSaveFormat(root.Get("format").AsString(), &format)) {
     config.format = format;
+  }
+
+  HotkeyMode hotkeyMode = HotkeyMode::Capture;
+  if (ParseHotkeyMode(root.Get("hotkeyMode").AsString(), &hotkeyMode)) {
+    config.hotkeyMode = hotkeyMode;
   }
 
   SuffixMode suffix = SuffixMode::Date;
@@ -122,6 +128,22 @@ bool ParseSaveFormat(std::string_view text, SaveFormat* out) {
 }
 
 const char* SuffixModeName(SuffixMode mode) { return mode == SuffixMode::Sequence ? "seq" : "date"; }
+
+const char* HotkeyModeName(HotkeyMode mode) {
+  return mode == HotkeyMode::LongShot ? "longshot" : "capture";
+}
+
+bool ParseHotkeyMode(std::string_view text, HotkeyMode* out) {
+  if (text == "capture") {
+    *out = HotkeyMode::Capture;
+    return true;
+  }
+  if (text == "longshot") {
+    *out = HotkeyMode::LongShot;
+    return true;
+  }
+  return false;
+}
 
 bool ParseSuffixMode(std::string_view text, SuffixMode* out) {
   if (text == "date") {

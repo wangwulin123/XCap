@@ -4,6 +4,7 @@
 #include <string>
 
 using xcap::Config;
+using xcap::HotkeyMode;
 using xcap::SaveFormat;
 using xcap::SuffixMode;
 
@@ -12,6 +13,7 @@ TEST(config_defaults_match_product_rules) {
   EXPECT_EQ(std::string("Ctrl+Shift+A"), config.hotkey);
   EXPECT_FALSE(config.autoStart);
   EXPECT_TRUE(config.format == SaveFormat::Png);
+  EXPECT_TRUE(config.hotkeyMode == HotkeyMode::Capture);
   EXPECT_EQ(std::string("截图"), config.namePrefix);
   EXPECT_TRUE(config.suffix == SuffixMode::Date);
   EXPECT_EQ(std::string(""), config.lastSaveDir);
@@ -22,6 +24,7 @@ TEST(config_roundtrip_through_json) {
   config.hotkey = "Alt+Shift+S";
   config.autoStart = true;
   config.format = SaveFormat::Jpg;
+  config.hotkeyMode = HotkeyMode::LongShot;
   config.namePrefix = "工作 截图";
   config.suffix = SuffixMode::Sequence;
   config.lastSaveDir = "D:\\图片\\截图";
@@ -34,6 +37,7 @@ TEST(config_roundtrip_through_json) {
   EXPECT_EQ(config.hotkey, back.hotkey);
   EXPECT_EQ(config.autoStart, back.autoStart);
   EXPECT_TRUE(config.format == back.format);
+  EXPECT_TRUE(config.hotkeyMode == back.hotkeyMode);
   EXPECT_EQ(config.namePrefix, back.namePrefix);
   EXPECT_TRUE(config.suffix == back.suffix);
   EXPECT_EQ(config.lastSaveDir, back.lastSaveDir);
@@ -49,6 +53,16 @@ TEST(config_invalid_suffix_falls_back_to_date) {
   const xcap::Result<Config> parsed = xcap::ConfigFromJson(R"({"suffix":"random"})");
   ASSERT_TRUE(parsed.IsOk());
   EXPECT_TRUE(parsed.value().suffix == SuffixMode::Date);
+}
+
+TEST(config_invalid_hotkey_mode_falls_back_to_capture) {
+  const xcap::Result<Config> parsed = xcap::ConfigFromJson(R"({"hotkeyMode":"video"})");
+  ASSERT_TRUE(parsed.IsOk());
+  EXPECT_TRUE(parsed.value().hotkeyMode == HotkeyMode::Capture);
+  // 缺字段（老配置文件）同样按普通截图处理
+  const xcap::Result<Config> legacy = xcap::ConfigFromJson(R"({"format":"jpg"})");
+  ASSERT_TRUE(legacy.IsOk());
+  EXPECT_TRUE(legacy.value().hotkeyMode == HotkeyMode::Capture);
 }
 
 TEST(config_prefix_longer_than_20_chars_is_truncated) {
@@ -114,6 +128,7 @@ TEST(config_reset_to_defaults_keeps_last_save_dir) {
   current.hotkey = "Ctrl+Alt+S";
   current.autoStart = true;
   current.format = xcap::SaveFormat::Jpg;
+  current.hotkeyMode = xcap::HotkeyMode::LongShot;
   current.namePrefix = "工作截图";
   current.suffix = xcap::SuffixMode::Sequence;
   current.lastSaveDir = "E:\\截图目录";
@@ -122,6 +137,7 @@ TEST(config_reset_to_defaults_keeps_last_save_dir) {
   EXPECT_EQ(std::string("Ctrl+Shift+A"), reset.hotkey);
   EXPECT_FALSE(reset.autoStart);
   EXPECT_TRUE(reset.format == xcap::SaveFormat::Png);
+  EXPECT_TRUE(reset.hotkeyMode == xcap::HotkeyMode::Capture);
   EXPECT_EQ(std::string("截图"), reset.namePrefix);
   EXPECT_TRUE(reset.suffix == xcap::SuffixMode::Date);
   EXPECT_EQ(std::string("E:\\截图目录"), reset.lastSaveDir);
