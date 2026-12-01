@@ -1,0 +1,279 @@
+#include "StitchWorker.h"
+
+#include <utility>
+
+namespace xcap {
+
+StitchWorker::~StitchWorker() { Reset(); }
+
+bool StitchWorker::Start(std::filesystem::path tempDir, StitchConfig config,
+                         const Bitmap& firstFrame) {
+  // 同选区续拼失败等情况下会重复 Start：先把旧线程停干净再换引擎
+  Reset();
+  auto engine = std::make_unique<StitchEngine>(tempDir, config);
+  if (!engine->Start(firstFrame)) {
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    engine_ = std::move(engine);
+    tempDir_ = std::move(tempDir);
+    config_ = config;
+    dropped_ = 0;
+    preview_ = StitchPreview{};
+    UpdatePreviewLocked();
+    running_ = true;
+  }
+  thread_ = std::thread([this]() { Run(); });
+  return true;
+}
+
+bool StitchWorker::Resume() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (engine_ == nullptr) {
+    return false;
+  }
+  if (running_) {
+    return true;
+  }
+  running_ = true;
+  dropped_ = 0;
+  thread_ = std::thread([this]() { Run(); });
+  return true;
+}
+
+void StitchWorker::Pause() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    running_ = false;
+    queue_.clear();
+  }
+  frameCv_.notify_all();
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+  idleCv_.notify_all();
+}
+
+void StitchWorker::Reset() {
+  Pause();
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (engine_ != nullptr) {
+    // 释放分片文件；目录归属由会话层管理
+    engine_->Reset();
+    engine_.reset();
+  }
+  preview_ = StitchPreview{};
+  tempDir_.clear();
+  dropped_ = 0;
+}
+
+bool StitchWorker::hasSession() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return engine_ != nullptr;
+}
+
+bool StitchWorker::running() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return running_;
+}
+
+bool StitchWorker::EnqueueFrame(Bitmap frame) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!running_ || engine_ == nullptr) {
+    return false;
+  }
+  while (queue_.size() >= kMaxQueuedFrames) {
+    queue_.pop_front();
+    ++dropped_;
+  }
+  queue_.push_back(std::move(frame));
+  frameCv_.notify_one();
+  return true;
+}
+
+void StitchWorker::SetResultCallback(ResultCallback callback) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  callback_ = std::move(callback);
+}
+
+StitchStats StitchWorker::stats() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return StatsLocked();
+}
+
+int StitchWorker::droppedFrames() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return dropped_;
+}
+
+void StitchWorker::WaitIdle() {
+  std::unique_lock<std::mutex> lock(mutex_);
+  idleCv_.wait(lock, [this]() { return queue_.empty() && !busy_; });
+}
+
+bool StitchWorker::Materialize(std::vector<uint32_t>* pixels, int* width, int* height) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  idleCv_.wait(lock, [this]() { return queue_.empty() && !busy_; });
+  if (engine_ == nullptr || engine_->buffer() == nullptr) {
+    return false;
+  }
+  const int w = engine_->buffer()->width();
+  const int h = engine_->totalHeight();
+  if (w <= 0 || h <= 0) {
+    return false;
+  }
+  std::vector<uint32_t> image = engine_->buffer()->Materialize();
+  if (image.size() != static_cast<size_t>(w) * static_cast<size_t>(h)) {
+    return false;
+  }
+  if (pixels != nullptr) {
+    *pixels = std::move(image);
+  }
+  if (width != nullptr) {
+    *width = w;
+  }
+  if (height != nullptr) {
+    *height = h;
+  }
+  return true;
+}
+
+void StitchWorker::Run() {
+  for (;;) {
+    Bitmap frame;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      frameCv_.wait(lock, [this]() { return !running_ || !queue_.empty(); });
+      if (!running_) {
+        return;
+      }
+      frame = std::move(queue_.front());
+      queue_.pop_front();
+      busy_ = true;
+    }
+    const StitchFrameOutcome outcome = ProcessFrame(frame);
+    ResultCallback callback;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      // 回调也要在锁外执行：UI 侧可能正在等 Materialize
+      callback = callback_;
+    }
+    if (callback) {
+      // 先交付结果再收尾：WaitIdle 返回时结果一定已经交给 UI
+      callback(outcome);
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      busy_ = false;
+    }
+    idleCv_.notify_all();
+  }
+}
+
+StitchFrameOutcome StitchWorker::ProcessFrame(const Bitmap& frame) {
+  StitchFrameOutcome outcome;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (engine_ == nullptr) {
+    outcome.status = StitchStatus::Broken;
+    return outcome;
+  }
+  outcome.status = engine_->AddFrame(frame);
+  if (outcome.status == StitchStatus::Broken) {
+    const MatchOutcome match =
+        MatchVerticalShift(engine_->previous(), frame, engine_->config().match);
+    outcome.debugOffset = match.offset;
+    outcome.debugScore = match.score;
+    outcome.debugMeanAbsDiff = match.meanAbsDiff;
+  }
+  outcome.stats = StatsLocked();
+  UpdatePreviewLocked();
+  return outcome;
+}
+
+bool StitchWorker::FetchPreview(StitchPreview* out) const {
+  if (out == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (preview_.width <= 0 || preview_.height <= 0 || preview_.pixels.empty()) {
+    return false;
+  }
+  out->width = preview_.width;
+  out->height = preview_.height;
+  out->pixels = preview_.pixels;
+  return true;
+}
+
+void StitchWorker::UpdatePreviewLocked() {
+  if (engine_ == nullptr || engine_->buffer() == nullptr) {
+    return;
+  }
+  FrameBuffer* buffer = engine_->buffer();
+  const int srcW = buffer->width();
+  const int totalH = buffer->totalHeight();
+  if (srcW <= 0 || totalH <= 0) {
+    return;
+  }
+  if (preview_.width <= 0) {
+    preview_.width = std::max(1, srcW / 3);
+  }
+  const double step = static_cast<double>(srcW) / static_cast<double>(preview_.width);
+  const int targetRows = std::max(1, static_cast<int>(std::ceil(totalH / step)));
+  if (targetRows <= preview_.height) {
+    return;
+  }
+  preview_.pixels.resize(static_cast<size_t>(preview_.width) * static_cast<size_t>(targetRows));
+  std::vector<uint32_t> rows;
+  for (int ty = preview_.height; ty < targetRows; ++ty) {
+    const int y0 = std::min(totalH - 1, static_cast<int>(std::floor(ty * step)));
+    const int y1 = std::min(totalH, std::max(y0 + 1, static_cast<int>(std::floor((ty + 1) * step))));
+    if (!buffer->ReadRows(y0, y1 - y0, &rows)) {
+      // 读失败就停在已生成部分，预览少一条也不影响拼接
+      preview_.height = ty;
+      return;
+    }
+    uint32_t* dst = preview_.pixels.data() + static_cast<size_t>(ty) * preview_.width;
+    const int rowCount = y1 - y0;
+    for (int tx = 0; tx < preview_.width; ++tx) {
+      const int x0 = std::min(srcW - 1, static_cast<int>(std::floor(tx * step)));
+      const int x1 = std::min(srcW, std::max(x0 + 1, static_cast<int>(std::floor((tx + 1) * step))));
+      uint32_t r = 0;
+      uint32_t g = 0;
+      uint32_t b = 0;
+      uint32_t count = 0;
+      for (int sy = 0; sy < rowCount; ++sy) {
+        const uint32_t* row = rows.data() + static_cast<size_t>(sy) * srcW;
+        for (int sx = x0; sx < x1; ++sx) {
+          const uint32_t px = row[sx];
+          b += px & 0xFFu;
+          g += (px >> 8) & 0xFFu;
+          r += (px >> 16) & 0xFFu;
+          ++count;
+        }
+      }
+      if (count > 0) {
+        dst[tx] = 0xFF000000u | ((r / count) << 16) | ((g / count) << 8) | (b / count);
+      }
+    }
+  }
+  preview_.height = targetRows;
+}
+
+StitchStats StitchWorker::StatsLocked() const {
+  StitchStats stats;
+  if (engine_ == nullptr) {
+    return stats;
+  }
+  stats.totalHeight = engine_->totalHeight();
+  stats.frameCount = engine_->frameCount();
+  stats.noChangeCount = engine_->noChangeCount();
+  stats.noChangeLimit = engine_->config().noChangeLimit;
+  stats.broken = engine_->broken();
+  if (engine_->buffer() != nullptr) {
+    stats.width = engine_->buffer()->width();
+  }
+  return stats;
+}
+
+}  // namespace xcap

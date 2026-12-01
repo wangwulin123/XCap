@@ -45,6 +45,16 @@ void ScrollDriver::Uninstall() {
   }
 }
 
+bool ScrollDriver::PostWheel(int delta, Point screenPoint) {
+  if (sink_ == nullptr || sinkMessage_ == 0) {
+    return false;
+  }
+  // 屏幕坐标可能为负（主屏左侧/上方的副屏）：按有符号 16 位打包，接收侧同样还原
+  const LPARAM position =
+      MAKELPARAM(static_cast<short>(screenPoint.x), static_cast<short>(screenPoint.y));
+  return ::PostMessageW(sink_, sinkMessage_, static_cast<WPARAM>(delta), position) != FALSE;
+}
+
 bool ScrollDriver::HandleWheel(int delta, Point screenPoint) {
   lastForwardOk_ = false;
   const bool inside = !area_.Empty() && area_.Contains(screenPoint);
@@ -119,8 +129,13 @@ LRESULT CALLBACK ScrollDriver::HookProc(int code, WPARAM wParam, LPARAM lParam) 
       return ::CallNextHookEx(nullptr, code, wParam, lParam);
     }
     const int delta = static_cast<short>(HIWORD(info->mouseData));
-    if (g_driver->HandleWheel(delta, Point{info->pt.x, info->pt.y})) {
-      return 1;  // 拦截：不再传给前台窗口
+    const Point point{info->pt.x, info->pt.y};
+    const bool inside = !g_driver->area_.Empty() && g_driver->area_.Contains(point);
+    // 回调里只投递、立刻返回：真机实测在钩子里同步 SendInput/切前台会让本线程
+    // 卡死在 NtUserSendInput，钩子永不返回、消息循环停摆（2026-12-01 dump 结论）
+    g_driver->PostWheel(delta, point);
+    if (inside) {
+      return 1;  // 拦截：等 UI 线程转发给目标窗口
     }
   }
   return ::CallNextHookEx(nullptr, code, wParam, lParam);

@@ -1,5 +1,6 @@
 // 滚轮驱动（T2.1a/T2.1b）：区内拦截转发、区外放行、安装/卸载
 #include "capture/ScrollDriver.h"
+#include "app/AppMessages.h"
 #include "TestRunner.h"
 
 #include <windows.h>
@@ -8,11 +9,14 @@
 
 namespace {
 
-// 目标窗口：记录收到的 WM_MOUSEWHEEL 次数与增量
+// 目标窗口：记录收到的 WM_MOUSEWHEEL 次数与增量；同时兼做钩子投递的接收窗口
 struct WheelSink {
   HWND hwnd = nullptr;
   int count = 0;
   int delta = 0;
+  int posted = 0;      // 收到 kMsgLongShotWheel 的次数
+  int postedDelta = 0;
+  POINT postedPoint{};
 };
 
 std::vector<WheelSink*> g_sinks;
@@ -23,6 +27,17 @@ LRESULT CALLBACK SinkProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
       if (sink != nullptr && sink->hwnd == hwnd) {
         ++sink->count;
         sink->delta += GET_WHEEL_DELTA_WPARAM(wParam);
+      }
+    }
+    return 0;
+  }
+  if (message == xcap::kMsgLongShotWheel) {
+    for (WheelSink* sink : g_sinks) {
+      if (sink != nullptr && sink->hwnd == hwnd) {
+        ++sink->posted;
+        sink->postedDelta = static_cast<int>(static_cast<INT_PTR>(wParam));
+        sink->postedPoint.x = static_cast<short>(LOWORD(lParam));
+        sink->postedPoint.y = static_cast<short>(HIWORD(lParam));
       }
     }
     return 0;
@@ -102,6 +117,29 @@ TEST(scroll_driver_forwards_wheel_inside_capture_area) {
   EXPECT_EQ(1, sink.count);
 
   ::DestroyWindow(target);
+  g_sinks.clear();
+}
+
+TEST(scroll_driver_posts_wheel_to_sink) {
+  // 钩子回调只投递：验证 delta 与屏幕坐标（含负坐标）能原样交给 UI 线程
+  WheelSink sink;
+  HWND sinkWindow = CreateSinkWindow(&sink);
+  ASSERT_TRUE(sinkWindow != nullptr);
+
+  xcap::ScrollDriver driver;
+  driver.SetWheelSink(sinkWindow, xcap::kMsgLongShotWheel);
+  EXPECT_TRUE(driver.PostWheel(-120, xcap::Point{-1234, 567}));
+  PumpMessages(5);
+  EXPECT_EQ(1, sink.posted);
+  EXPECT_EQ(-120, sink.postedDelta);
+  EXPECT_EQ(-1234, sink.postedPoint.x);
+  EXPECT_EQ(567, sink.postedPoint.y);
+
+  // 没配置接收窗口时投递失败，回调据此按区外放行
+  xcap::ScrollDriver bare;
+  EXPECT_FALSE(bare.PostWheel(120, xcap::Point{0, 0}));
+
+  ::DestroyWindow(sinkWindow);
   g_sinks.clear();
 }
 

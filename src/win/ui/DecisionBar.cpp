@@ -168,7 +168,7 @@ void DecisionBar::MeasureContent(const std::wstring& sizeText) {
   const float textWidth =
       renderer_ != nullptr ? renderer_->MeasureText(sizeText, tok::kFontDecisionMeta) : 60.f;
   const float labelWidth =
-      (longMode_ && renderer_ != nullptr) ? renderer_->MeasureText(L"长截图中", tok::kPillFont) : 0.f;
+      (longMode_ && renderer_ != nullptr) ? renderer_->MeasureText(L"长截图", tok::kPillFont) : 0.f;
   layout_ = SolveDecisionBarLayout(textWidth, labelWidth);
 }
 
@@ -195,6 +195,8 @@ void DecisionBar::Show(const MonitorInfo& anchorMonitor, const Rect& selectionPh
   in.workArea = RectD{static_cast<double>(workDip.x), static_cast<double>(workDip.y),
                       static_cast<double>(workDip.w), static_cast<double>(workDip.h)};
   in.decisionBar = SizeD{static_cast<double>(layout_.width), static_cast<double>(layout_.height)};
+  in.longMode = longMode_;
+  in.frameCount = longShotFrames_;
   const LayoutOutput solved = Solve(in);
   place_ = solved.dbPlace;
 
@@ -285,7 +287,7 @@ void DecisionBar::Paint() {
     renderer_->StrokeRoundRect(0.f, cardTop, cardWidth, cardHeight, radius,
                                tok::kCard.WithAlpha(tok::kGlassBorderAlpha), 1.f);
 
-    // 长截图标识胶囊（原型 .db-label）：蓝底 20% + 圆点 + 「长截图中」
+    // 长截图标识胶囊（原型 .db-label）：蓝底 20% + 圆点 + 「长截图」，圆点常亮不呼吸
     if (layout_.labelWidth > 0.f) {
       const float lx = tok::Scale(layout_.labelX, dpi);
       const float lw = tok::Scale(layout_.labelWidth, dpi);
@@ -301,7 +303,7 @@ void DecisionBar::Paint() {
       const float dotX = lx + tok::Scale(tok::kPillPadX, dpi);
       renderer_->FillRoundRect(dotX, ly + (lh - dot) / 2.f, dot, dot, dot / 2.f, tok::kPillDot);
       const float textX = dotX + dot + tok::Scale(tok::kPillDotGap, dpi);
-      renderer_->DrawText(L"长截图中", textX, ly,
+      renderer_->DrawText(L"长截图", textX, ly,
                           lx + lw - tok::Scale(tok::kPillPadX, dpi) - textX, lh,
                           tok::Scale(tok::kPillFont, dpi), tok::kPillText, 0);
     }

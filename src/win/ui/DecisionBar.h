@@ -70,9 +70,11 @@ class DecisionBar {
   // 摆位并显示：selectionPhysical 为虚拟桌面物理像素选区，sizeText 为「宽 × 高」
   void Show(const MonitorInfo& anchorMonitor, const Rect& selectionPhysical,
             const std::wstring& sizeText);
-  // 长截图变体（T2.4d）：最左「长截图中」标识，首键换成「普通截图」；改完需重新 Show
+  // 长截图变体：最左「长截图」标识，首键换成「普通截图」；改完需重新 Show
   void SetLongMode(bool longMode) { longMode_ = longMode; }
   bool longMode() const { return longMode_; }
+  // 长截图已拼接帧数（不含首帧）：布局据此判断预览图占住上/下哪一侧
+  void SetLongShotFrames(int frames) { longShotFrames_ = frames < 0 ? 0 : frames; }
   void Hide();
   bool IsVisible() const { return visible_; }
   HWND hwnd() const { return hwnd_; }
@@ -125,6 +127,7 @@ class DecisionBar {
   std::wstring sizeText_;
   float scale_ = 1.f;
   bool longMode_ = false;
+  int longShotFrames_ = 0;
   // 卡片在分层窗表面内的纵向偏移（DIP）：气泡在上方时表面向上让出气泡带
   float bandTopDip_ = 0.f;
   int hoverIndex_ = -1;

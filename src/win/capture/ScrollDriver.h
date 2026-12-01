@@ -28,6 +28,15 @@ class ScrollDriver {
   void Uninstall();
   bool installed() const { return hook_ != nullptr; }
 
+  // 钩子回调的唯一出口：把滚轮 Post 给该窗口，回调立刻返回。
+  // 转发（PostMessage/SendInput/切前台）必须由 UI 线程接到消息后再做
+  void SetWheelSink(HWND sink, UINT message) {
+    sink_ = sink;
+    sinkMessage_ = message;
+  }
+  // 只投递、不阻塞：仅允许在钩子回调里调用
+  bool PostWheel(int delta, Point screenPoint);
+
   void SetCaptureArea(const Rect& area) { area_ = area; }
   const Rect& captureArea() const { return area_; }
   void SetTargetWindow(HWND target) { target_ = target; }
@@ -41,7 +50,8 @@ class ScrollDriver {
   bool useInjection() const { return useInjection_; }
   bool lastForwardOk() const { return lastForwardOk_; }
 
-  // 钩子回调与测试共用：返回 true 表示拦截（不再传给目标）
+  // UI 线程与测试共用：区内拦截并转发。绝不能从钩子回调里调用——
+  // SendInput/切前台会让本线程与系统输入路径互等，UI 线程会永久卡死
   bool HandleWheel(int delta, Point screenPoint);
 
   // 默认转发：PostMessage(WM_MOUSEWHEEL)（坐标为屏幕坐标）；失败回退 SendInput
@@ -53,6 +63,9 @@ class ScrollDriver {
   static LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam);
 
   HHOOK hook_ = nullptr;
+  // 钩子回调把滚轮投递到这里（消息窗口），由 UI 线程接管
+  HWND sink_ = nullptr;
+  UINT sinkMessage_ = 0;
   Rect area_;
   HWND target_ = nullptr;
   WheelHandler onWheel_;

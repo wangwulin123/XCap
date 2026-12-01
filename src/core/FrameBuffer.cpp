@@ -64,6 +64,48 @@ bool FrameBuffer::SpillOnce() {
   return true;
 }
 
+bool FrameBuffer::ReadRows(int y0, int rows, std::vector<uint32_t>* out) const {
+  if (out == nullptr || width_ <= 0 || y0 < 0 || rows < 0 || y0 + rows > totalHeight_) {
+    return false;
+  }
+  out->assign(static_cast<size_t>(width_) * static_cast<size_t>(rows), 0u);
+  if (rows == 0) {
+    return true;
+  }
+  const int spilledRows = chunkCount_ * kChunkRows;
+  int srcRow = y0;
+  int remaining = rows;
+  size_t dstOffset = 0;
+  while (remaining > 0) {
+    if (srcRow < spilledRows) {
+      const int chunk = srcRow / kChunkRows;
+      const int inChunkRow = srcRow % kChunkRows;
+      const int take = std::min(remaining, kChunkRows - inChunkRow);
+      std::ifstream file(ChunkPath(chunk), std::ios::binary);
+      if (!file) {
+        return false;
+      }
+      file.seekg(static_cast<std::streamoff>(inChunkRow) * width_ * sizeof(uint32_t));
+      const size_t count = static_cast<size_t>(take) * static_cast<size_t>(width_);
+      file.read(reinterpret_cast<char*>(out->data() + dstOffset),
+                static_cast<std::streamsize>(count * sizeof(uint32_t)));
+      if (!file) {
+        return false;
+      }
+      dstOffset += count;
+      srcRow += take;
+      remaining -= take;
+    } else {
+      const int inMemRow = srcRow - spilledRows;
+      const size_t count = static_cast<size_t>(remaining) * static_cast<size_t>(width_);
+      const auto begin = memory_.begin() + static_cast<std::ptrdiff_t>(inMemRow) * width_;
+      std::copy(begin, begin + static_cast<std::ptrdiff_t>(count), out->data() + dstOffset);
+      remaining = 0;
+    }
+  }
+  return true;
+}
+
 std::filesystem::path FrameBuffer::ChunkPath(int index) const {
   return tempDir_ / (std::string(kChunkPrefix) + std::to_string(index) + kChunkSuffix);
 }
