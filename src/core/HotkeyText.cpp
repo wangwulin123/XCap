@@ -149,8 +149,16 @@ unsigned int VkFromKeyName(const std::wstring& name) {
     const std::wstring digits = lower.substr(1);
     if (std::all_of(digits.begin(), digits.end(),
                     [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
-      const int number = std::stoi(digits);
-      if (number >= 1 && number <= 24) {
+      // 配置是用户可手改的文本：逐位累加并在越过 F24 时立刻判无效，
+      // 不用 std::stoi（超长数字会抛 out_of_range，而 core 层约定不抛异常）
+      int number = 0;
+      for (const wchar_t ch : digits) {
+        number = number * 10 + static_cast<int>(ch - L'0');
+        if (number > 24) {
+          return 0;
+        }
+      }
+      if (number >= 1) {
         return kVkF1 + static_cast<unsigned int>(number) - 1;
       }
     }

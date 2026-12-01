@@ -101,3 +101,10 @@ TEST(hotkey_key_names_cover_common_keys) {
     EXPECT_TRUE(xcap::VkFromKeyName(round) == vk);
   }
 }
+
+// 配置是用户可手改的文本：F 后面跟超长数字不能让 std::stoi 抛 out_of_range 冲出 core 层。
+TEST(hotkey_text_huge_function_key_number_is_rejected) {
+  EXPECT_TRUE(xcap::VkFromKeyName(L"F99999999999999999999") == 0);
+  xcap::HotkeySpec spec;
+  EXPECT_FALSE(xcap::ParseHotkeyText(L"Ctrl+F99999999999999999999", spec));
+}
