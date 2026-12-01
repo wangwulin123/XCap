@@ -72,19 +72,8 @@ void OverlayWindow::Destroy() {
 
 void OverlayWindow::SetSnapshot(CapturedBitmap snapshot) {
   snapshot_ = std::move(snapshot);
-  EnsureBackBuffer(nullptr);
-  // 尺寸变化时重建后备位图
-  if (backWidth_ != snapshot_.width || backHeight_ != snapshot_.height) {
-    if (backDc_ != nullptr) {
-      ::SelectObject(backDc_, backOld_);
-      ::DeleteDC(backDc_);
-      backDc_ = nullptr;
-    }
-    if (backBitmap_ != nullptr) {
-      ::DeleteObject(backBitmap_);
-      backBitmap_ = nullptr;
-    }
-  }
+  // 尺寸变化由 EnsureBackBuffer 自己判断并重建（它已把 backWidth_/backHeight_ 更新成新尺寸），
+  // 这里再判一次尺寸只会得到恒不成立的分支
   EnsureBackBuffer(nullptr);
 }
 
