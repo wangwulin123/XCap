@@ -88,7 +88,12 @@ void D2DRenderer::EndFrame() {
   if (!initialized_ || renderTarget_ == nullptr) {
     return;
   }
-  renderTarget_->EndDraw();
+  // EndDraw 的返回值不能丢：失败时这一帧不会落到 DIB 上，表现出来就是浮层"没画出来"，
+  // 不留日志的话只能靠猜（DC 目标没有设备丢失重建需求，失败即本帧作废）
+  const HRESULT hr = renderTarget_->EndDraw();
+  if (FAILED(hr)) {
+    SPDLOG_ERROR("D2D 结束绘制失败 hr=0x{:08X}，本帧内容可能缺失", static_cast<unsigned>(hr));
+  }
   // 目标是被 GDI 也写过的 DIB：刷新 GDI 批处理，保证随后 BitBlt/GetPixel 读到本次绘制
   ::GdiFlush();
 }
