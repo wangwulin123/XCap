@@ -204,3 +204,27 @@ TEST(ncc_excludes_sticky_header_from_voting) {
   EXPECT_TRUE(result.matched);
   EXPECT_EQ(24, result.offset);
 }
+
+// 周期内容：每 80 行重复一次。滚动整周期后画面与上一帧完全相同，0/80/160 同分；
+// 必须固定选最小位移（否则会凭空多拼一段重复内容）
+TEST(ncc_prefers_smallest_offset_when_scores_tie) {
+  const int width = 64;
+  const int height = 240;
+  auto render = [&](int y0) {
+    xcap::Bitmap bitmap;
+    bitmap.width = width;
+    bitmap.height = height;
+    bitmap.pixels.resize(static_cast<size_t>(width) * height);
+    for (int y = 0; y < height; ++y) {
+      const int v = 40 + ((y0 + y) % 80) * 2;
+      for (int x = 0; x < width; ++x) {
+        bitmap.pixels[static_cast<size_t>(y) * width + x] =
+            (0xFFu << 24) | (static_cast<uint32_t>(v) << 16) | (static_cast<uint32_t>(v) << 8) |
+            static_cast<uint32_t>(v);
+      }
+    }
+    return bitmap;
+  };
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(render(0), render(80));
+  EXPECT_EQ(0, result.offset);
+}

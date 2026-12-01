@@ -263,8 +263,14 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
       }
       coarse.push_back(Candidate{offset, score});
     }
-    std::sort(coarse.begin(), coarse.end(),
-              [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+    std::sort(coarse.begin(), coarse.end(), [](const Candidate& a, const Candidate& b) {
+      // 同分时取更小位移：重复内容（粘性头/等距色块）会在多个位移上同分，
+      // 位移越大丢掉的真实内容越多，必须固定选最小的那个，避免结果随排序抖动
+      if (std::abs(a.score - b.score) < 1e-9) {
+        return a.offset < b.offset;
+      }
+      return a.score > b.score;
+    });
     if (coarse.size() > 3) {
       coarse.resize(3);
     }
@@ -291,8 +297,12 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
       }
       refined.push_back(best);
     }
-    std::sort(refined.begin(), refined.end(),
-              [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+    std::sort(refined.begin(), refined.end(), [](const Candidate& a, const Candidate& b) {
+      if (std::abs(a.score - b.score) < 1e-9) {
+        return a.offset < b.offset;
+      }
+      return a.score > b.score;
+    });
     return refined;
   };
 
@@ -308,7 +318,10 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
       const NccStats stats = NccSampleStats(grayPrev, 0, candidate.offset + sticky, grayNext, 0,
                                             sticky, grayWidth, overlap, config.fineRowStep,
                                             config.fineColumnStep);
-      if (stats.score > verified.candidate.score) {
+      const bool better = stats.score > verified.candidate.score + 1e-9 ||
+                          (std::abs(stats.score - verified.candidate.score) <= 1e-9 &&
+                           (verified.candidate.offset < 0 || candidate.offset < verified.candidate.offset));
+      if (better) {
         verified = Verified{Candidate{candidate.offset, stats.score}, stats.agreeRatio};
       }
       if (stats.score >= config.threshold) {
