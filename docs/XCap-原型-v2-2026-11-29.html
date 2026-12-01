@@ -168,6 +168,52 @@ svg{display:block}
 .screen-caption b{color:var(--txt-3);font-weight:600}
 
 /* ============================================================================
+   P05 长截图 · 交互说明（文字版）
+   原型只能演「选区 → 滚轮 → 预览生长」这一层，屏幕上演不出来的规则写在这里
+   ============================================================================ */
+.lf-notes{
+  display:none;max-width:1200px;margin:26px auto 0;padding:22px 24px 18px;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r-xl);box-shadow:var(--sh-2);
+}
+.lf-notes.show{display:block;animation:dropIn2 var(--d3) var(--ease)}
+.ln-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:7px}
+.ln-head h3{font-size:15px;font-weight:650;letter-spacing:-.01em}
+.ln-head em{font-style:normal;font-family:var(--mono);font-size:10.5px;color:var(--txt-4);letter-spacing:.06em}
+.ln-tag{
+  margin-left:auto;font-size:10.5px;font-weight:600;color:var(--acc-deep);
+  background:var(--acc-soft);border:1px solid var(--acc-line);border-radius:var(--r-full);padding:2px 9px;
+}
+.ln-lead{font-size:12px;color:var(--txt-3);line-height:1.75;margin-bottom:16px;max-width:880px}
+.ln-lead b{color:var(--txt-2)}
+.ln-hl{
+  display:flex;align-items:flex-start;gap:10px;margin:0 0 16px;padding:11px 14px 11px 12px;
+  background:var(--acc-soft);border:1px solid var(--acc-line);border-left:3px solid var(--acc);
+  border-radius:var(--r-sm);font-size:11.5px;line-height:1.75;color:var(--txt-2);
+}
+.ln-hl i{
+  flex:0 0 auto;font-style:normal;font-family:var(--mono);font-size:9.5px;font-weight:600;
+  color:#fff;background:var(--acc);border-radius:4px;padding:2px 6px;margin-top:1px;letter-spacing:.04em;
+}
+.ln-hl b{color:var(--acc-deep);font-weight:650}
+.ln-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ln-card{border:1px solid #EEF1F7;border-radius:var(--r-md);background:#FBFCFE;padding:12px 14px 11px}
+.ln-card h4{font-size:12.5px;font-weight:650;color:var(--txt);display:flex;align-items:center;gap:7px}
+.ln-card h4 i{font-style:normal;font-family:var(--mono);font-size:9.5px;font-weight:600;color:var(--acc);
+  background:var(--acc-soft);border-radius:4px;padding:1px 5px;letter-spacing:.04em}
+.ln-card ul{list-style:none;margin:7px 0 0;padding:0}
+.ln-card li{position:relative;padding-left:11px;font-size:11.5px;line-height:1.75;color:var(--txt-3);margin-bottom:4px}
+.ln-card li:last-child{margin-bottom:0}
+.ln-card li::before{content:"";position:absolute;left:0;top:8px;width:4px;height:4px;border-radius:1px;background:var(--line-3)}
+.ln-card li b{color:var(--txt-2);font-weight:600}
+.ln-card li code{font-family:var(--mono);font-size:10.5px;background:#EDF1F8;border-radius:4px;padding:0 4px;color:var(--txt-2)}
+.ln-foot{
+  margin-top:14px;padding-top:12px;border-top:1px solid #F1F3F8;
+  font-size:11px;color:var(--txt-4);line-height:1.75;
+}
+.ln-foot b{color:var(--txt-3);font-weight:600}
+@media (max-width:1080px){.ln-grid{grid-template-columns:1fr}}
+
+/* ============================================================================
    2. 模拟桌面
    ============================================================================ */
 .desktop{
@@ -404,60 +450,59 @@ svg{display:block}
   animation:breath 1.6s ease-in-out infinite;
 }
 @keyframes breath{0%,100%{opacity:1}50%{opacity:.35}}
+/* 长截图不是"录制中"：模式标识的点常亮，不呼吸（避免被读成采集中进度） */
+.page[data-page="P05"] .db-label::before{animation:none;opacity:.92}
 
 /* ============================================================================
    4. 长截图
    ============================================================================ */
+/* 预览缩略图：真实长截图按当前缩放比 s 整条缩小（宽高由 JS 算出） */
 .lf-preview{
-  position:absolute;left:0;top:0;width:68px;z-index:20;display:none;overflow:hidden;
-  border-radius:var(--r-md);padding:7px;
-  background:rgba(10,15,26,.86);backdrop-filter:blur(16px);
-  border:1px solid rgba(255,255,255,.13);box-shadow:var(--sh-glass);
+  position:absolute;left:0;top:0;width:0;height:0;z-index:20;display:none;
+  border-radius:9px;overflow:hidden;
+  background:rgba(8,12,22,.74);backdrop-filter:blur(16px) saturate(1.2);
+  border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 12px 30px rgba(0,0,0,.46),inset 0 0 0 1px rgba(255,255,255,.05);
+  transition:left .18s var(--ease),top .18s var(--ease),width .18s var(--ease),height .18s var(--ease);
 }
 .lf-preview.show{display:block}
-.lf-preview.inside{border-color:rgba(122,166,255,.55);background:rgba(10,15,26,.94)}
-.lf-head{display:flex;justify-content:space-between;align-items:center;padding:0 1px 6px}
-.lf-head span{font-size:10px;color:rgba(255,255,255,.48);letter-spacing:.04em}
-.lf-head b{font-family:var(--mono);font-size:10px;color:#A9C3FF;font-weight:600;white-space:nowrap}
+.lf-preview.no-anim{transition:none!important}
+.lf-preview[data-place="inside"]{border-color:rgba(122,166,255,.6)}
 .lf-thumb{
-  position:relative;width:100%;border-radius:5px;overflow:hidden;
-  background:linear-gradient(180deg,#FBFCFE,#E7ECF5);
-  transition:height var(--d2) var(--ease);
-  box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);
+  position:relative;width:100%;height:100%;overflow:hidden;
+  background:
+    repeating-linear-gradient(180deg,rgba(148,163,184,.5) 0 1px,transparent 1px 22px),
+    linear-gradient(180deg,#FBFCFE,#E4EAF4);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.07);
 }
-.lf-thumb::before{
-  content:"";position:absolute;inset:0;
-  background:repeating-linear-gradient(180deg,rgba(148,163,184,.55) 0 1px,transparent 1px 16px);
-  opacity:.75;
+/* 真实长截图：按缩放比整条缩小的长图（宽度 = 采集区宽，高度 = 已拼接总高） */
+.lf-strip{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.lf-tile{position:absolute;left:0;overflow:hidden}
+/* 原始选区在长图中的位置：贴长图开头，随缩放比一起变矮 */
+.lf-selbox{
+  position:absolute;left:0;top:0;width:100%;height:33%;border-radius:1px;z-index:2;
+  border:1px solid rgba(90,140,255,.92);background:rgba(122,166,255,.10);
+  box-shadow:0 0 0 1px rgba(3,7,18,.22);
 }
-.lf-thumb::after{
-  content:"";position:absolute;left:0;right:0;bottom:0;height:3px;
-  background:linear-gradient(90deg,#7AA6FF,#2F6BF6);
+/* 采集区顶部横幅：常态引导与异常告警共用一套（不再有居中卡片） */
+.lf-banner{
+  position:absolute;left:0;top:0;transform:translateX(-50%);z-index:22;display:none;
+  align-items:center;gap:8px;height:32px;padding:0 13px;border-radius:10px;
+  max-width:100%;white-space:nowrap;pointer-events:none;
+  background:rgba(9,14,26,.90);backdrop-filter:blur(14px);
+  border:1px solid rgba(122,166,255,.34);
+  color:#D8E4FF;font-size:11.5px;font-weight:550;letter-spacing:.01em;
+  box-shadow:0 8px 22px rgba(0,0,0,.42);
 }
-.lf-guide{
-  position:absolute;left:0;top:0;transform:translate(-50%,-50%);z-index:21;display:none;
-  flex-direction:column;align-items:center;gap:6px;padding:16px 24px 14px;
-  border-radius:var(--r-lg);text-align:center;pointer-events:none;
-  background:rgba(10,15,26,.82);backdrop-filter:blur(14px);
-  border:1px solid rgba(122,166,255,.32);box-shadow:0 18px 44px rgba(0,0,0,.5);
+.lf-banner.show{display:flex;animation:bannerIn .26s var(--ease) both}
+@keyframes bannerIn{
+  from{opacity:0;transform:translateX(-50%) translateY(-5px)}
+  to{opacity:1;transform:translateX(-50%) translateY(0)}
 }
-.lf-guide.show{display:flex;animation:popIn var(--d3) var(--ease-spring)}
-.lf-guide .lg-ico{color:#9DC0FF;margin-bottom:2px}
-.lf-guide b{font-size:13px;font-weight:600;color:#EFF4FF;letter-spacing:.01em}
-.lf-guide span{font-size:11px;color:rgba(226,232,240,.58);line-height:1.5}
-.lf-guide .lg-arrow{margin-top:4px;color:#7AA6FF;animation:nudge 1.5s ease-in-out infinite}
-@keyframes nudge{0%,100%{transform:translateY(-2px);opacity:.5}50%{transform:translateY(2px);opacity:1}}
-.lf-tip{
-  position:absolute;left:0;top:0;transform:translateX(-50%);z-index:21;display:none;
-  align-items:center;gap:7px;height:28px;padding:0 12px;border-radius:var(--r-full);
-  white-space:nowrap;pointer-events:none;
-  background:rgba(10,15,26,.94);border:1px solid rgba(122,166,255,.32);
-  color:#CFE0FF;font-size:11.5px;box-shadow:0 8px 24px rgba(0,0,0,.4);
-}
-.lf-tip.show{display:flex;animation:popIn var(--d2) var(--ease)}
-.lf-tip::before{content:"";width:6px;height:6px;border-radius:50%;background:#7AA6FF;flex:0 0 auto}
-.lf-tip.warn{border-color:rgba(245,158,11,.45);color:#FDE2A8}
-.lf-tip.warn::before{background:#F59E0B}
+.lf-banner svg{flex:0 0 auto;color:#9DC0FF}
+.lf-banner span{overflow:hidden;text-overflow:ellipsis}
+.lf-banner.warn{border-color:rgba(245,158,11,.52);background:rgba(26,17,5,.94);color:#FDE2A8}
+.lf-banner.warn svg{color:#F59E0B}
 
 /* ============================================================================
    5. 托盘菜单（Win11 风格）
@@ -1096,19 +1141,18 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
             <div class="outline" id="ol-P05"></div>
             <div class="sizeTip" id="tip-P05"></div>
           </div>
-          <div class="lf-preview show" id="lfPreview">
-            <div class="lf-head"><span>预览</span><b id="lfFrames">0 屏</b></div>
-            <div class="lf-thumb" id="lfThumb" style="height:36px"></div>
+          <div class="lf-banner show" id="lfBanner">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="7.4" y="2.4" width="9.2" height="15.2" rx="4.6"/><path d="M12 6.2v4.4"/><path d="M10.3 8.9 12 10.6l1.7-1.7"/></svg>
+            <span id="lfBannerTxt">滚动鼠标滚轮开始长截图</span>
           </div>
-          <div class="lf-guide show" id="lfGuide">
-            <svg class="lg-ico" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="7" y="2.6" width="10" height="15" rx="4.4"/><path d="M12 6.6v4.6"/><path d="M10.1 9.5 12 11.4l1.9-1.9"/><path d="M9 21.2h6"/></svg>
-            <b>滚动鼠标滚轮，向下拼接长图</b>
-            <span>内容会实时追加到预览，无需按住任何按键</span>
-            <svg class="lg-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          <div class="lf-preview show" id="lfPreview" data-place="right">
+            <div class="lf-thumb" id="lfThumb">
+              <div class="lf-strip" id="lfStrip"></div>
+              <i class="lf-selbox" id="lfSelBox"></i>
+            </div>
           </div>
-          <div class="lf-tip" id="lfState">已到内容末尾，可直接保存或复制</div>
           <div class="decisionbar" id="decisionbar5">
-            <span class="db-label">长截图中</span>
+            <span class="db-label">长截图</span>
             <span class="db-meta" id="dbSize5">726 × 3200</span>
             <span class="db-div"></span>
             <button class="db-btn" data-act="to-normal">
@@ -1380,6 +1424,109 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
       <span>所有尺寸均为 100% 缩放下的逻辑像素</span>
     </div>
 
+    <!-- ============ P05 长截图 · 交互说明（文字版，补原型演不出的细节） ============ -->
+    <div class="lf-notes" id="lfNotes">
+      <div class="ln-head">
+        <h3>长截图 · 交互说明（文字版）</h3>
+        <em>SCROLL CAPTURE SPEC</em>
+        <span class="ln-tag">仅在 P05 展示</span>
+      </div>
+      <div class="ln-lead">
+        原型能演的是<b>「框选 → 滚轮 → 预览变长 → 保存」</b>这条主链；下面这些是屏幕上没法演、但实现与验收必须逐条过的部分。<b>凡是与上方模拟屏冲突的，以本说明为准。</b>
+      </div>
+
+      <div class="ln-hl">
+        <i>硬要求</i>
+        <span><b>预览图必须是真实拼接图的等比缩小版。</b>与最终保存的图片同源——同一份拼接位图、同一次重采样，只是按缩放比 s 整体缩小；不得用占位色块、灰条、网格或"示意长图"近似。判断标准很简单：预览里看不到的接缝，成图里也不许有；预览里有的内容，成图里必须原样存在。</span>
+      </div>
+
+      <div class="ln-grid">
+        <div class="ln-card">
+          <h4><i>01</i>进入与退出</h4>
+          <ul>
+            <li>两个入口：托盘 / 悬浮条「长截图」＝重新框选；决策条第 1 键＝<b>沿用当前选区</b>，选区与已拼接内容都不重置。</li>
+            <li>进入即出横幅，贴采集区<b>内部顶部居中</b>，滚动第一帧收起，本次会话不再出现（切模式再回来也不重放）。</li>
+            <li>退出只有 <b>保存 / 复制 / Esc</b> 三条路径（右键＝Esc），退出即销毁缓存，再进从头开始。</li>
+            <li>键盘全程可用：<code>Esc</code> 取消、<code>Enter</code> 复制、<code>Ctrl+S</code> 保存，焦点不因滚动而丢失。</li>
+          </ul>
+        </div>
+
+        <div class="ln-card">
+          <h4><i>02</i>滚轮与抓帧<span style="font-size:10.5px;color:var(--txt-4);font-weight:400">原型演不出</span></h4>
+          <ul>
+            <li>滚轮<b>不作用在遮罩上</b>：事件转发给采集区背后那个窗口，画面由应用自己滚动，工具旁路抓帧。</li>
+            <li>采集区内滚动有效；采集区外滚动被吞掉，轻提示「请在采集区内滚动」，不打断当前拼接。</li>
+            <li>抓帧走<b>滚动停止去抖</b>（60~80ms 稳定后再抓一帧），只取采集区矩形，避免抓到滚动中途的糊帧。</li>
+            <li>决策条、预览图、横幅都在独立置顶窗口里，<b>永远不进成图</b>。</li>
+          </ul>
+        </div>
+
+        <div class="ln-card">
+          <h4><i>03</i>拼接与对齐</h4>
+          <ul>
+            <li>相邻帧靠<b>重叠区特征对齐</b>后裁掉重复再向下追加，不是简单首尾相接。</li>
+            <li>置信度不足 → 丢弃该帧并提示「滚动过快，上一屏未拼接成功」，已成功部分保留、可继续滚。</li>
+            <li>粘性头部 / 固定侧栏被识别为<b>不动区域</b>，重复出现即裁掉，不会一屏一个头。</li>
+            <li>懒加载帧高度不足时先等补帧再拼，超时则按现有内容结束，不报错。</li>
+          </ul>
+        </div>
+
+        <div class="ln-card">
+          <h4><i>04</i>预览图定位与生长</h4>
+          <ul>
+            <li>框里是<b>真实拼接图</b>的等比缩小版：每滚一帧必须真的长出新画面（像素级），不能只按帧数把占位条拉长。</li>
+            <li>整条长图从原始像素<b>一次性</b>降采样到当前缩放比 s，不逐帧先缩再拼——逐帧缩放会让接缝处产生半像素错位与糊边。</li>
+            <li>五档按序判定：右 → 左 → 上 → 下 → 全屏内嵌；右 / 左需同时满足「横放得下 1/3 宽」与「竖有 60px」。</li>
+            <li>左 / 右档与采集区<b>腰部垂直居中</b>，对称生长；撞到工作区边缘（安全距 4px）后<b>锁高、只等比收窄宽度</b>，宽下限 24px。</li>
+            <li>上 / 下档与采集区<b>右边缘对齐</b>；下方档间隔 <b>4px</b>（此时决策条已被强制翻到上方，无需再给它留空）。</li>
+            <li>蓝框＝原始选区在长图中的位置，高＝采集区高 × 缩放比，始终贴长图开头，越拼越长它越矮。</li>
+          </ul>
+        </div>
+
+        <div class="ln-card">
+          <h4><i>05</i>结束与异常</h4>
+          <ul>
+            <li>连续 3 帧无变化 → 「已到内容末尾」，<b>只提示不锁滚动</b>；继续滚出新内容则提示消失、计数清零、接着拼。</li>
+            <li>三种异常共用同一条横幅（转琥珀色）：无法滚动 / 滚动过快 / 已到末尾，3 秒自动收起。</li>
+            <li>全程不出现「采集中」「拼接中 · 已采集 N 屏」——进度由预览图本身体现，进度文案只会被读成卡死。</li>
+            <li>高度 &gt; 15000px 只提示「图片较大，继续拼接可能变慢」，不阻断、不降采样、不自动分段。</li>
+          </ul>
+        </div>
+
+        <div class="ln-card">
+          <h4><i>06</i>会话缓存与模式互切</h4>
+          <ul>
+            <li>「普通截图 ↔ 长截图」互切保留选区、帧数、累计高度与预览状态，切回来接着滚。</li>
+            <li>保存 / 复制作用于<b>当前拼接结果</b>；未滚动时等于原选区那一张，不提示「没内容」也不报错。</li>
+            <li>选区一旦改动，原缓存立即作废，回到 0 屏重新开始。</li>
+          </ul>
+        </div>
+
+        <div class="ln-card">
+          <h4><i>07</i>多屏 · DPI · 任务栏<span style="font-size:10.5px;color:var(--txt-4);font-weight:400">原型演不出</span></h4>
+          <ul>
+            <li>预览与决策条锚定「与选区交集面积最大」那块屏的<b>工作区</b>，跨屏选区也不越界、不骑缝。</li>
+            <li>间距一律 <code>round(4/8 × dpi/96)</code>；拖到另一块屏触发 DPI 变化后重算，浮层不漂移。</li>
+            <li>可用高度扣掉任务栏（含四边停靠与自动隐藏）——预览顶到的是<b>工作区边缘</b>，不是物理屏边缘。</li>
+          </ul>
+        </div>
+
+        <div class="ln-card">
+          <h4><i>08</i>明确不做</h4>
+          <ul>
+            <li>不做横向长截图、不做自动滚：<b>必须用户自己滚</b>，工具不替他决定滚多少。</li>
+            <li>不做拼接后编辑、不做分段预览 / 缩略图导航条、不显示「第 N 屏」计数。</li>
+            <li>不做呼吸点、进度条、录制态红点之类的「正在采集」暗示。</li>
+            <li>决策条不加第五个按钮，长截图不引入独立底栏。</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="ln-foot">
+        <b>原型可演 / 不可演的分界</b>：模拟屏里能做的是「选区、滚轮、预览几何、决策条翻面、横幅文案」；滚轮转发、帧对齐、去抖、粘性头部处理、多屏与 DPI 都是系统层行为，只能在真机验收（见右侧走查脚本第 9~11 步）。
+      </div>
+    </div>
+
     <!-- ============ P11 设计规范（不在模拟屏内） ============ -->
     <div class="spec" id="specSheet">
       <div class="spec-sec">
@@ -1448,8 +1595,8 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
           <thead><tr><th style="width:120px">令牌</th><th style="width:150px">值</th><th>用途</th></tr></thead>
           <tbody>
             <tr><td><b>space-1/2/3/4</b></td><td><code>4 / 8 / 12 / 16</code></td><td>图标与文字 8 · 条内边距 5–6 · 区块间距 16–20</td></tr>
-            <tr><td><b>radius</b></td><td><code>6 / 8 / 10 / 12 / 16 / 999</code></td><td>键帽 5–6 · 按钮/行 8 · 预览条 10 · 浮层/菜单 12 · 窗口 16 · 徽标胶囊 999</td></tr>
-            <tr><td><b>shadow-glass</b></td><td><code>0 12 32 rgba(0,0,0,.45) + 内高光</code></td><td>所有深色浮层（悬浮条/决策条/预览条/Toast），内高光 1px rgba(255,255,255,.07)</td></tr>
+            <tr><td><b>radius</b></td><td><code>6 / 8 / 10 / 12 / 16 / 999</code></td><td>键帽 5–6 · 按钮/行 8 · 长截图预览 9 · 浮层/菜单 12 · 窗口 16 · 徽标胶囊 999</td></tr>
+            <tr><td><b>shadow-glass</b></td><td><code>0 12 32 rgba(0,0,0,.45) + 内高光</code></td><td>所有深色浮层（悬浮条/决策条/预览图/Toast），内高光 1px rgba(255,255,255,.07)</td></tr>
             <tr><td><b>shadow-win</b></td><td><code>0 28 72 rgba(4,8,20,.30)</code></td><td>设置 / 另存为 / 对话框，只用这一层，不叠加</td></tr>
             <tr><td><b>shadow-1</b></td><td><code>0 1 2 rgba(16,20,32,.05)</code></td><td>卡片与分组的静息态，几乎不可见但去掉后发"平"</td></tr>
           </tbody>
@@ -1465,14 +1612,15 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
             <tr><td><b>顶部悬浮条</b></td><td>高 40 · 顶部 16</td><td>12 / 图标 17</td><td>水平居中；左侧热键提示 10.5 mono 40% 白；按钮 30 高、内边距 12、间距 7</td></tr>
             <tr><td><b>决策条</b></td><td>高 44</td><td>12 / 图标 18</td><td>尺寸 12 mono + 分隔线 1×20；图标键 34×34；主键 38 宽实心蓝</td></tr>
             <tr><td><b>尺寸标签</b></td><td>高 24 · 上移 6</td><td>6</td><td>选区左上角贴边；整屏选中时移入内部，左移 76 避开桌面图标</td></tr>
-            <tr><td><b>长截图预览条</b></td><td>宽 68 · 间隔 8</td><td>10 / 内缩 7</td><td>顶部与采集区对齐；高度随帧数增长（每帧 +16，上限＝采集区高）；底部 3px 蓝色进度</td></tr>
+            <tr><td><b>长截图预览</b></td><td>宽 = 采集区 × 1/3 起</td><td>9 / 内缩 1</td><td>真实长截图的等比缩小版（内含「原始位置」蓝框）；高度随拼接增长，撞到桌面上下边 4px 后锁高、宽度等比收窄</td></tr>
+            <tr><td><b>采集区横幅</b></td><td>高 32 · 上内缩 8</td><td>10 / 图标 15</td><td>水平居中、宽度 ≤ 采集区 −16；未滚动只出引导文案，之后仅异常/边界才出（warn 转琥珀）</td></tr>
             <tr><td><b>托盘菜单</b></td><td>宽 226 · 项高 36 · 6 项</td><td>12 / 图标 17</td><td>内边距 7；两组分隔线上下各 5；勾选 16×16 靠右；退出项 hover 转红</td></tr>
             <tr><td><b>设置窗口</b></td><td>宽 600 · 高自适应</td><td>16 / —</td><td>标题栏 46、正文左右 22、行高 ≥52、页脚 60；最大高 86% 后滚动</td></tr>
             <tr><td><b>键盘帽 hkfield</b></td><td>高 34 · 内边距 10</td><td>8 / 帽 5</td><td>键帽 11 mono、下边框 2px；录制态 3px 蓝色光环 + 闪烁光标</td></tr>
             <tr><td><b>分段控件 seg</b></td><td>高 32（内项 26）</td><td>10 / 内项 7</td><td>容器纸灰 + 1px 线；选中项白底 650 字重 + 1px 阴影</td></tr>
             <tr><td><b>开关 toggle</b></td><td>40 × 22 · 球 18</td><td>999</td><td>关＝#CFD6E2，开＝品牌蓝；按下时球拉长 3px（弹性曲线）</td></tr>
             <tr><td><b>Toast</b></td><td>最小宽 268 · 内边距 12/14</td><td>12 / 图标 26</td><td>右下 16/52；标题 12.5/600、副文 10.5 mono；<b>统一 3s、纯通知、无操作按钮</b>；底部 2px 进度条＝剩余时长</td></tr>
-            <tr><td><b>迷你徽标</b></td><td>32 × 32</td><td>8 / 数字 10 mono</td><td>预览条放不下时的降级态：只显示「N 屏」，点击展开为完整预览</td></tr>
+            <tr><td><b>迷你徽标</b></td><td>32 × 32</td><td>8 / 数字 10 mono</td><td>四向都放不下（全屏选区）且不内嵌时的兜底：只显示「N 屏」，点击展开预览</td></tr>
             <tr><td><b>主要按钮</b></td><td>高 32 · 内边距 16</td><td>8</td><td>选中蓝底白字 + 蓝色投影；次级白底 1px 线；文字按钮无边框</td></tr>
           </tbody>
         </table>
@@ -1492,8 +1640,8 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
           <div class="state-pill"><b>Instant</b><span>改动即生效 · 无「完成」按钮</span></div>
         </div>
         <div class="spec-d" style="margin:14px 0 0">
-          <b>降级规则（必须严格按序）</b>：决策条 下方 8 → 上方 8 → 选区内右下内缩 10；预览条 右 8 → 左 8 → 采集区内右上内缩 8 → 迷你徽标 32×32。<br>
-          <b>仲裁优先级</b>：决策条 &gt; 状态胶囊 &gt; 预览条 —— 位置冲突时低优先级者让位（胶囊改贴对侧，预览条降级）。<br>
+          <b>降级规则（必须严格按序）</b>：决策条 下方 8 → 上方 8 → 选区内右下内缩 10；长截图预览 右 8 → 左 8 → 采集区上方 8（右对齐）→ 采集区下方 <b>4</b>（右对齐，此时决策条已被强制翻到上方）→ 选区内右上内缩 8。<br>
+          <b>互不重叠</b>：预览在采集区上方时决策条只能在下、预览在下方时决策条只能在上；对侧放不下则决策条落入选区内右下，两者永不同侧。<br>
           <b>禁止写死</b>：所有间距按 <code>round(8 × dpi/96)</code> 换算，任务栏高度取工作区与全屏区的差值，浮层尺寸取实测 <code>offsetWidth/Height</code>；中英文混排、字号缩放、任务栏四边停靠与自动隐藏都必须自适应。
         </div>
       </div>
@@ -1506,7 +1654,7 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
           <tbody>
             <tr><td><b>遮罩</b></td><td>每屏一个 Overlay，虚拟桌面坐标</td><td>四向 dim 面板按屏分割，不用 SetWindowRgn；屏缝处边框断开、遮罩连续</td></tr>
             <tr><td><b>输入</b></td><td>起始屏 SetCapture</td><td>鼠标移出起始屏后仍由该窗口接收消息，坐标换算为虚拟桌面坐标</td></tr>
-            <tr><td><b>锚定屏</b></td><td>与选区交集面积最大的屏</td><td>决策条 / 尺寸标签 / 预览条 / 胶囊都锚定在该屏工作区内做三级降级；并列取起始屏</td></tr>
+            <tr><td><b>锚定屏</b></td><td>与选区交集面积最大的屏</td><td>决策条 / 尺寸标签 / 预览图 / 横幅都锚定在该屏工作区内做降级；并列取起始屏</td></tr>
             <tr><td><b>尺寸口径</b></td><td>唯一口径＝物理像素（不做缩放）</td><td>输出图 1 像素＝屏幕 1 物理像素；尺寸标签与 Toast 显示的就是图片真实宽高。DPR=100% 时物理像素数＝逻辑像素数，故演示数值不变</td></tr>
             <tr><td><b>边界</b></td><td>显示器增删 / 分辨率变化</td><td>重建 Overlay 与锚定屏，选区失效则取消并静默回托盘</td></tr>
           </tbody>
@@ -1521,9 +1669,9 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
           <tbody>
             <tr><td><b>浮层出现</b></td><td><code>240ms spring</code></td><td>透明度 0→1 + 缩放 .94→1，不做位移滑入（避免与选区错位感）</td></tr>
             <tr><td><b>菜单展开</b></td><td><code>180ms spring</code></td><td>从右下角 origin 缩放 .96→1，模拟贴着托盘弹出</td></tr>
-            <tr><td><b>预览条增长</b></td><td><code>180ms ease-out</code></td><td>只动 height，顶部锚点固定不动</td></tr>
-            <tr><td><b>长截图徽标呼吸</b></td><td><code>1.6s 无限</code></td><td>圆点透明度 1→.35，暗示"正在采集"</td></tr>
-            <tr><td><b>引导箭头</b></td><td><code>1.5s 无限</code></td><td>translateY -2→2，只用于首次进入的引导卡片</td></tr>
+            <tr><td><b>预览图生长</b></td><td><code>180ms ease-out</code></td><td>位置与尺寸同曲线插值，腰部基准不漂；撞到上下边 4px 后只收宽度</td></tr>
+            <tr><td><b>采集区横幅</b></td><td><code>260ms ease-out</code></td><td>opacity 0→1 + translateY −5→0；滚动第一帧即收起，不再复现</td></tr>
+            <tr><td><b>模式徽标</b></td><td>常亮</td><td>「长截图」胶囊不呼吸——长截图不是"录制中"，不得暗示进度</td></tr>
           </tbody>
         </table>
       </div>
@@ -1564,8 +1712,8 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
         <tr><td>6</td><td>P01</td><td>按住左键拖拽</td><td>遮罩加深、悬浮条隐藏、尺寸实时跟随、光标为十字</td><td>F06/F07</td></tr>
         <tr><td>7</td><td>P03</td><td>松开左键</td><td>进入 P04；切「翻到上方 / 内嵌右下角」可验证三级降级全程不裁切</td><td>F08</td></tr>
         <tr><td>8</td><td>P04</td><td>点「保存」</td><td>P09 另存为：详情列表 + 文件名预填「前缀_日期」，类型与扩展名联动</td><td>F11/F20</td></tr>
-        <tr><td>9</td><td>P04</td><td>点「长截图」</td><td>直接沿用当前选区进 P05：左侧「长截图中」徽标（呼吸圆点）、右侧预览条、区域中央引导卡片</td><td>F12/F13</td></tr>
-        <tr><td>10</td><td>P05</td><td>滚轮下滑</td><td>引导卡片消失；预览条与决策条尺寸同步增长，徽标帧数 +1</td><td>F12/F13</td></tr>
+        <tr><td>9</td><td>P04</td><td>点「长截图」</td><td>直接沿用当前选区进 P05：左侧「长截图」模式胶囊、右侧真实长截图缩略（含原始位置蓝框）、采集区顶部横幅</td><td>F12/F13</td></tr>
+        <tr><td>10</td><td>P05</td><td>滚轮下滑</td><td>顶部横幅收起；预览图以腰部为准向上长，撞到桌面上下边后只收宽度；决策条尺寸同步增长</td><td>F12/F13</td></tr>
         <tr><td>11</td><td>P05</td><td>点第 1 键「普通截图」</td><td>回到 P04，选区与已采集高度都保留</td><td>F08/F13</td></tr>
         <tr><td>12</td><td>P06</td><td>托盘菜单 →「开机自启」</td><td>勾选态即时切换，与 P07 开关双向同步；退出项 hover 转红警示</td><td>F15/F17</td></tr>
         <tr><td>12b</td><td>P06</td><td>托盘菜单 →「打开截图文件夹」</td><td>用资源管理器打开<b>最近一次保存目录</b>；无记录时开默认目录，目录不存在先创建。仅接受本地盘符路径（拒绝 UNC / 相对路径），失败轻提示一次</td><td>F21</td></tr>
@@ -1580,8 +1728,8 @@ table.wt td:first-child{text-align:center;color:var(--txt-4);font-family:var(--m
       <thead><tr><th>#</th><th>页面</th><th>状态</th><th>预期效果</th><th>验证</th></tr></thead>
       <tbody>
         <tr><td>A1</td><td>P04</td><td>复制失败</td><td>Toast 转红「剪贴板被占用」并提供「改用保存」动作</td><td>F10</td></tr>
-        <tr><td>A2</td><td>P05</td><td>拼接中断</td><td>提示「已保留前 6 屏」，保留预览，可直接保存</td><td>F14</td></tr>
-        <tr><td>A3</td><td>P05</td><td>超长提示</td><td>黄色告警胶囊「图片较大，继续拼接可能变慢」，不阻断</td><td>F14</td></tr>
+        <tr><td>A2</td><td>P05</td><td>拼接中断</td><td>采集区顶部琥珀横幅「滚动过快，上一屏未能拼接，已保留前 6 屏」，保留预览，可直接保存</td><td>F14</td></tr>
+        <tr><td>A3</td><td>P05</td><td>超长提示</td><td>同一横幅转琥珀「图片较大，继续拼接可能变慢」，3s 自动收起，不阻断</td><td>F14</td></tr>
         <tr><td>A4</td><td>P09</td><td>写入失败</td><td>行内红字提示，不产生 0KB 文件</td><td>F11</td></tr>
         <tr><td>A5</td><td>P01</td><td>捕获失败</td><td>Toast「无法获取屏幕画面」并引导检查驱动/远程桌面</td><td>F09</td></tr>
       </tbody>
@@ -1608,7 +1756,7 @@ var TITLES = {
   P02: ['窗口抓取选中态', '1px 强调描边 + 白色角标，窗外同时压暗与降饱和 · 承载 <b>F05 F07</b>'],
   P03: ['矩形框选态', '遮罩加深、悬浮条隐藏、尺寸实时跟随 · 承载 <b>F06 F07</b>'],
   P04: ['截图决策态', '尺寸 / 长截图 / 保存 / 取消 / 确认；下方 → 上方 → 内嵌三级降级 · 承载 <b>F08 F09</b>'],
-  P05: ['长截图模式', '未滚动时与决策态同构；首键切回普通截图，左下徽标呼吸提示采集中 · 承载 <b>F12 F13 F14</b>'],
+  P05: ['长截图模式', '未滚动时与决策态同构；首键切回普通截图，采集区顶部横幅引导、右侧真实长截图缩略 · 承载 <b>F12 F13 F14</b>'],
   P06: ['托盘菜单', '开始截图 / 长截图 / 打开截图文件夹 / 设置 / 开机自启 / 退出（6 项）· 承载 <b>F15 F17 F21</b>'],
   P07: ['设置页（单页）', '快捷键 / 常规 / 文件名三组；键盘帽录制器 + 分段控件 + 命名示例 · 承载 <b>F16 F17 F18 F20</b>'],
   P08: ['快捷键冲突弹窗', '启动时热键被占用，引导改键或隐藏托盘 · 承载 <b>F03</b>'],
@@ -1622,7 +1770,7 @@ var STATES = {
   P02: [['default', '窗口选中'], ['hover-desk', '切到桌面']],
   P03: [['default', '拖拽中'], ['dual', '跨屏框选'], ['too-small', '尺寸过小回退']],
   P04: [['default', '默认（条在下方）'], ['above', '翻到上方'], ['inside', '内嵌右下角'], ['dual', '跨屏选区'], ['copying', '复制中'], ['copy-fail', '复制失败']],
-  P05: [['default', '未滚动（引导）'], ['scrolled', '采集中'], ['lf-left', '预览条在左'], ['lf-inside', '预览条内嵌'], ['ended', '已到末尾'], ['broken', '拼接中断'], ['toolong', '超长提示']],
+  P05: [['default', '未滚动（顶部横幅）'], ['scrolled', '已滚动'], ['lf-left', '预览在左'], ['lf-top', '预览在上'], ['lf-bottom', '预览在下'], ['lock', '撞顶锁高'], ['ended', '已到末尾'], ['broken', '拼接中断'], ['toolong', '超长提示']],
   P06: [['default', '开机自启已勾选'], ['unchecked', '未勾选自启']],
   P07: [['default', '默认'], ['recording', '录制中'], ['conflict', '冲突提示'], ['seq', '数字自增后缀']],
   P08: [['default', '冲突弹窗']],
@@ -1704,6 +1852,8 @@ function go(mode, silent) {
   $('#monitor').style.display = isSpec ? 'none' : '';
   $('#caption').style.display = isSpec ? 'none' : '';
   $('#specSheet').classList.toggle('show', isSpec);
+  var ln = $('#lfNotes');
+  if (ln) ln.classList.toggle('show', mode === 'P05');
   $('#pageTitle').textContent = TITLES[mode][0];
   $('#pageSub').innerHTML = TITLES[mode][1];
   renderChips(mode);
@@ -1760,10 +1910,8 @@ function resetMode(mode) {
     if (!S.lfResume) { S.lf.ended = false; S.lf.broken = false; }
     S.lfResume = false;
     paintMask(S.lf.area);
-    placeLFPreview();
-    placeLFGuide();
-    showLFGuide(true);
-    setLFState('', false);
+    lfRenderSnap();
+    setLFBanner('hint', S.lf.frames === 0 ? '滚动鼠标滚轮开始长截图' : '');
   }
   if (mode === 'P07') {
     $('#hkErr').classList.remove('show');
@@ -1896,7 +2044,7 @@ function monBoundsAt(x) {
 function anchorBound(r) {
   return monBoundsAt(r.x + r.w / 2);
 }
-function placeDecision(r, barSel, sizeText) {
+function placeDecision(r, barSel, sizeText, avoid) {
   var bar = $(barSel || '#decisionbar');
   if (!bar || !r) return;
   var W = Math.round(screenRect().width), H = Math.round(screenRect().height);
@@ -1908,10 +2056,15 @@ function placeDecision(r, barSel, sizeText) {
   var left = Math.min(Math.max(r.x + r.w - bw, minL), Math.max(minL, maxL));
   var below = r.y + r.h + DB_GAP;
   var above = r.y - DB_GAP - bh;
+  var belowOK = below + bh <= mb.y + mb.h - mb.tb;
+  var aboveOK = above >= mb.y + DB_SAFE;
   var top, place;
 
-  if (below + bh <= mb.y + mb.h - mb.tb) { top = below; place = 'below'; }
-  else if (above >= mb.y + DB_SAFE) { top = above; place = 'above'; }
+  /* avoid：预览图占住了哪一侧，决策条就必须去另一侧，两者永不叠在一起 */
+  if (avoid === 'top' && belowOK) { top = below; place = 'below'; }
+  else if (avoid === 'bottom' && aboveOK) { top = above; place = 'above'; }
+  else if (!avoid && belowOK) { top = below; place = 'below'; }
+  else if (!avoid && aboveOK) { top = above; place = 'above'; }
   else {
     place = 'inside';
     top = Math.max(r.y + DB_INSET, r.y + r.h - bh - DB_INSET);
@@ -1927,91 +2080,185 @@ function placeDecision(r, barSel, sizeText) {
 
 /* ============================================================================
    P05 长截图
+   预览缩略图 = 采集区宽度的 1/3 等比缩放；四向降级（右→左→上→下）；
+   高度随拼接向上生长，撞到桌面顶边 4px 后锁高、等比收窄宽度
    ============================================================================ */
-var LFP_GAP = 8, LFP_W = 68, LFP_SAFE = 8, LFP_LABEL = 36;
-function lfBoxHeight() {
-  var H = Math.round(screenRect().height);
-  var maxH = Math.min(S.lf.area ? S.lf.area.h : 320, H - LFP_SAFE * 2);
-  var maxBox = Math.max(80, maxH - LFP_LABEL);
-  return Math.min(maxBox, 90 + S.lf.frames * 16);
-}
-function placeLFPreview() {
-  var el = $('#lfPreview');
-  if (!el || !S.lf.area) return;
-  renderLongshot();
-  var r = S.lf.area;
-  var W = Math.round(screenRect().width), H = Math.round(screenRect().height);
-  var mb = anchorBound(r);
-  var ph = parseFloat(el.style.height) || 120;
-  var top = Math.min(Math.max(r.y, mb.y + LFP_SAFE), mb.y + mb.h - LFP_SAFE - ph);
-  var left, place;
+var LF_RATIO = 1 / 3;   /* 初始缩放：预览宽 = 采集区宽 × 1/3 */
+var LF_GAP = 8;         /* 预览与采集区之间的间隔（左右/上） */
+var LF_GAP_B = 4;       /* 下方档贴得更近：4px（此时决策条已被强制翻到上方） */
+var LF_EDGE = 4;        /* 桌面边缘安全距，撞到即锁高 */
+var LF_MIN_H = 60;      /* 该方向至少留这么高才可用，否则降一级 */
+var LF_MIN_W = 24;      /* 极长图时的宽度下限，避免细到看不见 */
 
-  if (r.x + r.w + LFP_GAP + LFP_W <= mb.x + mb.w - LFP_SAFE) { left = r.x + r.w + LFP_GAP; place = 'right'; }
-  else if (r.x - LFP_GAP - LFP_W >= mb.x + LFP_SAFE) { left = r.x - LFP_GAP - LFP_W; place = 'left'; }
-  else {
-    place = 'inside';
-    left = Math.max(r.x + LFP_GAP, r.x + r.w - LFP_W - LFP_GAP);
-    top = Math.max(LFP_SAFE, Math.min(r.y + LFP_GAP, H - LFP_SAFE - ph));
+/* 方向判定：右 → 左 → 上 → 下；四向都放不下时内嵌采集区右上角兜底。
+   左右两侧的高度额度＝可用桌面整幅（4px 安全距之间），因此能一直顶到上下边缘。 */
+function lfPlace() {
+  var r = S.lf.area, mb = anchorBound(r);
+  var wp0 = r.w * LF_RATIO;
+  var workTop = mb.y + LF_EDGE, workBot = mb.y + mb.h - mb.tb - LF_EDGE;
+  var rightSpace = (mb.x + mb.w - LF_EDGE) - (r.x + r.w + LF_GAP);
+  var leftSpace = (r.x - LF_GAP) - (mb.x + LF_EDGE);
+  var aboveSpace = (r.y - LF_GAP) - workTop;
+  var belowSpace = workBot - (r.y + r.h + LF_GAP_B);
+  var place, maxH;
+
+  if (rightSpace >= wp0) { place = 'right'; maxH = workBot - workTop; }
+  else if (leftSpace >= wp0) { place = 'left'; maxH = workBot - workTop; }
+  else if (aboveSpace >= LF_MIN_H) { place = 'top'; maxH = aboveSpace; }
+  else if (belowSpace >= LF_MIN_H) {
+    /* 决策条会被强制翻到选区上方，下方无需再给它让位 */
+    place = 'bottom'; maxH = belowSpace;
   }
-  el.style.left = left + 'px';
-  el.style.top = top + 'px';
-  el.classList.toggle('inside', place === 'inside');
-  el.dataset.place = place;
+  else {                                          /* 全屏选区：只能内嵌，高度要给下方决策条留位置 */
+    var bar2 = $('#decisionbar5'), barH2 = bar2 ? Math.round(bar2.offsetHeight) || 41 : 41;
+    place = 'inside';
+    maxH = Math.max(LF_MIN_H, r.h - barH2 - LF_GAP * 2 - 16);
+  }
+
+  return { place: place, maxH: maxH, workTop: workTop, workBot: workBot };
+}
+
+function lfLayout() {
+  var r = S.lf.area; if (!r) return null;
+  var p = lfPlace();
+  var Hc = r.h * (S.lf.frames + 1);              /* 已拼接内容总高 */
+  var s = Math.min(LF_RATIO, p.maxH / Hc);       /* 撞边后 s 变小：高度封顶、宽度等比收窄 */
+  var Wp = Math.max(LF_MIN_W, Math.round(r.w * s));
+  var Hp = Math.max(16, Math.min(Math.round(Hc * s), p.maxH));   /* 取整后不得越过可用额度，否则会顶出安全距 */
+  var waist = r.y + r.h / 2;                     /* 采集区腰部：左右档的垂直基准 */
+  var left, top;
+
+  if (p.place === 'right' || p.place === 'left') {
+    left = p.place === 'right' ? r.x + r.w + LF_GAP : r.x - LF_GAP - Wp;
+    /* 先与腰部对齐；长到顶到边沿后自然贴边，最终同时顶住上下边缘 */
+    top = Math.round(Math.min(Math.max(waist - Hp / 2, p.workTop), p.workBot - Hp));
+  } else if (p.place === 'top') {
+    left = r.x + r.w - Wp; top = Math.round(r.y - LF_GAP - Hp);
+  } else if (p.place === 'bottom') {
+    left = r.x + r.w - Wp; top = r.y + r.h + LF_GAP_B;
+  } else {
+    left = r.x + r.w - Wp - LF_GAP; top = r.y + LF_GAP;
+  }
+
+  return { s: s, Wp: Wp, Hp: Hp, left: left, top: top, place: p.place, selH: Math.max(3, Math.round(r.h * s)) };
+}
+
+/* 缩略长图：克隆采集区底下那层真实画面，逐屏纵向拼成一条，再整体按 s 缩小 */
+var lfSrcEl = null, lfSrcKind = '', lfTilesSig = '', lfTilesBuilt = 0;
+
+function lfPickSource() {
+  var r = S.lf.area, areaW = r.w * r.h, best = null, bestScore = 0;
+  $$('.win').forEach(function (w) {
+    var b = rel(w);
+    var ix = Math.max(0, Math.min(b.x + b.w, r.x + r.w) - Math.max(b.x, r.x));
+    var iy = Math.max(0, Math.min(b.y + b.h, r.y + r.h) - Math.max(b.y, r.y));
+    var score = (ix * iy) / areaW;
+    if (score > bestScore) { bestScore = score; best = w; }
+  });
+  var sc = screenRect();
+  var cover = areaW / (sc.width * sc.height);
+  /* 采集区基本盖满桌面：整层桌面一起拍，否则取交集最大的那个窗口 */
+  if (bestScore < 0.5 && cover > 0.45) {
+    var d = $('#desktop');
+    if (d) return { el: d, r: rel(d), kind: 'desktop' };
+  }
+  if (bestScore >= 0.2) return { el: best, r: rel(best), kind: 'win' };
+  return null;
+}
+
+function lfMakeTile(src, r, i) {
+  var tile = document.createElement('div');
+  tile.className = 'lf-tile';
+  tile.style.cssText = 'top:' + (i * r.h) + 'px;width:' + r.w + 'px;height:' + r.h + 'px';
+  if (src) {
+    var c = src.el.cloneNode(true);
+    $$('[id]', c).forEach(function (n) { n.removeAttribute('id'); });
+    if (src.kind === 'win' && i > 0) {
+      /* 首屏之后去掉标题栏/标签栏，读起来像一张连续的长图 */
+      $$('.win-bar,.tabs,.urlbar', c).forEach(function (n) { n.style.display = 'none'; });
+    }
+    var ox = src.r.x - r.x, oy = src.r.y - r.y;
+    c.style.cssText = 'position:absolute;left:' + ox + 'px;top:' + oy + 'px;width:' + src.r.w + 'px;height:' + src.r.h + 'px;border-radius:0;box-shadow:none';
+    tile.appendChild(c);
+  }
+  return tile;
+}
+
+function lfBuildTiles(n) {
+  var strip = $('#lfStrip'); if (!strip) return;
+  var r = S.lf.area;
+  var sig = r.x + ',' + r.y + ',' + r.w + ',' + r.h;
+  var src = lfPickSource();
+  var key = src ? src.kind : 'none';
+  if (key !== lfSrcKind || src && src.el !== lfSrcEl || sig !== lfTilesSig) {
+    strip.innerHTML = '';
+    lfSrcEl = src ? src.el : null; lfSrcKind = key; lfTilesSig = sig; lfTilesBuilt = 0;
+  }
+  strip.style.width = r.w + 'px';
+  strip.style.height = (r.h * (n + 1)) + 'px';
+  while (lfTilesBuilt < n + 1) { strip.appendChild(lfMakeTile(src, r, lfTilesBuilt)); lfTilesBuilt++; }
+  while (lfTilesBuilt > n + 1) { strip.removeChild(strip.lastChild); lfTilesBuilt--; }
+}
+
+/* 首次落位/换态时直接吸附，避免从左上角 0×0 滑过来；滚动增长才走过渡 */
+function lfRenderSnap() {
+  var el = $('#lfPreview');
+  if (el) el.classList.add('no-anim');
+  renderLongshot();
+  if (el) setTimeout(function () { el.classList.remove('no-anim'); }, 60);
 }
 
 function renderLongshot() {
-  var base = S.lf.area ? S.lf.area.h : 320;
+  var m = lfLayout(); if (!m) return;
   var el = $('#lfPreview');
-  var H = Math.round(screenRect().height);
-  var box = lfBoxHeight();
-  $('#lfThumb').style.height = Math.round(box) + 'px';
-  el.style.height = Math.round(Math.min(box + LFP_LABEL, H - LFP_SAFE * 2)) + 'px';
-  var total = base + S.lf.frames * 320;
-  var w0 = S.lf.area ? S.lf.area.w : 726;
-  $('#lfFrames').textContent = S.lf.frames + ' 屏';
-  if (S.lf.area) placeDecision(S.lf.area, '#decisionbar5', w0 + ' × ' + total);
+  el.style.left = m.left + 'px';
+  el.style.top = m.top + 'px';
+  el.style.width = m.Wp + 'px';
+  el.style.height = m.Hp + 'px';
+  el.dataset.place = m.place;
+  lfBuildTiles(S.lf.frames);
+  var strip = $('#lfStrip');
+  if (strip) strip.style.transform = 'scale(' + m.s + ')';
+  var box = $('#lfSelBox');
+  if (box) box.style.height = m.selH + 'px';
+  /* 决策条与预览永远分居上下两侧：预览在上 → 条在下；预览在下 → 条在上 */
+  var avoid = (m.place === 'top' || m.place === 'bottom') ? m.place : null;
+  placeDecision(S.lf.area, '#decisionbar5', S.lf.area.w + ' × ' + Math.round(S.lf.area.h * (S.lf.frames + 1)), avoid);
 }
-function placeLFGuide() {
-  var g = $('#lfGuide');
-  if (!g || !S.lf.area) return;
-  g.style.left = Math.round(S.lf.area.x + S.lf.area.w / 2) + 'px';
-  g.style.top = Math.round(S.lf.area.y + S.lf.area.h / 2) + 'px';
+
+/* 采集区顶部横幅：hint = 常态引导，warn = 异常/边界；空文案即收起 */
+var lfBannerTimer = null;
+function placeLFBanner() {
+  var el = $('#lfBanner'); if (!el || !S.lf.area) return;
+  var r = S.lf.area;
+  el.style.maxWidth = Math.max(150, Math.round(r.w - 16)) + 'px';
+  el.style.left = Math.round(r.x + r.w / 2) + 'px';
+  el.style.top = Math.round(r.y + 8) + 'px';
 }
-function showLFGuide(on) {
-  var g = $('#lfGuide');
-  if (g) g.classList.toggle('show', !!on);
-}
-function setLFState(txt, warn) {
-  var el = $('#lfState');
+function setLFBanner(kind, txt, autoHide) {
+  var el = $('#lfBanner'); if (!el) return;
+  clearTimeout(lfBannerTimer);
   if (!txt) { el.classList.remove('show'); return; }
-  el.textContent = txt;
-  el.classList.toggle('warn', !!warn);
-  el.classList.add('show');
-  if (S.lf.area) {
-    el.style.left = Math.round(S.lf.area.x + S.lf.area.w / 2) + 'px';
-    el.style.top = Math.round(S.lf.area.y + 14) + 'px';
-  }
+  el.className = 'lf-banner show' + (kind === 'warn' ? ' warn' : '');
+  $('#lfBannerTxt').textContent = txt;
+  placeLFBanner();
+  if (autoHide) lfBannerTimer = setTimeout(function () { el.classList.remove('show'); }, autoHide);
 }
 
 $('#screen').addEventListener('wheel', function (e) {
   if (S.mode !== 'P05') return;
   e.preventDefault();
-  /* D-08 末尾不锁滚动：已提示末尾后继续滚动视为发现新内容，提示消失、恢复采集 */
-  if (S.lf.ended) { S.lf.ended = false; setLFState('', false); }
+  if (S.lf.broken) return;
+  /* D-08 末尾不锁滚动：提示后继续滚视为发现新内容，提示消失、恢复采集 */
+  if (S.lf.ended) { S.lf.ended = false; setLFBanner('', ''); }
   S.lf.frames += 1;
-  showLFGuide(false);
+  if (S.lf.frames === 1) setLFBanner('', '');        /* 首帧即收起引导横幅，之后不再出现 */
   renderLongshot();
 
-  if (S.lf.broken) return;
+  /* 常态不报进度；只有异常/边界才出横幅 */
   var f = S.lf.frames;
-  if (f === 12) {
-    S.lf.ended = true;
-    setLFState('已到内容末尾，可直接保存或复制（仍可继续滚动）', false);
-  } else if (f >= 10) {
-    setLFState('图片较大，继续拼接可能变慢（不阻断）', true);
-  } else if (f >= 3) {
-    setLFState('拼接中 · 已采集 ' + f + ' 屏', false);
-  }
+  if (f === 12) { S.lf.ended = true; setLFBanner('warn', '已到内容末尾，可直接保存或复制'); }
+  else if (f === 20) { setLFBanner('warn', '图片较大，继续拼接可能变慢', 3000); }
 }, { passive: false });
 
 /* ============================================================================
@@ -2364,30 +2611,35 @@ function applyState(mode, st) {
   if (mode === 'P05') {
     function lfReset(frames, ended, broken) {
       S.lf.frames = frames; S.lf.ended = !!ended; S.lf.broken = !!broken;
-      placeLFPreview();
-      placeLFGuide();
-      showLFGuide(frames === 0);
-      setLFState('', false);
+      lfRenderSnap();
+      /* 未滚动时只在采集区顶部挂引导横幅；滚动后收掉，全程不报进度 */
+      setLFBanner('hint', frames === 0 ? '滚动鼠标滚轮开始长截图' : '');
     }
     if (st === 'default') {
       var wb = $('[data-win="browser"]');
       S.lf.area = wb ? rel(wb) : { x: 120, y: 60, w: 600, h: 320 };
       paintMask(S.lf.area); lfReset(0);
     }
-    if (st === 'scrolled') { S.lf.area = S.lf.area || { x: 120, y: 60, w: 600, h: 320 }; lfReset(4); setLFState('拼接中 · 已采集 4 屏', false); }
+    if (st === 'scrolled') { S.lf.area = S.lf.area || { x: 120, y: 60, w: 600, h: 320 }; lfReset(4); }
     if (st === 'lf-left') {
       var W6 = Math.round(screenRect().width), H6 = Math.round(screenRect().height);
       S.lf.area = { x: W6 - 540, y: Math.round(H6 * 0.12), w: 510, h: Math.round(H6 * 0.6) };
       paintMask(S.lf.area); lfReset(5);
     }
-    if (st === 'lf-inside') {
+    if (st === 'lf-top') {                          /* 左右都放不下 → 翻到采集区上方，右对齐 */
       var W7 = Math.round(screenRect().width), H7 = Math.round(screenRect().height);
-      S.lf.area = { x: 2, y: 2, w: W7 - 4, h: H7 - 4 };
+      S.lf.area = { x: Math.round(W7 * 0.15), y: Math.round(H7 * 0.30), w: Math.round(W7 * 0.70), h: Math.round(H7 * 0.52) };
       paintMask(S.lf.area); lfReset(5);
     }
-    if (st === 'ended') { lfReset(12, true); setLFState('已到内容末尾，可直接保存或复制', false); }
-    if (st === 'broken') { lfReset(6, false, true); setLFState('拼接中断，已保留前 6 屏，可直接保存', true); }
-    if (st === 'toolong') { lfReset(40); setLFState('图片较大，继续拼接可能变慢（不阻断）', true); }
+    if (st === 'lf-bottom') {                       /* 上方也不够 → 落到采集区下方，右对齐，决策条翻到上方 */
+      var W7b = Math.round(screenRect().width), H7b = Math.round(screenRect().height);
+      S.lf.area = { x: Math.round(W7b * 0.15), y: 70, w: Math.round(W7b * 0.70), h: Math.round(H7b * 0.34) };
+      paintMask(S.lf.area); lfReset(5);
+    }
+    if (st === 'lock') { lfReset(26); }             /* 撞顶锁高：高度不变，宽度等比收窄 */
+    if (st === 'ended') { lfReset(12, true); setLFBanner('warn', '已到内容末尾，可直接保存或复制'); }
+    if (st === 'broken') { lfReset(6, false, true); setLFBanner('warn', '滚动过快，上一屏未能拼接，已保留前 6 屏'); }
+    if (st === 'toolong') { lfReset(20); setLFBanner('warn', '图片较大，继续拼接可能变慢'); }
   }
   if (mode === 'P06') {
     if (st === 'default') { S.autostart = true; syncAutostart(); }
@@ -2426,7 +2678,7 @@ window.addEventListener('resize', function () {
     else paintMask({ x: 2, y: 2, w: Math.round(screenRect().width) - 4, h: Math.round(screenRect().height) - 4 });
   }
   if (S.mode === 'P04') { paintMask(S.sel); placeDecision(S.sel); }
-  if (S.mode === 'P05' && S.lf.area) { paintMask(S.lf.area); placeLFPreview(); placeLFGuide(); }
+  if (S.mode === 'P05' && S.lf.area) { paintMask(S.lf.area); lfRenderSnap(); placeLFBanner(); }
   if (S.mode === 'P03' && S.sel) paintMask(S.sel);
 });
 
