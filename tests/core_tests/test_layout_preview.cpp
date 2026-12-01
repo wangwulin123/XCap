@@ -1,5 +1,6 @@
 // 长截图预览图几何（原型 2026-12 修订）：初始宽 = 采集区宽 × 1/3；
-// 右 → 左 → 上 → 下 → 全屏内嵌；左右档腰部垂直居中，撞边后锁高、等比收窄宽度。
+// 右 → 左 → 上 → 下 → 全屏内嵌；档位按首帧尺寸判定（左右看宽、上下看高，C-61），
+// 左右档腰部垂直居中，撞边后锁高、等比收窄宽度。
 #include "LayoutArbiter.h"
 #include "TestRunner.h"
 
@@ -63,7 +64,8 @@ TEST(layout_preview_prefers_real_content_height) {
   EXPECT_NEAR(1.0 / 3.0, out.previewScale, 1e-6);
 }
 
-TEST(layout_preview_flips_left_when_right_side_too_narrow) {  LayoutInput in = BaseInput();
+TEST(layout_preview_flips_left_when_right_side_too_narrow) {
+  LayoutInput in = BaseInput();
   in.sel = RectD{1400.0, 300.0, 400.0, 400.0};  // 右侧只剩 108 < 133
   const LayoutOutput out = xcap::Solve(in);
 
@@ -84,13 +86,33 @@ TEST(layout_preview_goes_top_when_both_sides_full) {
 
 TEST(layout_preview_goes_bottom_with_four_pixel_gap) {
   LayoutInput in = BaseInput();
-  in.sel = RectD{100.0, 60.0, 1720.0, 500.0};  // 上方只剩 48，不够 60
+  in.sel = RectD{100.0, 60.0, 1720.0, 500.0};  // 上方只剩 48 < 首帧高 167
   const LayoutOutput out = xcap::Solve(in);
 
   EXPECT_EQ(LayoutOutput::PVPlace::Bottom, out.pvPlace);
   EXPECT_NEAR(1247.0, out.previewPos.x, kEps);
   EXPECT_NEAR(564.0, out.previewPos.y, kEps);  // 560 + 4
   EXPECT_NEAR(167.0, out.previewHeight, kEps);
+}
+
+TEST(layout_preview_uses_first_frame_height_for_top_fit) {
+  // 上方 68 够旧口径的 60，但装不下首帧高 300（900 / 3）→ 不能去上方，只能内嵌
+  LayoutInput in = BaseInput();
+  in.sel = RectD{100.0, 80.0, 1720.0, 900.0};
+  const LayoutOutput out = xcap::Solve(in);
+
+  EXPECT_EQ(LayoutOutput::PVPlace::Inside, out.pvPlace);
+}
+
+TEST(layout_preview_place_is_stable_as_content_grows) {
+  // 档位只看首帧尺寸：内容越拼越长不能把预览从上方挤到别的档
+  LayoutInput in = BaseInput();
+  in.sel = RectD{100.0, 500.0, 1720.0, 300.0};
+  for (int frames : {0, 3, 40}) {
+    in.frameCount = frames;
+    const LayoutOutput out = xcap::Solve(in);
+    EXPECT_EQ(LayoutOutput::PVPlace::Top, out.pvPlace);
+  }
 }
 
 TEST(layout_preview_inside_when_all_four_sides_full) {

@@ -1,7 +1,8 @@
 // 长截图预览图（原型 2026-12 修订）：真实拼接图的等比缩小版。
 // 初始宽 = 采集区宽 × 1/3；右 → 左 → 上 → 下 → 全屏内嵌五档定位；
 // 撞到工作区边缘 4px 后锁高、等比收窄宽度；内嵌档吸顶采集区右上角、初始宽 × 1/4，
-// 拼接高到采集区高 1/2 后宽高等比缩小；外框五档统一与「初始位置矩形」同蓝。
+// 拼接高到采集区高 1/2 后宽高等比缩小；外框五档统一与「初始位置矩形」同蓝，
+// 初始区域的浅蓝遮罩只在长图超出首屏后出现（首帧时不蒙整张预览）。
 #pragma once
 
 #include <windows.h>
@@ -68,6 +69,7 @@ class PreviewBar {
   int frameCount_ = 0;
   float scale_ = 0.f;
   float selBoxDip_ = 0.f;
+  bool showSelMask_ = false;  // 长图超出首屏后才标初始区域，避免首帧整张预览蒙蓝
 
   HDC memoryDc_ = nullptr;
   HBITMAP bitmap_ = nullptr;

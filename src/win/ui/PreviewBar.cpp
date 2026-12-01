@@ -70,6 +70,10 @@ void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysi
   if (image.pixels != nullptr && image.width > 0 && image.height > 0) {
     in.contentHeight = area.w * static_cast<double>(image.height) / static_cast<double>(image.width);
   }
+  // 长图还只有首屏时，初始选区矩形就是整张预览；不画浅蓝遮罩，避免整张预览被染成一层蓝。
+  // 留 2% 余量：拼接/DIP 取整会让首帧高度差一两像素，不能因此又把整张预览蒙上
+  constexpr double kSelMaskMinGain = 0.02;
+  showSelMask_ = in.contentHeight > static_cast<double>(area.h) * (1.0 + kSelMaskMinGain);
   in.longMode = true;
   const LayoutOutput layout = Solve(in);
   place_ = layout.pvPlace;
@@ -194,20 +198,23 @@ void PreviewBar::Paint(const PreviewImage& image) {
       renderer_->FillRect(0.f, y, wf, tok::Scale(1.f, dpi), tok::kLine3.WithAlpha(0.5f));
     }
   }
-  // 原始选区在长图中的位置：贴长图开头，越拼越长它越矮
-  const float selH = std::max(tok::Scale(tok::kSelBoxMinH, dpi), tok::Scale(selBoxDip_, dpi));
-  const float boxX = static_cast<float>(insetPx);
-  const float boxY = static_cast<float>(insetPx);
-  const float boxW = static_cast<float>(contentW);
-  renderer_->FillRect(boxX, boxY, boxW, selH, tok::kSelBoxFill.WithAlpha(tok::kSelBoxFillAlpha));
-  const float line = tok::Scale(1.f, dpi);
-  const tok::Color border = tok::kSelBoxBorder.WithAlpha(tok::kSelBoxBorderAlpha);
-  renderer_->FillRect(boxX, boxY, boxW, line, border);
-  renderer_->FillRect(boxX, boxY + selH - line, boxW, line, border);
-  renderer_->FillRect(boxX, boxY, line, selH, border);
-  renderer_->FillRect(boxX + boxW - line, boxY, line, selH, border);
+  // 原始选区在长图中的位置：贴长图开头，越拼越长它越矮；
+  // 只有长图超出首屏后才标出来（首帧时它就是整张预览，画了等于蒙一层蓝）
+  const float line = tok::Scale(tok::kOutlineWidth, dpi);
+  const tok::Color accent = tok::kSelBoxBorder.WithAlpha(tok::kSelBoxBorderAlpha);
+  if (showSelMask_) {
+    const float selH = std::max(tok::Scale(tok::kSelBoxMinH, dpi), tok::Scale(selBoxDip_, dpi));
+    const float boxX = static_cast<float>(insetPx);
+    const float boxY = static_cast<float>(insetPx);
+    const float boxW = static_cast<float>(contentW);
+    renderer_->FillRect(boxX, boxY, boxW, selH, tok::kSelBoxFill.WithAlpha(tok::kSelBoxFillAlpha));
+    renderer_->FillRect(boxX, boxY, boxW, line, accent);
+    renderer_->FillRect(boxX, boxY + selH - line, boxW, line, accent);
+    renderer_->FillRect(boxX, boxY, line, selH, accent);
+    renderer_->FillRect(boxX + boxW - line, boxY, line, selH, accent);
+  }
   // 预览外框与「初始位置矩形」同色：五档定位统一品牌蓝（用户 2026-12-01 指定）
-  renderer_->StrokeRoundRect(0.f, 0.f, wf, hf, radiusPx, border, line);
+  renderer_->StrokeRoundRect(0.f, 0.f, wf, hf, radiusPx, accent, line);
   renderer_->EndFrame();
 
   // 提交为分层窗（ULW_ALPHA，预乘 alpha 由渲染器保证）

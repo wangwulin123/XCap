@@ -42,7 +42,6 @@ TEST(size_preview_and_banner_match_prototype) {
   EXPECT_NEAR(8.f, kPreviewGap, 0.001f);           // 距采集区右/左/上 8
   EXPECT_NEAR(4.f, kPreviewGapBottom, 0.001f);     // 落在下方时 4
   EXPECT_NEAR(4.f, kPreviewEdge, 0.001f);          // 撞边安全距 4
-  EXPECT_NEAR(60.f, kPreviewMinH, 0.001f);         // 该方向最小可用高
   EXPECT_NEAR(24.f, kPreviewMinW, 0.001f);         // 极长图宽度下限
   EXPECT_NEAR(9.f, kPreviewRadius, 0.001f);        // 圆角 9
   EXPECT_NEAR(1.f, kPreviewInset, 0.001f);         // 内容内缩 1

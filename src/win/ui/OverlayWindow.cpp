@@ -177,6 +177,7 @@ void OverlayWindow::SetSelection(const Rect& selection) {
 }
 
 void OverlayWindow::SetHoleRect(const Rect& holePhysical) {
+  holeClient_ = Rect{};
   if (hwnd_ == nullptr) {
     return;
   }
@@ -195,9 +196,13 @@ void OverlayWindow::SetHoleRect(const Rect& holePhysical) {
   hole.right = std::min<LONG>(hole.right, monitor_.physicalBounds.w);
   hole.bottom = std::min<LONG>(hole.bottom, monitor_.physicalBounds.h);
   if (hole.right <= hole.left || hole.bottom <= hole.top) {
+    holeClient_ = Rect{};
     ::SetWindowRgn(hwnd_, nullptr, TRUE);
     return;
   }
+  holeClient_ = Rect{static_cast<int>(hole.left), static_cast<int>(hole.top),
+                     static_cast<int>(hole.right - hole.left),
+                     static_cast<int>(hole.bottom - hole.top)};
   HRGN windowRegion = ::CreateRectRgn(0, 0, monitor_.physicalBounds.w, monitor_.physicalBounds.h);
   HRGN holeRegion = ::CreateRectRgn(hole.left, hole.top, hole.right, hole.bottom);
   ::CombineRgn(windowRegion, windowRegion, holeRegion, RGN_DIFF);
@@ -427,6 +432,19 @@ void OverlayWindow::PaintSelectionChrome() {
   const float radius = tok::Scale(1.f, dpi);
   const float line = tok::Scale(tok::kOutlineWidth, dpi);
   renderer_->StrokeRoundRect(selX, selY, selW, selH, radius, tok::kAccent, line);
+
+  // 长截图挖洞把选区边线一起裁掉了：沿洞的外沿补一条品牌蓝细框，
+  // 让采集区在长截图态也保持和普通截图一样的蓝色外框
+  if (!holeClient_.Empty()) {
+    const float hx = static_cast<float>(holeClient_.x);
+    const float hy = static_cast<float>(holeClient_.y);
+    const float hw = static_cast<float>(holeClient_.w);
+    const float hh = static_cast<float>(holeClient_.h);
+    renderer_->FillRect(hx - line, hy - line, hw + line * 2.f, line, tok::kAccent);
+    renderer_->FillRect(hx - line, hy + hh, hw + line * 2.f, line, tok::kAccent);
+    renderer_->FillRect(hx - line, hy, line, hh, tok::kAccent);
+    renderer_->FillRect(hx + hw, hy, line, hh, tok::kAccent);
+  }
 
   // 角标：左上与右下各 9×9、线宽 2、外偏 2（原型 .outline::before/::after）
   const float bracket = tok::Scale(tok::kCornerBracket, dpi);

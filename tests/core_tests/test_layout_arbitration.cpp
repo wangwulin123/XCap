@@ -1,5 +1,5 @@
 // 浮层仲裁（原型 2026-12 修订）：决策条 下方 8 → 上方 8 → 选区内右下内缩 10；
-// 长截图预览占住采集区上/下某一侧时，决策条只能去另一侧，对侧放不下才落入选区内。
+// 长截图预览占住采集区上/下某一侧时，决策条只能去另一侧；对侧也放不下就翻到另一侧或落入选区内。
 #include "LayoutArbiter.h"
 #include "TestRunner.h"
 
@@ -85,15 +85,16 @@ TEST(layout_decision_above_when_preview_on_bottom) {
   EXPECT_NEAR(8.0, out.decisionPos.y, kEps);  // 60 - 8 - 44
 }
 
-TEST(layout_decision_inside_when_opposite_side_of_preview_full) {
-  // 预览在上方，但下方也放不下 → 决策条只能落入选区内右下
+TEST(layout_decision_above_when_preview_inside_and_below_full) {
+  // 上下都装不下首帧预览（采集区高 × 1/3，900/3 = 300 > 上方 88、下方 28）→ 预览内嵌；
+  // 下方也放不下决策条 → 条翻到选区上方
   LayoutInput in = BaseInput();
   in.sel = RectD{100.0, 100.0, 1720.0, 900.0};
   const LayoutOutput out = xcap::Solve(in);
 
-  EXPECT_EQ(LayoutOutput::PVPlace::Top, out.pvPlace);
-  EXPECT_EQ(LayoutOutput::DBPlace::Inside, out.dbPlace);
-  EXPECT_NEAR(946.0, out.decisionPos.y, kEps);  // 1000 - 44 - 10
+  EXPECT_EQ(LayoutOutput::PVPlace::Inside, out.pvPlace);
+  EXPECT_EQ(LayoutOutput::DBPlace::Above, out.dbPlace);
+  EXPECT_NEAR(48.0, out.decisionPos.y, kEps);  // 100 - 8 - 44
 }
 
 TEST(layout_decision_respects_secondary_monitor_origin) {

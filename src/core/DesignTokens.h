@@ -185,7 +185,6 @@ inline constexpr float kPreviewInsideMaxHeightRatio = 0.5f;  // 内嵌档高度�
 inline constexpr float kPreviewGap = 8.f;             // 距采集区右/左/上 8
 inline constexpr float kPreviewGapBottom = 4.f;       // 预览落在采集区下方时 4
 inline constexpr float kPreviewEdge = 4.f;            // 工作区边缘安全距
-inline constexpr float kPreviewMinH = 60.f;           // 该方向至少留这么高才可用
 inline constexpr float kPreviewMinW = 24.f;           // 极长图时宽度下限
 inline constexpr float kPreviewRadius = 9.f;
 inline constexpr float kPreviewInset = 1.f;           // 内容内缩 1

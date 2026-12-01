@@ -51,6 +51,9 @@ PreviewLayout SolvePreview(const LayoutInput& in, double workL, double workT, do
   const double gapBottom = tok::kPreviewGapBottom;
 
   const double wantW = in.sel.w * tok::kPreviewRatio;
+  // 档位判定只看「宽度缩到 1/3 时的首帧尺寸」：左右看宽度、上下看对应高度，
+  // 不能用当前已拼总高，否则内容越长判定结果会变、预览会来回跳档
+  const double wantH = in.sel.h * tok::kPreviewRatio;
   // 真实累计高优先：拼接会因重叠/粘性头而短于「选区高×帧数」，
   // 按帧数估算会把缩略图纵向拉长，蓝框比例也跟着失真
   const double contentH =
@@ -64,16 +67,16 @@ PreviewLayout SolvePreview(const LayoutInput& in, double workL, double workT, do
 
   double maxH = 0.0;
   double initialRatio = tok::kPreviewRatio;
-  if (rightSpace >= wantW && fullH >= tok::kPreviewMinH) {
+  if (rightSpace >= wantW) {
     out.place = LayoutOutput::PVPlace::Right;
     maxH = fullH;
-  } else if (leftSpace >= wantW && fullH >= tok::kPreviewMinH) {
+  } else if (leftSpace >= wantW) {
     out.place = LayoutOutput::PVPlace::Left;
     maxH = fullH;
-  } else if (aboveSpace >= tok::kPreviewMinH) {
+  } else if (aboveSpace >= wantH) {
     out.place = LayoutOutput::PVPlace::Top;
     maxH = aboveSpace;
-  } else if (belowSpace >= tok::kPreviewMinH) {
+  } else if (belowSpace >= wantH) {
     // 决策条会被强制翻到选区上方，下方无需再给它留空，间隔只留 4
     out.place = LayoutOutput::PVPlace::Bottom;
     maxH = belowSpace;

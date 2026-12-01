@@ -102,6 +102,7 @@ class OverlayWindow {
   float dimAlpha_ = 0.0f;
   Rect selection_;
   Rect hover_;
+  Rect holeClient_;  // 长截图挖洞（窗口客户区坐标，已外扩并裁剪）；空＝未挖洞
   bool visible_ = false;
   std::function<void()> onDismiss_;
   std::function<void(UINT, WPARAM, Point)> onPointer_;
