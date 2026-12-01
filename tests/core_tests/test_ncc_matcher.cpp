@@ -146,6 +146,32 @@ TEST(ncc_accepts_uniform_bands_with_shifting_grid_lines) {
   EXPECT_EQ(40, result.offset);
 }
 
+// 每行都有一块等宽亮块，水平位置按行号伪随机（两帧用不同种子）：逐行亮度总和完全相同
+//（行剖面一模一样），但画面内容完全不同。只看行均值会把「内容不同」判成完美匹配，
+// 必须有逐点一致率这类看真实像素的口径挡在门外。
+TEST(ncc_rejects_same_rows_different_columns) {
+  const int width = 160;
+  const int height = 160;
+  auto render = [&](uint32_t seed) {
+    xcap::Bitmap bitmap;
+    bitmap.width = width;
+    bitmap.height = height;
+    bitmap.pixels.resize(static_cast<size_t>(width) * height);
+    for (int y = 0; y < height; ++y) {
+      const int blockStart = static_cast<int>(Mix(static_cast<uint32_t>(y), seed) % (width - 24));
+      for (int x = 0; x < width; ++x) {
+        const bool bright = x >= blockStart && x < blockStart + 24;
+        const uint32_t v = bright ? 230u : 20u;
+        bitmap.pixels[static_cast<size_t>(y) * width + x] =
+            (0xFFu << 24) | (v << 16) | (v << 8) | v;
+      }
+    }
+    return bitmap;
+  };
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(render(11), render(29));
+  EXPECT_FALSE(result.matched);
+}
+
 TEST(ncc_excludes_sticky_header_from_voting) {
   // 两帧顶部 64 行是固定的页头（内容相同），正文滚动 24px：
   // 不排除页头会被“页头完全重合”误导成 0 位移

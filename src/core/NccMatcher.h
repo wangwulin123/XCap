@@ -36,6 +36,10 @@ struct MatchConfig {
   double threshold = 0.92;   // NCC 接受阈值（技术方案 §7.2）
   // 平均灰度绝对差兜底阈值：纯色页面 NCC 方差太小，逐像素几乎相同也应当接受
   double maxMeanAbsDiff = 6.0;
+  // 兜底还必须满足「逐点几乎相同」的比例下限：网格线/滚动条这类高对比离群点会把 NCC
+  // 从 0.99 拉到 0.2，但画面其实只有 8% 的采样点不一致；反过来"行均值相同、画面完全不同"
+  // 的一致率接近 0，靠这条挡在门外（技术方案 §7.2 判定）
+  double minAgreeRatio = 0.9;
   int stickyHeaderPx = 64;   // 新帧顶部不参与位移投票的粘性区
   int maxSearchPermille = 900;  // 搜索范围上限＝上一帧高度的 90%
   int minOverlapRows = 32;      // 重叠区不足 32 行不做匹配

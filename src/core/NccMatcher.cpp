@@ -11,6 +11,20 @@ struct Candidate {
   double score = -2.0;
 };
 
+// 二维采样统计：score、逐样本方差，以及「逐点几乎相等」的比例。
+// 后者的用途：大面积纯色块 + 滚动条/网格线时 NCC 会被少量高对比离群点拉垮，
+// 但绝大多数采样点其实逐点相同——用逐点一致率做兜底比行均值稳得多。
+struct NccStats {
+  double score = -2.0;
+  double varianceA = 0.0;
+  double varianceB = 0.0;
+  double agreeRatio = 0.0;
+  int count = 0;
+};
+
+// 判定「逐点相等」的灰度容差：网页纯色块受抗锯齿/亚像素影响会有 1~2 级抖动
+constexpr double kAgreeTolerance = 8.0;
+
 // 行剖面：把每行中央采样列取均值，滚动位移估计只需一维序列（O(rows) 而不是 O(rows×cols)）
 std::vector<float> RowProfile(const GrayImage& gray, int x0, int width, int columnStep) {
   std::vector<float> profile(static_cast<size_t>(gray.height), 0.f);
@@ -64,6 +78,65 @@ double ProfileNcc(const std::vector<float>& a, int ay0, const std::vector<float>
   return cov / std::sqrt(varA * varB);
 }
 
+// 二维采样统计：score 与两帧各自的逐样本方差（灰度级²）。
+// 方差小＝画面近乎纯色，此时 NCC 分母趋零、没有判别力，需要另一条兜底口径。
+NccStats NccSampleStats(const GrayImage& a, int ax0, int ay0, const GrayImage& b, int bx0, int by0,
+                        int w, int rows, int rowStep, int colStep) {
+  const int rs = std::max(1, rowStep);
+  const int cs = std::max(1, colStep);
+  NccStats stats;
+  int count = 0;
+  int agree = 0;
+  double sumA = 0.0;
+  double sumB = 0.0;
+  double sumAA = 0.0;
+  double sumBB = 0.0;
+  double sumAB = 0.0;
+  for (int y = 0; y < rows; y += rs) {
+    const int ay = ay0 + y;
+    const int by = by0 + y;
+    if (ay < 0 || ay >= a.height || by < 0 || by >= b.height) {
+      return NccStats{};
+    }
+    for (int x = 0; x < w; x += cs) {
+      const int ax = ax0 + x;
+      const int bx = bx0 + x;
+      if (ax < 0 || ax >= a.width || bx < 0 || bx >= b.width) {
+        return NccStats{};
+      }
+      const double va = a.At(ax, ay);
+      const double vb = b.At(bx, by);
+      sumA += va;
+      sumB += vb;
+      sumAA += va * va;
+      sumBB += vb * vb;
+      sumAB += va * vb;
+      if (std::abs(va - vb) <= kAgreeTolerance) {
+        ++agree;
+      }
+      ++count;
+    }
+  }
+  if (count < 4) {
+    return NccStats{};
+  }
+  const double n = static_cast<double>(count);
+  const double cov = n * sumAB - sumA * sumB;
+  const double varA = n * sumAA - sumA * sumA;
+  const double varB = n * sumBB - sumB * sumB;
+  stats.count = count;
+  stats.agreeRatio = static_cast<double>(agree) / n;
+  stats.varianceA = varA / (n * n);  // 逐样本方差
+  stats.varianceB = varB / (n * n);
+  if (varA <= 1e-9 || varB <= 1e-9) {
+    // 各自几乎没有变化：两帧都近似纯色时视为完全相同
+    stats.score = (varA <= 1e-9 && varB <= 1e-9 && std::abs(sumA - sumB) < 1.0) ? 1.0 : 0.0;
+    return stats;
+  }
+  stats.score = cov / std::sqrt(varA * varB);
+  return stats;
+}
+
 }  // namespace
 
 uint8_t LumaOf(uint32_t bgra) {
@@ -105,48 +178,7 @@ GrayImage ToGray(const Bitmap& bitmap, int scale) {
 
 double NccScore(const GrayImage& a, int ax0, int ay0, const GrayImage& b, int bx0, int by0,
                 int w, int rows, int rowStep, int colStep) {
-  const int rs = std::max(1, rowStep);
-  const int cs = std::max(1, colStep);
-  int count = 0;
-  double sumA = 0.0;
-  double sumB = 0.0;
-  double sumAA = 0.0;
-  double sumBB = 0.0;
-  double sumAB = 0.0;
-  for (int y = 0; y < rows; y += rs) {
-    const int ay = ay0 + y;
-    const int by = by0 + y;
-    if (ay < 0 || ay >= a.height || by < 0 || by >= b.height) {
-      return -2.0;
-    }
-    for (int x = 0; x < w; x += cs) {
-      const int ax = ax0 + x;
-      const int bx = bx0 + x;
-      if (ax < 0 || ax >= a.width || bx < 0 || bx >= b.width) {
-        return -2.0;
-      }
-      const double va = a.At(ax, ay);
-      const double vb = b.At(bx, by);
-      sumA += va;
-      sumB += vb;
-      sumAA += va * va;
-      sumBB += vb * vb;
-      sumAB += va * vb;
-      ++count;
-    }
-  }
-  if (count < 4) {
-    return -2.0;
-  }
-  const double n = static_cast<double>(count);
-  const double cov = n * sumAB - sumA * sumB;
-  const double varA = n * sumAA - sumA * sumA;
-  const double varB = n * sumBB - sumB * sumB;
-  if (varA <= 1e-9 || varB <= 1e-9) {
-    // 各自几乎没有变化：两帧都近似纯色时视为完全相同
-    return (varA <= 1e-9 && varB <= 1e-9 && std::abs(sumA - sumB) < 1.0) ? 1.0 : 0.0;
-  }
-  return cov / std::sqrt(varA * varB);
+  return NccSampleStats(a, ax0, ay0, b, bx0, by0, w, rows, rowStep, colStep).score;
 }
 
 MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
@@ -219,14 +251,17 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
             [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
 
   Candidate verified;
+  double verifiedAgree = 0.0;
   for (const Candidate& candidate : refined) {
     const int overlap = overlapAt(candidate.offset);
-    const double score = NccScore(grayPrev, bandX, candidate.offset + sticky, grayNext, bandX, sticky,
-                                  bandWidth, overlap, config.fineRowStep, config.fineColumnStep);
-    if (score > verified.score) {
-      verified = Candidate{candidate.offset, score};
+    const NccStats stats = NccSampleStats(grayPrev, bandX, candidate.offset + sticky, grayNext,
+                                          bandX, sticky, bandWidth, overlap, config.fineRowStep,
+                                          config.fineColumnStep);
+    if (stats.score > verified.score) {
+      verified = Candidate{candidate.offset, stats.score};
+      verifiedAgree = stats.agreeRatio;
     }
-    if (score >= config.threshold) {
+    if (stats.score >= config.threshold) {
       break;
     }
   }
@@ -257,9 +292,12 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
     }
   }
   outcome.meanAbsDiff = profileDiff;
-  // 纯色/大面积空白页：NCC 方差极小，但逐行几乎完全相同 → 接受
-  outcome.matched =
-      verified.score >= config.threshold || outcome.meanAbsDiff <= config.maxMeanAbsDiff;
+  // 兜底口径：NCC 被少量高对比离群点（网格线、滚动条、浮层）拉垮时，
+  // 只要绝大多数采样点逐点相同且行均值也几乎一致，就仍判为同一段内容；
+  // 反过来「行均值相同但画面完全不同」的一致率会接近 0，不会被误放行
+  outcome.matched = verified.score >= config.threshold ||
+                    (verifiedAgree >= config.minAgreeRatio &&
+                     outcome.meanAbsDiff <= config.maxMeanAbsDiff);
   return outcome;
 }
 
