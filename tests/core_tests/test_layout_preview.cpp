@@ -50,8 +50,20 @@ TEST(layout_preview_grows_with_frames) {
   EXPECT_NEAR(234.0, out.previewPos.y, kEps);    // 腰部 500 - 533/2
 }
 
-TEST(layout_preview_flips_left_when_right_side_too_narrow) {
+TEST(layout_preview_prefers_real_content_height) {
+  // 拼接会因重叠/粘性头短于「选区高×帧数」，真实累计高必须优先，否则缩略图会被纵向拉长
   LayoutInput in = BaseInput();
+  in.frameCount = 5;         // 按帧数估算会是 400 × 6 = 2400
+  in.contentHeight = 580.0;  // 实际只拼出 580
+  const LayoutOutput out = xcap::Solve(in);
+
+  EXPECT_EQ(LayoutOutput::PVPlace::Right, out.pvPlace);
+  EXPECT_NEAR(200.0, out.previewWidth, kEps);
+  EXPECT_NEAR(193.0, out.previewHeight, kEps);  // 580 / 3 取整，而不是 2400 / 3
+  EXPECT_NEAR(1.0 / 3.0, out.previewScale, 1e-6);
+}
+
+TEST(layout_preview_flips_left_when_right_side_too_narrow) {  LayoutInput in = BaseInput();
   in.sel = RectD{1400.0, 300.0, 400.0, 400.0};  // 右侧只剩 108 < 133
   const LayoutOutput out = xcap::Solve(in);
 

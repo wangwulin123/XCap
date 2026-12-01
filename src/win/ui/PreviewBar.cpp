@@ -65,6 +65,11 @@ void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysi
   in.decisionBar = SizeD{static_cast<double>(decisionWidthDip),
                          static_cast<double>(decisionHeightDip)};
   in.frameCount = frameCount_;
+  // 缩略图就是真实长图的等比缩小：用它自己的宽高比换算出已拼总高（DIP），
+  // 比「选区高 × 帧数」更贴近实际（拼接会重叠，帧数只是上限）
+  if (image.pixels != nullptr && image.width > 0 && image.height > 0) {
+    in.contentHeight = area.w * static_cast<double>(image.height) / static_cast<double>(image.width);
+  }
   in.longMode = true;
   const LayoutOutput layout = Solve(in);
   place_ = layout.pvPlace;

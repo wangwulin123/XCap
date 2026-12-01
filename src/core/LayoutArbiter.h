@@ -38,7 +38,10 @@ struct LayoutInput {
   RectD workArea;                         // 锚定屏工作区（DIP，已扣任务栏）
   SizeD decisionBar;                      // 决策条实测尺寸（随「长截图」标识变化）
   SizeD sizeTag;                          // 尺寸标签实测宽度（高度固定 tok::kSizeTagH）
-  int frameCount = 0;                     // 已拼接帧数（不含首帧；预览高 = 采集区高 × (帧数+1)）
+  int frameCount = 0;                     // 已拼接帧数（不含首帧）
+  // 已拼内容总高（DIP）。长截图里真实累计高与「选区高×帧数」并不相等（重叠、粘性头都会少算），
+  // 预览按它等比缩放；传 0 表示没有真实值，退回用 frameCount 估算
+  double contentHeight = 0.0;
   bool longMode = false;                  // 是否处于长截图
   bool selectionIsFullScreen = false;     // 整屏选中（调用方按"选区≈整屏"判定后传入）
 };

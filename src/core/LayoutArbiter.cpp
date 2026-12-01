@@ -51,7 +51,11 @@ PreviewLayout SolvePreview(const LayoutInput& in, double workL, double workT, do
   const double gapBottom = tok::kPreviewGapBottom;
 
   const double wantW = in.sel.w * tok::kPreviewRatio;
-  const double contentH = in.sel.h * static_cast<double>(std::max(0, in.frameCount) + 1);
+  // 真实累计高优先：拼接会因重叠/粘性头而短于「选区高×帧数」，
+  // 按帧数估算会把缩略图纵向拉长，蓝框比例也跟着失真
+  const double contentH =
+      in.contentHeight > 0.0 ? in.contentHeight
+                             : in.sel.h * static_cast<double>(std::max(0, in.frameCount) + 1);
   const double fullH = (workB - edge) - (workT + edge);
   const double rightSpace = (workR - edge) - (selRight + gap);
   const double leftSpace = (in.sel.x - gap) - (workL + edge);
@@ -162,7 +166,18 @@ LayoutOutput Solve(const LayoutInput& in) {
 
   double left = alignRight(selRight);
   double top = below;
+  // 档 3：落入选区内部右下、内缩 10（原型 placeDecision 的 else 分支）
+  const auto placeInside = [&]() {
+    out.dbPlace = LayoutOutput::DBPlace::Inside;
+    top = FitStart(std::max(in.sel.y + tok::kDecisionInset, selBottom - dbH - tok::kDecisionInset),
+                   workT, workB, dbH);
+    left = alignRight(selRight - tok::kDecisionInset);
+    if (left + dbW > selRight) {
+      left = std::max(in.sel.x, selRight - dbW);
+    }
+  };
 
+  // 避让只看预览在上/下两档（原型 placeDecision 的 avoid 参数只有这两种取值）
   if (previewOnTop && belowOK) {
     out.dbPlace = LayoutOutput::DBPlace::Below;
   } else if (previewOnBottom && aboveOK) {
@@ -176,14 +191,7 @@ LayoutOutput Solve(const LayoutInput& in) {
     out.dbPlace = LayoutOutput::DBPlace::Above;
     top = above;
   } else {
-    // 档 3：落入选区内部右下、内缩 10
-    out.dbPlace = LayoutOutput::DBPlace::Inside;
-    top = FitStart(std::max(in.sel.y + tok::kDecisionInset, selBottom - dbH - tok::kDecisionInset),
-                   workT, workB, dbH);
-    left = alignRight(selRight - tok::kDecisionInset);
-    if (left + dbW > selRight) {
-      left = std::max(in.sel.x, selRight - dbW);
-    }
+    placeInside();
   }
 
   out.decisionPos = PointD{left, top};
