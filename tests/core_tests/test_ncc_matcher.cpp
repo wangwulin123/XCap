@@ -172,6 +172,23 @@ TEST(ncc_rejects_same_rows_different_columns) {
   EXPECT_FALSE(result.matched);
 }
 
+TEST(ncc_pyramid_and_flat_search_agree) {
+  // 金字塔只是提速手段，位移结果必须与全分辨率搜索一致（含非 4 的倍数位移）
+  const xcap::Bitmap tall = MakeTallImage(96, 400);
+  const xcap::Bitmap prev = CropRows(tall, 0, 160);
+  const xcap::Bitmap next = CropRows(tall, 37, 160);
+
+  xcap::MatchConfig flat;
+  flat.usePyramid = false;
+  const xcap::MatchOutcome withPyramid = xcap::MatchVerticalShift(prev, next);
+  const xcap::MatchOutcome withoutPyramid = xcap::MatchVerticalShift(prev, next, flat);
+
+  EXPECT_TRUE(withPyramid.matched);
+  EXPECT_TRUE(withoutPyramid.matched);
+  EXPECT_EQ(37, withPyramid.offset);
+  EXPECT_EQ(withoutPyramid.offset, withPyramid.offset);
+}
+
 TEST(ncc_excludes_sticky_header_from_voting) {
   // 两帧顶部 64 行是固定的页头（内容相同），正文滚动 24px：
   // 不排除页头会被“页头完全重合”误导成 0 位移

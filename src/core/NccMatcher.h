@@ -43,6 +43,8 @@ struct MatchConfig {
   int stickyHeaderPx = 64;   // 新帧顶部不参与位移投票的粘性区
   int maxSearchPermille = 900;  // 搜索范围上限＝上一帧高度的 90%
   int minOverlapRows = 32;      // 重叠区不足 32 行不做匹配
+  // 金字塔粗筛：先在 1/2 分辨率上找候选位移，再回原分辨率精配/核验（技术方案 §7.2 步骤 1）
+  bool usePyramid = true;
 };
 
 struct MatchOutcome {
