@@ -119,3 +119,88 @@ TEST(layout_preview_absent_outside_long_mode) {
   EXPECT_NEAR(0.0, out.previewWidth, kEps);
   EXPECT_NEAR(0.0, out.previewHeight, kEps);
 }
+
+namespace {
+
+RectD RectAt(xcap::PointD p, SizeD s) { return RectD{p.x, p.y, s.w, s.h}; }
+
+bool Inside(const RectD& inner, const RectD& outer) {
+  return inner.x >= outer.x - kEps && inner.y >= outer.y - kEps &&
+         inner.x + inner.w <= outer.x + outer.w + kEps &&
+         inner.y + inner.h <= outer.y + outer.h + kEps;
+}
+
+bool Overlaps(const RectD& a, const RectD& b) {
+  return a.x < b.x + b.w - kEps && b.x < a.x + a.w - kEps && a.y < b.y + b.h - kEps &&
+         b.y < a.y + a.h - kEps;
+}
+
+}  // namespace
+
+// 回归矩阵：任何工作区/选区/帧数/内容长度组合下，三个浮层都不能被裁到工作区外，
+// 且决策条与长截图预览不能互相压住（含窄选区 + 左右档预览这种会占满整幅高度的情况）。
+TEST(layout_matrix_floats_stay_inside_and_never_overlap) {
+  const SizeD decision{220.0, 44.0};
+  const SizeD tag{120.0, 24.0};
+  const RectD works[] = {RectD{0.0, 0.0, 1280.0, 680.0}, RectD{0.0, 0.0, 1920.0, 1040.0},
+                         RectD{1920.0, 0.0, 2560.0, 1400.0}};
+  const int frameCounts[] = {0, 3, 40};
+
+  for (const RectD& work : works) {
+    const double w = work.w;
+    const double h = work.h;
+    const double ox = work.x;
+    const double oy = work.y;
+    const RectD selections[] = {
+        RectD{ox, oy, w, h},                                        // 整屏
+        RectD{ox + w * 0.4, oy + h * 0.4, 40.0, 40.0},              // 小选区
+        RectD{ox + 4.0, oy + h * 0.5, 60.0, 200.0},                 // 贴左窄选区
+        RectD{ox + w - 64.0, oy + h * 0.2, 60.0, 300.0},            // 贴右窄选区
+        RectD{ox + w * 0.05, oy + h * 0.5, w * 0.9, 80.0},          // 宽扁
+        RectD{ox + w * 0.3, oy + 4.0, 300.0, h - 8.0},              // 贴上下高选区
+        RectD{ox + w * 0.5, oy + h * 0.5, 12.0, 12.0},              // 极小
+    };
+    for (const RectD& sel : selections) {
+      for (const int frames : frameCounts) {
+        for (const bool longMode : {false, true}) {
+          LayoutInput in;
+          in.workArea = work;
+          in.decisionBar = decision;
+          in.sizeTag = tag;
+          in.sel = sel;
+          in.frameCount = frames;
+          // 真实累计高：每滚一屏只多出约 6 成内容（重叠/粘性头会让它少于 选区高×帧数）
+          in.contentHeight = frames == 0 ? 0.0 : sel.h * (1.0 + frames * 0.6);
+          in.longMode = longMode;
+          in.selectionIsFullScreen = sel.w >= w - kEps && sel.h >= h - kEps;
+          const LayoutOutput out = xcap::Solve(in);
+
+          const RectD bar = RectAt(out.decisionPos, decision);
+          const RectD tagRect = RectAt(out.sizeTagPos, tag);
+          const RectD previewRect =
+              longMode ? RectAt(out.previewPos, SizeD{out.previewWidth, out.previewHeight})
+                       : RectD{0.0, 0.0, 0.0, 0.0};
+          const bool barInside = Inside(bar, work);
+          const bool tagInside = Inside(tagRect, work);
+          const bool pvInside = !longMode || Inside(previewRect, work);
+          // 决策条比采集区还宽时，它无论贴哪边都会横跨预览所在的那条竖带，
+          // 而左右档预览可以占满整幅高度 —— 这种组合下两浮层不重叠在几何上做不到，
+          // 只要求都在工作区内；其余组合必须严格不重叠
+          const bool overlapForgivable = decision.w > sel.w + kEps;
+          const bool overlap = longMode && Overlaps(bar, previewRect) && !overlapForgivable;
+          if (!barInside || !tagInside || !pvInside || overlap) {
+            std::printf("  失败用例 选区=(%.0f,%.0f,%.0fx%.0f) 帧=%d 长截图=%d 条=%d 预览=%d "
+                        "条内=%d 标签内=%d 预览内=%d 重叠=%d\n",
+                        sel.x, sel.y, sel.w, sel.h, frames, longMode ? 1 : 0,
+                        static_cast<int>(out.dbPlace), static_cast<int>(out.pvPlace),
+                        barInside ? 1 : 0, tagInside ? 1 : 0, pvInside ? 1 : 0, overlap ? 1 : 0);
+          }
+          EXPECT_TRUE(barInside);
+          EXPECT_TRUE(tagInside);
+          EXPECT_TRUE(pvInside);
+          EXPECT_FALSE(overlap);
+        }
+      }
+    }
+  }
+}
