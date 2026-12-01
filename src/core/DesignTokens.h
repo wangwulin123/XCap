@@ -175,28 +175,50 @@ inline constexpr float kSizeTagPadX = 9.f;
 inline constexpr float kSizeTagInsideShift = 76.f;   // 整屏时移入内部并左移 76
 
 // ---------------------------------------------------------------------------
-// 长截图预览条 / 引导卡 / 状态胶囊
+// 长截图预览（原型 2026-12 修订：真实长截图缩略）
+// 初始缩放 = 采集区宽 × 1/3；撞到工作区边缘 4px 后锁高、等比收窄宽度
 // ---------------------------------------------------------------------------
-inline constexpr float kPreviewW = 68.f;
-inline constexpr float kPreviewGap = 8.f;        // 距采集区右/左 8
-inline constexpr float kPreviewSafe = 8.f;       // 内嵌时内缩 8
-inline constexpr float kPreviewRadius = kRadiusMd;
-inline constexpr float kPreviewPad = 7.f;
-inline constexpr float kPreviewBase = 90.f;      // 缩略图初始高
-inline constexpr float kPreviewPerFrame = 16.f;  // 每帧 +16
-inline constexpr float kPreviewProgressH = 3.f;  // 底部蓝进度
-inline constexpr float kPreviewMiniBadge = 32.f; // 降级迷你徽标 32×32
-inline constexpr float kPreviewFrameGap = 8.f;   // 帧间隔 8
-inline constexpr float kPreviewHeadPadBottom = 6.f;
+inline constexpr float kPreviewRatio = 1.f / 3.f;     // 初始宽 = 采集区宽 × 1/3
+inline constexpr float kPreviewGap = 8.f;             // 距采集区右/左/上 8
+inline constexpr float kPreviewGapBottom = 4.f;       // 预览落在采集区下方时 4
+inline constexpr float kPreviewEdge = 4.f;            // 工作区边缘安全距
+inline constexpr float kPreviewMinH = 60.f;           // 该方向至少留这么高才可用
+inline constexpr float kPreviewMinW = 24.f;           // 极长图时宽度下限
+inline constexpr float kPreviewRadius = 9.f;
+inline constexpr float kPreviewInset = 1.f;           // 内容内缩 1
+inline constexpr float kPreviewBorderAlpha = 0.16f;
+inline constexpr float kPreviewBgAlpha = 0.74f;
+inline constexpr float kPreviewSafe = 8.f;            // 尺寸标签等内缩沿用（旧令牌）
+inline constexpr Color kSelBoxBorder = Color::FromRgb(0x5A8CFF);
+inline constexpr float kSelBoxBorderAlpha = 0.92f;
+inline constexpr Color kSelBoxFill = Color::FromRgb(0x7AA6FF);
+inline constexpr float kSelBoxFillAlpha = 0.10f;
+inline constexpr float kSelBoxMinH = 3.f;
+inline constexpr float kPreviewShadowAlpha = 0.46f;
 
-inline constexpr float kGuideRadius = kRadiusLg;
-inline constexpr float kGuidePadX = 24.f;
-inline constexpr float kGuidePadY = 16.f;
+// ---------------------------------------------------------------------------
+// 长截图采集区横幅（原型 .lf-banner）：常态引导与异常告警共用
+// ---------------------------------------------------------------------------
+inline constexpr float kBannerH = 32.f;
+inline constexpr float kBannerTopInset = 8.f;
+inline constexpr float kBannerRadius = kRadiusMd;
+inline constexpr float kBannerPadX = 13.f;
+inline constexpr float kBannerIcon = 15.f;
+inline constexpr float kBannerIconGap = 8.f;
+inline constexpr float kBannerWidthPad = 16.f;        // 宽度 ≤ 采集区宽 − 16
+inline constexpr float kBannerFont = 11.5f;
+inline constexpr int kBannerAutoHideMs = 3000;
+inline constexpr Color kBannerText = Color::FromRgb(0xD8E4FF);
+inline constexpr Color kBannerWarnText = Color::FromRgb(0xFDE2A8);
+inline constexpr Color kBannerBg = Color::FromRgb(0x090E1A);
+inline constexpr float kBannerBgAlpha = 0.90f;
+inline constexpr Color kBannerWarnBg = Color::FromRgb(0x1A1105);
+inline constexpr float kBannerWarnBgAlpha = 0.94f;
+inline constexpr Color kBannerBorder = Color::FromRgb(0x7AA6FF);
+inline constexpr float kBannerBorderAlpha = 0.34f;
+inline constexpr float kBannerWarnBorderAlpha = 0.52f;
 
-inline constexpr float kPillH = 28.f;
-inline constexpr float kPillTopOffset = 14.f;
-
-// 决策条「长截图中」标识（原型 .db-label L395）：高 26、左右内边距 11、圆点 6 + 间距 7
+// 决策条「长截图」标识（原型 .db-label）：高 26、左右内边距 11、圆点 6 + 间距 7
 inline constexpr Color kPillDot = Color::FromRgb(0x7AA6FF);
 inline constexpr Color kPillText = Color::FromRgb(0xC7DAFF);
 inline constexpr float kPillLabelH = 26.f;
@@ -208,20 +230,8 @@ inline constexpr float kPillMarginRight = 4.f;
 inline constexpr float kPillFont = 11.5f;
 inline constexpr float kPillBgAlpha = 0.20f;
 inline constexpr float kPillBorderAlpha = 0.45f;
-
-// 长截图引导卡（原型 .lf-guide L425）与状态提示（.lf-tip L450）
-inline constexpr float kGuideBgAlpha = 0.82f;
-inline constexpr float kGuideBorderAlpha = 0.32f;
-inline constexpr float kGuideTitleFont = 13.f;
-inline constexpr float kGuideSubFont = 11.f;
-inline constexpr float kGuideIconSize = 26.f;
-inline constexpr float kGuideGap = 6.f;
-inline constexpr Color kTipText = Color::FromRgb(0xCFE0FF);
-inline constexpr float kTipFont = 11.5f;
-inline constexpr float kTipPadX = 12.f;
+// 告警色（横幅图标/边框共用）
 inline constexpr Color kWarnColor = Color::FromRgb(0xF59E0B);
-inline constexpr Color kWarnText = Color::FromRgb(0xFDE2A8);
-inline constexpr float kWarnBorderAlpha = 0.45f;
 
 // ---------------------------------------------------------------------------
 // 托盘菜单

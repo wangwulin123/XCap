@@ -1,5 +1,6 @@
-// 长截图预览条（实施计划 T2.4a/T2.4b）：宽 68、头部「预览 / N 屏」、缩略图、底部 3px 进度。
-// 位置与高度全部来自 LayoutArbiter::Solve（四档：右 → 左 → 采集区内 → 迷你徽标）。
+// 长截图预览图（原型 2026-12 修订）：真实拼接图的等比缩小版。
+// 初始宽 = 采集区宽 × 1/3；右 → 左 → 上 → 下 → 全屏内嵌五档定位；
+// 撞到工作区边缘 4px 后锁高、等比收窄宽度；顶部蓝框标示原始选区在长图中的位置。
 #pragma once
 
 #include <windows.h>
@@ -15,15 +16,12 @@
 
 namespace xcap {
 
-// 纯函数：缩略图高度 = min(max(80, 采集区高 − 头部 36 − 安全 16), 90 + 帧数 × 16)
-// 头部固定 36（原型 LFP_LABEL），窗口总高 = 缩略图 + 头部
-struct PreviewBarSize {
-  float widthDip = tok::kPreviewW;
-  float thumbDip = 0.f;
-  float totalDip = 0.f;
-  bool mini = false;
+// 缩略图像素（调用期间有效，PreviewBar 内部只读不持有）
+struct PreviewImage {
+  const uint32_t* pixels = nullptr;
+  int width = 0;
+  int height = 0;
 };
-PreviewBarSize SolvePreviewBarSize(int frameCount, float captureAreaHeightDip);
 
 class PreviewBar {
  public:
@@ -35,16 +33,18 @@ class PreviewBar {
 
   bool Create(HINSTANCE instance, D2DRenderer* renderer);
 
-  // 摆位并显示：capturePhysical 为采集区（虚拟桌面物理像素），frameCount 决定高度
-  void Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysical, int frameCount);
+  // 摆位并显示：capturePhysical 为采集区（虚拟桌面物理像素），frameCount 不含首帧；
+  // decisionSizeDip 用于内嵌档给决策条预留高度
+  void Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysical, int frameCount,
+            const PreviewImage& image, float decisionWidthDip, float decisionHeightDip);
   void Hide();
   bool IsVisible() const { return visible_; }
   HWND hwnd() const { return hwnd_; }
 
   const Rect& physicalRect() const { return windowRect_; }
   LayoutOutput::PVPlace place() const { return place_; }
-  const PreviewBarSize& size() const { return size_; }
   int frameCount() const { return frameCount_; }
+  float scale() const { return scale_; }
 
   // 测试：最近一次提交前的预乘 DIB（BGRA）
   const uint32_t* surfaceBitsForTest() const { return surfaceBits_; }
@@ -55,7 +55,7 @@ class PreviewBar {
   static LRESULT CALLBACK WndProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
   void EnsureSurface();
-  void Paint();
+  void Paint(const PreviewImage& image);
 
   HWND hwnd_ = nullptr;
   HINSTANCE instance_ = nullptr;
@@ -64,8 +64,9 @@ class PreviewBar {
   MonitorInfo monitor_;
   Rect windowRect_;
   LayoutOutput::PVPlace place_ = LayoutOutput::PVPlace::Right;
-  PreviewBarSize size_;
   int frameCount_ = 0;
+  float scale_ = 0.f;
+  float selBoxDip_ = 0.f;
 
   HDC memoryDc_ = nullptr;
   HBITMAP bitmap_ = nullptr;

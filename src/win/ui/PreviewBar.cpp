@@ -1,39 +1,19 @@
+// 长截图预览图实现（原型 2026-12 修订）：真实缩略 + 五档定位 + 蓝框。
 #include "ui/PreviewBar.h"
 
 #include <algorithm>
 #include <cstring>
 
-#include "ui/Icons.h"
-
 namespace xcap {
 namespace {
 
 constexpr const wchar_t* kPreviewClass = L"XCap.PreviewBar";
-// 原型 .lf-head 固定高度（LFP_LABEL）：头部行 + 底部 6 间距
-constexpr float kLabelDip = 36.f;
-constexpr float kHeadPadBottom = 6.f;
-constexpr float kMinThumbDip = 80.f;
-
-int RoundToInt(float value) { return static_cast<int>(value >= 0.f ? value + 0.5f : value - 0.5f); }
 
 uint32_t DpiOf(const MonitorInfo& monitor) {
   return static_cast<uint32_t>((monitor.scale > 0.f ? monitor.scale : 1.f) * 96.f + 0.5f);
 }
 
 }  // namespace
-
-PreviewBarSize SolvePreviewBarSize(int frameCount, float captureAreaHeightDip) {
-  PreviewBarSize size;
-  const int frames = std::max(0, frameCount);
-  const float want = tok::kPreviewBase + static_cast<float>(frames) * tok::kPreviewPerFrame;
-  float maxThumb = 1e9f;
-  if (captureAreaHeightDip > 0.f) {
-    maxThumb = captureAreaHeightDip - kLabelDip - tok::kPreviewSafe * 2.f;
-  }
-  size.thumbDip = std::min(want, std::max(kMinThumbDip, maxThumb));
-  size.totalDip = size.thumbDip + kLabelDip;
-  return size;
-}
 
 PreviewBar::~PreviewBar() {
   if (memoryDc_ != nullptr) {
@@ -69,7 +49,8 @@ bool PreviewBar::Create(HINSTANCE instance, D2DRenderer* renderer) {
   return hwnd_ != nullptr;
 }
 
-void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysical, int frameCount) {
+void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysical, int frameCount,
+                      const PreviewImage& image, float decisionWidthDip, float decisionHeightDip) {
   if (hwnd_ == nullptr) {
     return;
   }
@@ -78,30 +59,21 @@ void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysi
   const RectF work = PhysicalToDip(monitor_.physicalWork, monitor_);
   const RectF area = PhysicalToDip(capturePhysical, monitor_);
 
-  size_ = SolvePreviewBarSize(frameCount_, area.h);
-
   LayoutInput in;
   in.sel = RectD{area.x, area.y, area.w, area.h};
   in.workArea = RectD{work.x, work.y, work.w, work.h};
+  in.decisionBar = SizeD{static_cast<double>(decisionWidthDip),
+                         static_cast<double>(decisionHeightDip)};
   in.frameCount = frameCount_;
   in.longMode = true;
-  in.preview = SizeD{tok::kPreviewW, size_.thumbDip};
-  in.statePill = SizeD{0.0, tok::kPillH};
   const LayoutOutput layout = Solve(in);
   place_ = layout.pvPlace;
-  size_.mini = place_ == LayoutOutput::PVPlace::Mini;
-  if (size_.mini) {
-    size_.thumbDip = tok::kPreviewMiniBadge;
-    size_.totalDip = tok::kPreviewMiniBadge;
-  }
+  scale_ = static_cast<float>(layout.previewScale);
+  selBoxDip_ = static_cast<float>(layout.previewSelBox);
 
-  const float widthDip = size_.mini ? tok::kPreviewMiniBadge : tok::kPreviewW;
-  float y = static_cast<float>(layout.previewPos.y);
-  // 布局按缩略图高度算位置；窗口还带 36 的头部，向下再夹一次保证整窗不出工作区
-  const float maxY = work.y + work.h - tok::kPreviewSafe - size_.totalDip;
-  y = std::clamp(y, work.y + tok::kPreviewSafe, std::max(work.y + tok::kPreviewSafe, maxY));
-  const RectF rect{static_cast<float>(layout.previewPos.x), y, widthDip, size_.totalDip};
-
+  const RectF rect{static_cast<float>(layout.previewPos.x), static_cast<float>(layout.previewPos.y),
+                   static_cast<float>(std::max(1.0, layout.previewWidth)),
+                   static_cast<float>(std::max(1.0, layout.previewHeight))};
   windowRect_ = DipToPhysical(rect, monitor_);
   ::SetWindowPos(hwnd_, HWND_TOPMOST, windowRect_.x, windowRect_.y, windowRect_.w, windowRect_.h,
                  SWP_NOACTIVATE);
@@ -110,7 +82,7 @@ void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysi
                  SWP_NOACTIVATE);
   visible_ = true;
   EnsureSurface();
-  Paint();
+  Paint(image);
 }
 
 void PreviewBar::Hide() {
@@ -161,63 +133,85 @@ void PreviewBar::EnsureSurface() {
   surfaceHeight_ = height;
 }
 
-void PreviewBar::Paint() {
+void PreviewBar::Paint(const PreviewImage& image) {
   if (hwnd_ == nullptr || memoryDc_ == nullptr || surfaceBits_ == nullptr || renderer_ == nullptr) {
     return;
   }
   const uint32_t dpi = DpiOf(monitor_);
+  const int w = surfaceWidth_;
+  const int h = surfaceHeight_;
   std::memset(surfaceBits_, 0,
-              static_cast<size_t>(surfaceWidth_) * static_cast<size_t>(surfaceHeight_) *
-                  sizeof(uint32_t));
-  if (!renderer_->BeginFrame(memoryDc_, surfaceWidth_, surfaceHeight_)) {
+              static_cast<size_t>(w) * static_cast<size_t>(h) * sizeof(uint32_t));
+
+  const float radiusPx = tok::Scale(tok::kPreviewRadius, dpi);
+  const int insetPx = std::max(1, tok::RoundToPx(tok::kPreviewInset, dpi));
+  const int contentW = std::max(1, w - insetPx * 2);
+  const int contentH = std::max(1, h - insetPx * 2);
+  const bool hasImage = image.pixels != nullptr && image.width > 0 && image.height > 0;
+
+  // GDI 会写满整块矩形：先按圆角裁掉四角，缩放比不一致时用 HALFTONE
+  HRGN region = ::CreateRoundRectRgn(0, 0, w + 1, h + 1, static_cast<int>(radiusPx * 2.f),
+                                     static_cast<int>(radiusPx * 2.f));
+  if (region != nullptr) {
+    ::SelectClipRgn(memoryDc_, region);
+  }
+  if (hasImage) {
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = image.width;
+    info.bmiHeader.biHeight = -image.height;  // 负高 = 自上而下
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    ::SetStretchBltMode(memoryDc_, HALFTONE);
+    ::SetBrushOrgEx(memoryDc_, 0, 0, nullptr);
+    ::StretchDIBits(memoryDc_, insetPx, insetPx, contentW, contentH, 0, 0, image.width, image.height,
+                    image.pixels, &info, DIB_RGB_COLORS, SRCCOPY);
+  } else {
+    // 首帧前的占位：浅色底（横纹在 D2D 层补）
+    HBRUSH brush = ::CreateSolidBrush(RGB(0xFB, 0xFC, 0xFE));
+    RECT full{0, 0, w, h};
+    ::FillRect(memoryDc_, &full, brush);
+    ::DeleteObject(brush);
+  }
+  if (region != nullptr) {
+    ::SelectClipRgn(memoryDc_, nullptr);
+    ::DeleteObject(region);
+  }
+
+  if (!renderer_->BeginFrame(memoryDc_, w, h)) {
     return;
   }
-
-  const float w = static_cast<float>(surfaceWidth_);
-  const float h = static_cast<float>(surfaceHeight_);
-  const bool mini = size_.mini;
-  const bool inside = place_ == LayoutOutput::PVPlace::Inside;
-  const float radius = tok::Scale(mini ? tok::kRadiusSm : tok::kPreviewRadius, dpi);
-
-  const tok::Color bg = tok::kPreviewBg.WithAlpha(inside ? 0.94f : 0.86f);
-  renderer_->FillRoundRect(0.f, 0.f, w, h, radius, bg);
-  const tok::Color border = inside ? tok::kAccentSoft : tok::kCard.WithAlpha(0.13f);
-  renderer_->StrokeRoundRect(0.f, 0.f, w, h, radius, border, tok::Scale(1.f, dpi));
-
-  if (!mini) {
-    const float pad = tok::Scale(tok::kPreviewPad, dpi);
-    const float headH = tok::Scale(kLabelDip - kHeadPadBottom, dpi);
-    const float fontSize = tok::Scale(10.f, dpi);
-    std::wstring frames = std::to_wstring(frameCount_) + L" 屏";
-    // 头部：左「预览」、右「N 屏」（右对齐）
-    renderer_->DrawText(L"预览", pad + tok::Scale(1.f, dpi), 0.f, w - pad * 2.f, headH, fontSize,
-                        tok::kGlassTextDim.WithAlpha(0.48f), 0);
-    renderer_->DrawText(frames, pad, 0.f, w - pad * 2.f, headH, fontSize, tok::kAccentSoft, 2);
-
-    // 缩略图：浅色底 + 每 16 DIP 的横纹 + 底部 3px 蓝色进度
-    const float thumbY = headH;
-    const float thumbH = h - headH - pad;
-    const float thumbR = tok::Scale(tok::kRadiusXs + 1.f, dpi);
-    renderer_->FillRoundRect(pad, thumbY, w - pad * 2.f, thumbH, thumbR, tok::kCard);
-    const float stripe = tok::Scale(16.f, dpi);
-    for (float y = thumbY + stripe; y < thumbY + thumbH; y += stripe) {
-      renderer_->FillRect(pad, y, w - pad * 2.f, tok::Scale(1.f, dpi),
-                          tok::kGlassTextDim.WithAlpha(0.18f));
+  const float wf = static_cast<float>(w);
+  const float hf = static_cast<float>(h);
+  if (!hasImage) {
+    for (float y = 0.f; y < hf; y += tok::Scale(22.f, dpi)) {
+      renderer_->FillRect(0.f, y, wf, tok::Scale(1.f, dpi), tok::kLine3.WithAlpha(0.5f));
     }
-    const float progressH = tok::Scale(tok::kPreviewProgressH, dpi);
-    renderer_->FillRoundRect(pad, thumbY + thumbH - progressH, w - pad * 2.f, progressH,
-                             tok::Scale(1.5f, dpi), tok::kAccent);
-  } else {
-    // 迷你徽标：白色双折角，提示「预览条放不下」（降级到 32×32）
-    DrawIcon(*renderer_, IconId::BrandMark, 0.f, 0.f, w, tok::kAccentSoft);
   }
-
+  // 原始选区在长图中的位置：贴长图开头，越拼越长它越矮
+  const float selH = std::max(tok::Scale(tok::kSelBoxMinH, dpi), tok::Scale(selBoxDip_, dpi));
+  const float boxX = static_cast<float>(insetPx);
+  const float boxY = static_cast<float>(insetPx);
+  const float boxW = static_cast<float>(contentW);
+  renderer_->FillRect(boxX, boxY, boxW, selH, tok::kSelBoxFill.WithAlpha(tok::kSelBoxFillAlpha));
+  const float line = tok::Scale(1.f, dpi);
+  const tok::Color border = tok::kSelBoxBorder.WithAlpha(tok::kSelBoxBorderAlpha);
+  renderer_->FillRect(boxX, boxY, boxW, line, border);
+  renderer_->FillRect(boxX, boxY + selH - line, boxW, line, border);
+  renderer_->FillRect(boxX, boxY, line, selH, border);
+  renderer_->FillRect(boxX + boxW - line, boxY, line, selH, border);
+  // 内嵌档用更亮的蓝边，提示「预览压在采集区上」（原型 [data-place="inside"]）
+  const tok::Color frame = place_ == LayoutOutput::PVPlace::Inside
+                               ? tok::kSelBoxBorder.WithAlpha(0.60f)
+                               : tok::kCard.WithAlpha(tok::kPreviewBorderAlpha);
+  renderer_->StrokeRoundRect(0.f, 0.f, wf, hf, radiusPx, frame, tok::Scale(1.f, dpi));
   renderer_->EndFrame();
 
   // 提交为分层窗（ULW_ALPHA，预乘 alpha 由渲染器保证）
   HDC screenDc = ::GetDC(nullptr);
   POINT src{0, 0};
-  SIZE size{surfaceWidth_, surfaceHeight_};
+  SIZE size{w, h};
   POINT dst{windowRect_.x, windowRect_.y};
   BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
   ::UpdateLayeredWindow(hwnd_, screenDc, &dst, &size, memoryDc_, &src, 0, &blend, ULW_ALPHA);

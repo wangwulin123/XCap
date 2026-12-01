@@ -77,9 +77,17 @@ long long NowMs() {
       .count();
 }
 
+// 长截图横幅文案：引导与末尾两种状态要能被识别后收回，集中在这里
+constexpr const wchar_t* kScrollHint = L"滚动鼠标滚轮开始长截图";
+constexpr const wchar_t* kEndedText = L"已到内容末尾，可直接保存或复制";
+
 }  // namespace
 
-AppController::~AppController() { DestroyMessageWindow(); }
+AppController::~AppController() {
+  // 工作线程必须先停：它回调里会 PostMessage 到消息窗口并写结果队列
+  stitchWorker_.Reset();
+  DestroyMessageWindow();
+}
 
 bool AppController::RegisterWindowClass() {
   WNDCLASSEXW wc{};
@@ -126,6 +134,11 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         OnLongShotTimer();
         return 0;
       }
+      if (wParam == kBannerTimerId) {
+        // 超长/中断这类提示 3s 自动收起，不阻断采集
+        HideBanner();
+        return 0;
+      }
       break;
     case kMsgTestCommand: {
       // 管道线程把命令甩到这里执行；执行完它才拿到响应返回客户端
@@ -135,6 +148,17 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
       }
       return 0;
     }
+    case kMsgLongShotFrameDone:
+      // 拼接线程只发通知，结果已经放在 pendingFrameOutcomes_ 里
+      DrainFrameOutcomes();
+      return 0;
+    case kMsgLongShotWheel:
+      // 钩子回调投递过来的滚轮：到这里才允许做转发/注入（含 SendInput 与切前台），
+      // 在钩子回调里做会与系统输入路径互等，UI 线程卡死
+      scrollDriver_.HandleWheel(static_cast<int>(static_cast<INT_PTR>(wParam)),
+                                Point{static_cast<short>(LOWORD(lParam)),
+                                      static_cast<short>(HIWORD(lParam))});
+      return 0;
     case kMsgQuit:
       RequestQuit();
       return 0;
@@ -565,16 +589,19 @@ std::string AppController::HandleTestCommand(const std::string& command) {
   }
   if (command == "longshot") {
     EnterLongShot();
+    const StitchStats stats = stitchWorker_.stats();
     return std::string("active=") + (longShotActive_ ? "1" : "0") +
-           " frames=" + std::to_string(stitch_ != nullptr ? stitch_->frameCount() : 0) +
-           " height=" + std::to_string(stitch_ != nullptr ? stitch_->totalHeight() : 0) + "\n";
+           " frames=" + std::to_string(stats.frameCount) +
+           " height=" + std::to_string(stats.totalHeight) + "\n";
   }
   if (command == "longshot-state") {
+    const StitchStats stats = stitchWorker_.stats();
     std::string reply = std::string("active=") + (longShotActive_ ? "1" : "0") + "\n";
     reply += "paused=" + std::string(longShotPaused_ ? "1" : "0") + "\n";
-    reply += "frames=" + std::to_string(stitch_ != nullptr ? stitch_->frameCount() : 0) + "\n";
-    reply += "height=" + std::to_string(stitch_ != nullptr ? stitch_->totalHeight() : 0) + "\n";
-    reply += "pill=" + xcap::ToUtf8(statePill_.text()) + "\n";
+    reply += "frames=" + std::to_string(stats.frameCount) + "\n";
+    reply += "height=" + std::to_string(stats.totalHeight) + "\n";
+    reply += "banner=" + xcap::ToUtf8(banner_.text()) + "\n";
+    reply += "banner_kind=" + std::string(banner_.kind() == BannerKind::Warn ? "warn" : "hint") + "\n";
     reply += "preview=" + std::string(previewBar_.IsVisible() ? "1" : "0") + "\n";
     reply += "decision=" + std::string(decisionBar_.IsVisible() ? "1" : "0") + "\n";
     return reply;
@@ -586,10 +613,14 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     return std::string("wheel=") + std::to_string(delta) + "\n";
   }
   if (command == "longshot-capture") {
-    // 跳过 100ms 去抖直接抓一帧：E2E 需要确定性节奏
+    // 跳过 100ms 去抖直接抓一帧；拼接在工作线程，命令返回前等它拼完
+    // （E2E 要确定性节奏，不能靠 sleep 猜后台什么时候完成）
     CaptureLongFrame();
-    return "height=" + std::to_string(stitch_ != nullptr ? stitch_->totalHeight() : 0) + " frames=" +
-           std::to_string(stitch_ != nullptr ? stitch_->frameCount() : 0) + "\n";
+    stitchWorker_.WaitIdle();
+    DrainFrameOutcomes();
+    const StitchStats stats = stitchWorker_.stats();
+    return "height=" + std::to_string(stats.totalHeight) +
+           " frames=" + std::to_string(stats.frameCount) + "\n";
   }
   if (command == "longshot-exit") {
     ExitLongShot(true);
@@ -719,8 +750,9 @@ void AppController::ShowDecisionBar() {
 
 std::wstring AppController::CurrentSizeText() const {
   const Rect& selection = overlayHost_.selection();
-  if (longShotActive_ && stitch_ != nullptr) {
-    return std::to_wstring(selection.w) + L" × " + std::to_wstring(stitch_->totalHeight());
+  if (longShotActive_) {
+    return std::to_wstring(selection.w) + L" × " +
+           std::to_wstring(stitchWorker_.stats().totalHeight);
   }
   return std::to_wstring(selection.w) + L" × " + std::to_wstring(selection.h);
 }
@@ -741,24 +773,18 @@ void AppController::EnsureLongShotUi() {
     return;
   }
   longShotUiReady_ = true;
-  // 三个浮层各自一套渲染器（D2D 的 DC 目标不可重入），首次进入长截图时才创建
+  // 预览图与横幅各自一套渲染器（D2D 的 DC 目标不可重入），首次进入长截图时才创建
   if (!previewRenderer_.Initialize()) {
-    SPDLOG_ERROR("初始化预览条渲染器失败");
+    SPDLOG_ERROR("初始化预览图渲染器失败");
   }
   if (!previewBar_.Create(instance_, &previewRenderer_)) {
-    SPDLOG_ERROR("创建长截图预览条失败");
+    SPDLOG_ERROR("创建长截图预览图失败");
   }
-  if (!guideRenderer_.Initialize()) {
-    SPDLOG_ERROR("初始化引导卡渲染器失败");
+  if (!bannerRenderer_.Initialize()) {
+    SPDLOG_ERROR("初始化长截图横幅渲染器失败");
   }
-  if (!guideCard_.Create(instance_, &guideRenderer_)) {
-    SPDLOG_ERROR("创建长截图引导卡失败");
-  }
-  if (!pillRenderer_.Initialize()) {
-    SPDLOG_ERROR("初始化状态提示渲染器失败");
-  }
-  if (!statePill_.Create(instance_, &pillRenderer_)) {
-    SPDLOG_ERROR("创建长截图状态提示失败");
+  if (!banner_.Create(instance_, &bannerRenderer_)) {
+    SPDLOG_ERROR("创建长截图横幅失败");
   }
 }
 
@@ -774,7 +800,8 @@ void AppController::EnterLongShot() {
   }
   EnsureLongShotUi();
   // 同选区续拼（T2.5b）：切回普通截图再进长截图，帧数与累计高度都保留
-  const bool reuseCache = longShotCached_ && stitch_ != nullptr && !stitch_->broken() &&
+  const StitchStats cachedStats = stitchWorker_.stats();
+  const bool reuseCache = longShotCached_ && stitchWorker_.hasSession() && !cachedStats.broken &&
                           longShotSelection_ == selection;
   if (!reuseCache) {
     const Result<CapturedBitmap> first = overlayHost_.ComposeSelection();
@@ -789,15 +816,25 @@ void AppController::EnterLongShot() {
     frame.pixels = first.value().pixels;
     stitchDir_ = std::filesystem::path(TempWorkDir()) /
                  ("cap_" + std::to_string(::GetTickCount64()));
-    auto engine = std::make_unique<StitchEngine>(stitchDir_);
-    if (!engine->Start(frame)) {
+    if (!stitchWorker_.Start(stitchDir_, StitchConfig{}, frame)) {
       SPDLOG_ERROR("长截图：首帧加入缓冲失败 尺寸={}x{}", frame.width, frame.height);
       ShowToast(ToastKind::Failed, L"长截图失败", L"无法建立拼接缓冲");
       return;
     }
-    stitch_ = std::move(engine);
     longShotCached_ = true;
+  } else if (!stitchWorker_.Resume()) {
+    SPDLOG_ERROR("长截图：恢复拼接线程失败");
+    ShowToast(ToastKind::Failed, L"长截图失败", L"无法恢复拼接线程");
+    return;
   }
+  // 回调在 worker 线程执行：只入队 + 通知，浮层留给 UI 线程处理
+  stitchWorker_.SetResultCallback([this](const StitchFrameOutcome& outcome) {
+    {
+      std::lock_guard<std::mutex> lock(frameOutcomeMutex_);
+      pendingFrameOutcomes_.push_back(outcome);
+    }
+    ::PostMessageW(messageWindow_, kMsgLongShotFrameDone, 0, 0);
+  });
   longShotSelection_ = selection;
   longShotActive_ = true;
   longShotPaused_ = false;
@@ -808,25 +845,25 @@ void AppController::EnterLongShot() {
   // 遮罩挖洞/重绘会把自己提到置顶层最前：先把焦点抢回遮罩，再摆浮层，浮层才压得住遮罩
   overlayHost_.FocusOverlay();
   decisionBar_.SetLongMode(true);
+  RefreshLongShotPreview();
   UpdateLongShotUi();
-  // 引导卡只在首帧前出现（原型 P05 未滚动态）
-  const bool needGuide = stitch_ != nullptr && stitch_->frameCount() <= 1;
-  if (needGuide) {
-    guideCard_.Show(*anchor, selection);
-    guideShown_ = true;
+  // 引导横幅只在本次会话首次进入时出现，贴采集区内部顶部居中；滚动第一帧收起
+  if (!bannerIntroShown_) {
+    bannerIntroShown_ = true;
+    ShowBanner(L"滚动鼠标滚轮开始长截图", BannerKind::Hint);
   } else {
-    guideCard_.Hide();
-    guideShown_ = false;
+    HideBanner();
   }
-  statePill_.Hide();
 
-  // 滚轮：区内拦截并转发给选区下的目标窗口，区外放行并提示
+  // 滚轮：钩子回调只把事件投递回 UI 线程（区内拦截、区外放行并提示），
+  // 转发/注入在 HandleMessage(kMsgLongShotWheel) 里做，钩子必须立刻返回
   scrollDriver_.SetCaptureArea(selection);
   scrollDriver_.SetTargetWindow(TargetWindowAt(LongShotCenter()));
   // 真机用真实滚轮注入（兼容自绘/子控件窗口），测试模式只用 PostMessage
   scrollDriver_.SetUseInjection(!testMode_);
   scrollDriver_.SetOnWheel(
       [this](int delta, Point point, bool inside) { OnLongShotWheel(delta, point, inside); });
+  scrollDriver_.SetWheelSink(messageWindow_, kMsgLongShotWheel);
   if (!scrollDriver_.Install()) {
     SPDLOG_WARN("长截图：滚轮钩子安装失败，改用测试通道/直接抓帧");
   }
@@ -835,7 +872,7 @@ void AppController::EnterLongShot() {
   ::SetTimer(messageWindow_, kLongShotTimerId, 50, nullptr);
   SPDLOG_INFO("进入长截图 选区=({},{},{}x{}) 目标窗口=0x{:X} 续拼={}", selection.x, selection.y,
               selection.w, selection.h, reinterpret_cast<uintptr_t>(scrollDriver_.targetWindow()),
-              needGuide ? 0 : 1);
+              reuseCache ? 1 : 0);
 }
 
 void AppController::ExitLongShot(bool keepCache) {
@@ -845,21 +882,20 @@ void AppController::ExitLongShot(bool keepCache) {
   StopLongShotCapture();
   overlayHost_.SetLongShot(false);
   previewBar_.Hide();
-  guideCard_.Hide();
-  statePill_.Hide();
+  HideBanner();
   decisionBar_.SetLongMode(false);
+  decisionBar_.SetLongShotFrames(0);
   longShotActive_ = false;
   longShotPaused_ = false;
   // CapLong/Scrolling → Decision：只切换视图，拼接数据按 keepCache 决定保留还是销毁
   session_.Dispatch(SessionEvent::SwitchToNormalShot);
   if (keepCache) {
-    longShotCached_ = stitch_ != nullptr;
+    longShotCached_ = stitchWorker_.hasSession();
   } else {
-    if (stitch_ != nullptr) {
-      stitch_->Reset();
-      stitch_.reset();
-    }
+    stitchWorker_.Reset();
     longShotCached_ = false;
+    // 退出即销毁缓存：再进长截图从头开始，引导横幅重新出现
+    bannerIntroShown_ = false;
     if (!stitchDir_.empty()) {
       std::error_code ec;
       std::filesystem::remove_all(stitchDir_, ec);
@@ -878,28 +914,52 @@ void AppController::StopLongShotCapture() {
   ::KillTimer(messageWindow_, kLongShotTimerId);
   scrollDriver_.Uninstall();
   scrollDriver_.SetOnWheel(nullptr);
+  // 先不再收新帧；在途那一帧仍会拼完，结果消息到达时按 longShotActive_ 决定要不要刷 UI
+  stitchWorker_.Pause();
 }
 
 void AppController::UpdateLongShotUi() {
   const MonitorInfo* anchor = overlayHost_.anchorMonitor();
-  if (anchor == nullptr || stitch_ == nullptr) {
+  if (anchor == nullptr || !stitchWorker_.hasSession()) {
     return;
   }
-  const int frames = std::max(0, stitch_->frameCount() - 1);
-  previewBar_.Show(*anchor, overlayHost_.selection(), frames);
+  const StitchStats stats = stitchWorker_.stats();
+  const int frames = std::max(0, stats.frameCount - 1);
+  const PreviewImage image = previewSnapshot_.pixels.empty()
+                                 ? PreviewImage{}
+                                 : PreviewImage{previewSnapshot_.pixels.data(),
+                                                previewSnapshot_.width, previewSnapshot_.height};
+  previewBar_.Show(*anchor, overlayHost_.selection(), frames, image, decisionBar_.widthDip(),
+                   decisionBar_.heightDip());
+  decisionBar_.SetLongShotFrames(frames);
   decisionBar_.Show(*anchor, overlayHost_.selection(), CurrentSizeText());
-  if (frames > 0) {
-    guideCard_.Hide();
-    guideShown_ = false;
+}
+
+void AppController::RefreshLongShotPreview() {
+  StitchPreview snapshot;
+  if (stitchWorker_.FetchPreview(&snapshot)) {
+    previewSnapshot_ = std::move(snapshot);
+  } else {
+    previewSnapshot_ = StitchPreview{};
   }
 }
 
-void AppController::ShowLongShotPill(const std::wstring& text, PillKind kind) {
+void AppController::ShowBanner(const std::wstring& text, BannerKind kind, int autoHideMs) {
   const MonitorInfo* anchor = overlayHost_.anchorMonitor();
   if (anchor == nullptr) {
     return;
   }
-  statePill_.Show(*anchor, overlayHost_.selection(), text, kind);
+  banner_.Show(*anchor, overlayHost_.selection(), text, kind);
+  if (autoHideMs > 0) {
+    ::SetTimer(messageWindow_, kBannerTimerId, static_cast<UINT>(autoHideMs), nullptr);
+  } else {
+    ::KillTimer(messageWindow_, kBannerTimerId);
+  }
+}
+
+void AppController::HideBanner() {
+  ::KillTimer(messageWindow_, kBannerTimerId);
+  banner_.Hide();
 }
 
 void AppController::OnLongShotWheel(int delta, Point, bool inside) {
@@ -908,17 +968,17 @@ void AppController::OnLongShotWheel(int delta, Point, bool inside) {
   }
   // 钩子回调已按采集区判定过；区外只提示，不打断当前采集
   if (!inside) {
-    ShowLongShotPill(L"请在采集区内滚动", PillKind::Info);
+    ShowBanner(L"请在采集区内滚动", BannerKind::Hint, tok::kBannerAutoHideMs);
     return;
   }
-  if (statePill_.IsVisible() && statePill_.text() == L"请在采集区内滚动") {
-    statePill_.Hide();
+  if (banner_.IsVisible() && banner_.text() == L"请在采集区内滚动") {
+    HideBanner();
   }
   NoteWheel(scrollGate_, delta, NowMs());
 }
 
 void AppController::OnLongShotTimer() {
-  if (!longShotActive_ || longShotPaused_ || capturing_) {
+  if (!longShotActive_ || longShotPaused_) {
     return;
   }
   if (!ShouldCapture(scrollGate_, NowMs())) {
@@ -929,88 +989,125 @@ void AppController::OnLongShotTimer() {
 }
 
 void AppController::CaptureLongFrame() {
-  if (stitch_ == nullptr || capturing_ || overlayHost_.selection().Empty()) {
+  if (!longShotActive_ || longShotPaused_ || overlayHost_.selection().Empty() ||
+      !stitchWorker_.hasSession()) {
     return;
   }
-  capturing_ = true;
   const Rect selection = overlayHost_.selection();
-  const bool guideWasVisible = guideCard_.IsVisible();
-  const bool pillWasVisible = statePill_.IsVisible();
-  const std::wstring pillText = statePill_.text();
-  const PillKind pillKind = statePill_.kind();
-  bool appended = false;
+  const StitchStats stats = stitchWorker_.stats();
+  const bool bannerWasVisible = banner_.IsVisible();
+  const std::wstring bannerText = banner_.text();
+  const BannerKind bannerKind = banner_.kind();
   // 浮层若压在采集区里会被一起抓进长图：抓帧瞬间统一藏起来
   previewBar_.Hide();
-  guideCard_.Hide();
-  statePill_.Hide();
+  banner_.Hide();
   decisionBar_.Hide();
   // 隐藏是异步的：不等 DWM 合成完，BitBlt 抓到的还是上一帧（浮层还在屏幕上）
   ::DwmFlush();
   const Result<CapturedScreen> shot = captureRouter_.capture().CaptureRect(selection);
-  capturing_ = false;
-  if (shot.IsErr()) {
-    SPDLOG_WARN("长截图：抓帧失败 错误码={}", static_cast<int>(shot.error()));
-    ShowLongShotPill(L"抓帧失败，请再滚动一次", PillKind::Warn);
-  } else {
-    Bitmap frame;
-    frame.width = shot.value().bitmap.width;
-    frame.height = shot.value().bitmap.height;
-    frame.pixels = shot.value().bitmap.pixels;
-    switch (stitch_->AddFrame(frame)) {
-      case StitchStatus::Appended:
-        appended = true;
-        if (stitch_->totalHeight() > FrameBuffer::kMaxMemoryRows && !tooLongWarned_) {
-          tooLongWarned_ = true;
-          ShowLongShotPill(L"图片较大，继续拼接可能变慢", PillKind::Warn);
-        }
-        SPDLOG_INFO("长截图：追加一帧 累计={}px 帧数={}", stitch_->totalHeight(),
-                    stitch_->frameCount());
-        break;
-      case StitchStatus::NoChange:
-        if (stitch_->noChangeCount() >= stitch_->config().noChangeLimit) {
-          ShowLongShotPill(L"已到内容末尾，可直接保存或复制", PillKind::Info);
-        }
-        break;
-      case StitchStatus::Broken: {
-        // 宁可中断提示「已保留前 N 屏」，也不静默拼错（技术方案 §7.2）
-        const MatchOutcome debugMatch =
-            MatchVerticalShift(stitch_->previous(), frame, stitch_->config().match);
-        SPDLOG_WARN("长截图：拼接中断 最佳位移={} 分数={:.3f} 平均差={:.2f}", debugMatch.offset,
-                    debugMatch.score, debugMatch.meanAbsDiff);
-        ShowLongShotPill(L"已保留前 " + std::to_wstring(std::max(1, stitch_->frameCount() - 1)) +
-                             L" 屏，可直接保存",
-                         PillKind::Warn);
-        longShotPaused_ = true;
-        StopLongShotCapture();
-        break;
-      }
+  // 抓屏一结束就恢复常驻浮层：拼接交给工作线程，界面不能跟着一起等
+  const MonitorInfo* anchor = overlayHost_.anchorMonitor();
+  if (anchor != nullptr) {
+    const PreviewImage image = previewSnapshot_.pixels.empty()
+                                   ? PreviewImage{}
+                                   : PreviewImage{previewSnapshot_.pixels.data(),
+                                                  previewSnapshot_.width, previewSnapshot_.height};
+    previewBar_.Show(*anchor, selection, std::max(0, stats.frameCount - 1), image,
+                     decisionBar_.widthDip(), decisionBar_.heightDip());
+    decisionBar_.SetLongShotFrames(std::max(0, stats.frameCount - 1));
+    decisionBar_.Show(*anchor, selection, CurrentSizeText());
+    if (bannerWasVisible) {
+      banner_.Show(*anchor, selection, bannerText, bannerKind);
     }
   }
-  const MonitorInfo* anchor = overlayHost_.anchorMonitor();
-  if (anchor == nullptr || stitch_ == nullptr) {
+  if (shot.IsErr()) {
+    SPDLOG_WARN("长截图：抓帧失败 错误码={}", static_cast<int>(shot.error()));
+    ShowBanner(L"抓帧失败，请再滚动一次", BannerKind::Warn, tok::kBannerAutoHideMs);
     return;
   }
-  // 恢复浮层：预览条与决策条在长截图里常驻，引导卡只在首帧前
-  previewBar_.Show(*anchor, selection, std::max(0, stitch_->frameCount() - 1));
-  if (guideWasVisible && stitch_->frameCount() <= 1) {
-    guideCard_.Show(*anchor, selection);
-  }
-  decisionBar_.Show(*anchor, selection, CurrentSizeText());
-  // 旧提示（末尾/超长/区外）若这一帧没有新结论，恢复原样
-  if (!statePill_.IsVisible() && pillWasVisible && !appended) {
-    ShowLongShotPill(pillText, pillKind);
+  Bitmap frame;
+  frame.width = shot.value().bitmap.width;
+  frame.height = shot.value().bitmap.height;
+  frame.pixels = shot.value().bitmap.pixels;
+  if (!stitchWorker_.EnqueueFrame(std::move(frame))) {
+    SPDLOG_WARN("长截图：拼接线程未运行，丢弃一帧");
   }
 }
 
-bool AppController::BuildLongShotBitmap(CapturedBitmap* out) const {
-  if (stitch_ == nullptr || stitch_->totalHeight() <= 0 || stitch_->buffer() == nullptr) {
-    return false;
+void AppController::DrainFrameOutcomes() {
+  std::vector<StitchFrameOutcome> outcomes;
+  {
+    std::lock_guard<std::mutex> lock(frameOutcomeMutex_);
+    outcomes.swap(pendingFrameOutcomes_);
   }
-  std::vector<uint32_t> pixels = stitch_->buffer()->Materialize();
-  const int width = overlayHost_.selection().w;
-  const int height = stitch_->totalHeight();
-  if (width <= 0 || height <= 0 ||
-      pixels.size() != static_cast<size_t>(width) * static_cast<size_t>(height)) {
+  for (const StitchFrameOutcome& outcome : outcomes) {
+    OnFrameStitched(outcome);
+  }
+}
+
+void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
+  // 会话已经退出（切换/取消）或已判定中断：结果只用于统计，不再动浮层
+  if (!longShotActive_ || longShotPaused_) {
+    return;
+  }
+  const MonitorInfo* anchor = overlayHost_.anchorMonitor();
+  if (anchor == nullptr) {
+    return;
+  }
+  const Rect selection = overlayHost_.selection();
+  // 滚动第一帧出现即收起引导横幅，本次会话不再重放（原型 P05 未滚动态）
+  if (banner_.IsVisible() && banner_.text() == kScrollHint) {
+    HideBanner();
+  }
+  switch (outcome.status) {
+    case StitchStatus::Appended:
+      // 继续滚出新内容：末尾提示消失、计数清零（由引擎自己清零）
+      if (banner_.IsVisible() && banner_.text() == kEndedText) {
+        HideBanner();
+      }
+      if (outcome.stats.totalHeight > FrameBuffer::kMaxMemoryRows && !tooLongWarned_) {
+        tooLongWarned_ = true;
+        ShowBanner(L"图片较大，继续拼接可能变慢", BannerKind::Warn, tok::kBannerAutoHideMs);
+      }
+      SPDLOG_INFO("长截图：追加一帧 累计={}px 帧数={}", outcome.stats.totalHeight,
+                  outcome.stats.frameCount);
+      break;
+    case StitchStatus::NoChange:
+      if (outcome.stats.noChangeCount >= outcome.stats.noChangeLimit) {
+        ShowBanner(kEndedText, BannerKind::Warn);
+      }
+      break;
+    case StitchStatus::Broken:
+      // 宁可中断提示「已保留前 N 屏」，也不静默拼错（技术方案 §7.2）
+      SPDLOG_WARN("长截图：拼接中断 最佳位移={} 分数={:.3f} 平均差={:.2f}", outcome.debugOffset,
+                  outcome.debugScore, outcome.debugMeanAbsDiff);
+      ShowBanner(L"滚动过快，上一屏未能拼接，已保留前 " +
+                     std::to_wstring(std::max(1, outcome.stats.frameCount - 1)) + L" 屏",
+                 BannerKind::Warn, tok::kBannerAutoHideMs);
+      longShotPaused_ = true;
+      StopLongShotCapture();
+      break;
+  }
+  // 预览图按最新拼接结果变长，决策条的尺寸文字跟着累计高度走
+  RefreshLongShotPreview();
+  const int frames = std::max(0, outcome.stats.frameCount - 1);
+  const PreviewImage image =
+      previewSnapshot_.pixels.empty()
+          ? PreviewImage{}
+          : PreviewImage{previewSnapshot_.pixels.data(), previewSnapshot_.width,
+                         previewSnapshot_.height};
+  previewBar_.Show(*anchor, selection, frames, image, decisionBar_.widthDip(),
+                   decisionBar_.heightDip());
+  decisionBar_.SetLongShotFrames(frames);
+  decisionBar_.Show(*anchor, selection, CurrentSizeText());
+}
+
+bool AppController::BuildLongShotBitmap(CapturedBitmap* out) {
+  std::vector<uint32_t> pixels;
+  int width = 0;
+  int height = 0;
+  // Materialize 内部会等队列清空 + 在途帧拼完，保证导出的是稳定画面
+  if (!stitchWorker_.Materialize(&pixels, &width, &height)) {
     return false;
   }
   out->width = width;
@@ -1046,7 +1143,7 @@ void AppController::ApplyDecisionAction(int index) {
       if (longShotActive_) {
         // 长截图决策条的首键是「普通截图」：切回决策态但保留已拼帧（T2.5）
         SPDLOG_INFO("长截图切回普通截图（保留 {}px 待续拼）",
-                    stitch_ != nullptr ? stitch_->totalHeight() : 0);
+                    stitchWorker_.stats().totalHeight);
         ExitLongShot(true);
         overlayHost_.FocusOverlay();
         ShowDecisionBar();
@@ -1131,8 +1228,7 @@ void AppController::SaveSelectionToFile() {
   // 用户看到的就是"按了 Ctrl+S / 保存没任何反应"（真机交互验收发现）
   HideDecisionBar();
   previewBar_.Hide();
-  statePill_.Hide();
-  guideCard_.Hide();
+  HideBanner();
   overlayHost_.SetTemporarilyHidden(true);
   const Result<SaveDialogResult> chosen = ShowSaveDialog(options);
   overlayHost_.SetTemporarilyHidden(false);

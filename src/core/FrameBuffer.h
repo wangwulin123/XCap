@@ -25,6 +25,8 @@ class FrameBuffer {
 
   // 追加一帧的新增内容（height 行 × width 像素，BGRA）；失败时缓冲不变
   bool AppendFrame(const uint32_t* pixels, int height);
+  // 按全局行号读取一段（y0 从 0 起，可跨内存/分片）；缩略图增量降采样用
+  bool ReadRows(int y0, int rows, std::vector<uint32_t>* out) const;
   // 按顺序读回整图（测试与内存内小图用；超长图输出走分片流式读取）
   std::vector<uint32_t> Materialize() const;
   // 删除分片文件并清空内存；目录保留（目录生命周期由会话层管理）

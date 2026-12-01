@@ -5,9 +5,11 @@
 
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
-#include "StitchEngine.h"
+#include "StitchWorker.h"
 #include "ScrollPolicy.h"
 #include "infra/ConfigStoreWin.h"
 #include "app/SingleInstance.h"
@@ -22,7 +24,7 @@
 #include "shell/TrayService.h"
 #include "ui/ConflictDialog.h"
 #include "ui/DecisionBar.h"
-#include "ui/LongShotHud.h"
+#include "ui/LongShotBanner.h"
 #include "ui/OverlayHost.h"
 #include "ui/PreviewBar.h"
 #include "ui/SettingsWindow.h"
@@ -89,19 +91,27 @@ class AppController {
   void EnsureLongShotUi();
   // 退出：keepCache=true 表示切回普通截图但保留已拼帧（同选区可续拼，T2.5）
   void ExitLongShot(bool keepCache);
-  // 抓一帧并喂给拼接引擎，更新预览条/决策条/状态提示
+  // 抓一帧（浮层藏好→抓屏→恢复浮层）并把整帧入队，拼接在工作线程做
   void CaptureLongFrame();
+  // 工作线程回投的结果在 UI 线程落地：提示文案、预览条、决策条
+  void DrainFrameOutcomes();
+  void OnFrameStitched(const StitchFrameOutcome& outcome);
   void UpdateLongShotUi();
   void OnLongShotWheel(int delta, Point screenPoint, bool inside);
   void OnLongShotTimer();
   void StopLongShotCapture();
-  void ShowLongShotPill(const std::wstring& text, PillKind kind);
+  // 横幅：hint 常态引导 / warn 异常告警；autoHideMs > 0 时到点自动收起
+  void ShowBanner(const std::wstring& text, BannerKind kind, int autoHideMs = 0);
+  void HideBanner();
+  // 用最新缩略图刷新预览图（离屏抓帧期间不重取，避免 UI 线程等拼接锁）
+  void RefreshLongShotPreview();
   // 已拼长图（BGRA）；没有可保存内容时返回 false
-  bool BuildLongShotBitmap(CapturedBitmap* out) const;
+  bool BuildLongShotBitmap(CapturedBitmap* out);
   Point LongShotCenter() const;
   std::wstring CurrentSizeText() const;
 
   static constexpr UINT_PTR kLongShotTimerId = 2;
+  static constexpr UINT_PTR kBannerTimerId = 3;
 
   HINSTANCE instance_ = nullptr;
   HWND messageWindow_ = nullptr;
@@ -126,19 +136,23 @@ class AppController {
   D2DRenderer menuRenderer_;
   D2DRenderer settingsRenderer_;
   D2DRenderer previewRenderer_;
-  D2DRenderer guideRenderer_;
-  D2DRenderer pillRenderer_;
+  D2DRenderer bannerRenderer_;
   DecisionBar decisionBar_;
   Toast toast_;
   ConflictDialog conflictDialog_;
   TrayMenuWindow trayMenu_;
   SettingsWindow settingsWindow_;
   PreviewBar previewBar_;
-  GuideCard guideCard_;
-  StatePill statePill_;
+  LongShotBanner banner_;
   ScrollDriver scrollDriver_;
   ScrollGate scrollGate_;
-  std::unique_ptr<StitchEngine> stitch_;
+  // 长截图拼接线程：UI 只负责抓屏与入队，匹配/追加/落盘都在 worker 做
+  StitchWorker stitchWorker_;
+  // worker 线程回调把结果堆在这里，UI 线程按消息取走（浮层只能在 UI 线程碰）
+  mutable std::mutex frameOutcomeMutex_;
+  std::vector<StitchFrameOutcome> pendingFrameOutcomes_;
+  // UI 线程缓存的缩略图：抓帧期间不重取，避免等拼接锁；结果到达时刷新
+  StitchPreview previewSnapshot_;
   std::filesystem::path stitchDir_;
   Rect longShotSelection_;
   bool longShotActive_ = false;
@@ -146,8 +160,8 @@ class AppController {
   bool longShotPaused_ = false;   // 拼接中断后停止采帧，但长图仍可保存
   bool longShotCached_ = false;   // 切回普通截图后保留的拼接待续
   bool tooLongWarned_ = false;
-  bool guideShown_ = false;
-  bool capturing_ = false;
+  // 引导横幅本次会话只出一次：切回普通截图再进来也不重放
+  bool bannerIntroShown_ = false;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
   Config config_;
   std::wstring configPath_;

@@ -15,8 +15,8 @@ TEST(scale_dip_to_physical) {
   EXPECT_NEAR(44.0f, Scale(kDecisionH, kDpi100), 0.0001f);
   EXPECT_NEAR(66.0f, Scale(kDecisionH, kDpi150), 0.0001f);
   EXPECT_NEAR(88.0f, Scale(kDecisionH, kDpi200), 0.0001f);
-  // 预览条宽 68：125% → 85px
-  EXPECT_NEAR(85.0f, Scale(kPreviewW, kDpi125), 0.0001f);
+  // 横幅高 32：125% → 40px
+  EXPECT_NEAR(40.0f, Scale(kBannerH, kDpi125), 0.0001f);
 }
 
 TEST(dip_from_physical) {

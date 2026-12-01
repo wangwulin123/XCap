@@ -37,24 +37,21 @@ TEST(size_selection_visuals_match_prototype) {
   EXPECT_NEAR(76.f, kSizeTagInsideShift, 0.001f);  // 整屏时左移 76
 }
 
-TEST(size_preview_bar_matches_prototype) {
-  EXPECT_NEAR(68.f, kPreviewW, 0.001f);            // 宽 68
-  EXPECT_NEAR(8.f, kPreviewGap, 0.001f);           // 距采集区 8
-  EXPECT_NEAR(8.f, kPreviewSafe, 0.001f);          // 内嵌时内缩 8
-  EXPECT_NEAR(10.f, kPreviewRadius, 0.001f);       // 圆角 10
-  EXPECT_NEAR(7.f, kPreviewPad, 0.001f);           // 内边距 7
-  EXPECT_NEAR(90.f, kPreviewBase, 0.001f);         // 缩略图初始高 90
-  EXPECT_NEAR(16.f, kPreviewPerFrame, 0.001f);     // 每帧 +16
-  EXPECT_NEAR(3.f, kPreviewProgressH, 0.001f);     // 底部进度 3
-  EXPECT_NEAR(32.f, kPreviewMiniBadge, 0.001f);    // 迷你徽标 32×32
-  EXPECT_NEAR(8.f, kPreviewFrameGap, 0.001f);      // 帧间隔 8
-}
-
-TEST(size_guide_card_and_pill_match_prototype) {
-  EXPECT_NEAR(12.f, kGuideRadius, 0.001f);   // 引导卡圆角 12
-  EXPECT_NEAR(24.f, kGuidePadX, 0.001f);     // 左右内边距 24
-  EXPECT_NEAR(28.f, kPillH, 0.001f);         // 状态胶囊高 28
-  EXPECT_NEAR(14.f, kPillTopOffset, 0.001f); // 胶囊距采集区顶 14
+TEST(size_preview_and_banner_match_prototype) {
+  EXPECT_NEAR(1.f / 3.f, kPreviewRatio, 0.0001f);  // 预览宽 = 采集区宽 × 1/3
+  EXPECT_NEAR(8.f, kPreviewGap, 0.001f);           // 距采集区右/左/上 8
+  EXPECT_NEAR(4.f, kPreviewGapBottom, 0.001f);     // 落在下方时 4
+  EXPECT_NEAR(4.f, kPreviewEdge, 0.001f);          // 撞边安全距 4
+  EXPECT_NEAR(60.f, kPreviewMinH, 0.001f);         // 该方向最小可用高
+  EXPECT_NEAR(24.f, kPreviewMinW, 0.001f);         // 极长图宽度下限
+  EXPECT_NEAR(9.f, kPreviewRadius, 0.001f);        // 圆角 9
+  EXPECT_NEAR(1.f, kPreviewInset, 0.001f);         // 内容内缩 1
+  EXPECT_NEAR(32.f, kBannerH, 0.001f);             // 横幅高 32
+  EXPECT_NEAR(8.f, kBannerTopInset, 0.001f);       // 横幅距采集区顶 8
+  EXPECT_NEAR(10.f, kBannerRadius, 0.001f);        // 横幅圆角 10
+  EXPECT_NEAR(15.f, kBannerIcon, 0.001f);          // 图标 15
+  EXPECT_NEAR(11.5f, kBannerFont, 0.001f);         // 字号 11.5
+  EXPECT_EQ(3000, kBannerAutoHideMs);              // 异常提示 3s 自动收起
 }
 
 TEST(size_tray_menu_matches_prototype) {
