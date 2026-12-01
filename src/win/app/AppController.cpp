@@ -81,6 +81,10 @@ long long NowMs() {
 constexpr const wchar_t* kScrollHint = L"滚动鼠标滚轮开始长截图";
 constexpr const wchar_t* kEndedText = L"已到内容末尾，可直接保存或复制";
 
+// 测试通道命令等 UI 线程派发的上限：退出时 UI 线程会 join 管道线程，
+// 若管道线程无限等 UI 线程派发消息，两边就永久互等（死锁），这里只允许等这么久
+constexpr DWORD kTestCommandTimeoutMs = 1000;
+
 }  // namespace
 
 AppController::~AppController() {
@@ -479,8 +483,15 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     // RegisterHotKey/窗口显示都要求创建窗口的线程，跨线程调会拿到 ERROR_WINDOW_OF_OTHER_THREAD
     if (!testChannel_.Start([this](const std::string& command) {
           TestCommandContext context{&command, "unknown\n"};
-          ::SendMessageW(messageWindow_, kMsgTestCommand, 0,
-                         reinterpret_cast<LPARAM>(&context));
+          // 用带超时的同步发送：退出流程里 UI 线程正在 join 本线程，
+          // 无限等待会把"管道线程等 UI、UI 等管道线程"变成永久死锁
+          DWORD_PTR dispatchResult = 0;
+          if (::SendMessageTimeoutW(messageWindow_, kMsgTestCommand, 0,
+                                    reinterpret_cast<LPARAM>(&context), SMTO_NORMAL,
+                                    kTestCommandTimeoutMs, &dispatchResult) == 0) {
+            SPDLOG_WARN("测试通道命令等 UI 线程超时 command={}", command);
+            return std::string("timeout\n");
+          }
           return context.response;
         })) {
       SPDLOG_WARN("启动测试控制通道失败");
