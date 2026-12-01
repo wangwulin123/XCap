@@ -24,6 +24,7 @@ class D2DRenderer;
 // 内容相关的实测宽度（DIP）；不传则用原型默认值
 struct SettingsMetrics {
   float hotkeyFieldW = 172.f;  // .hkfield min-width，实际取键帽宽度与它的较大值
+  float hotkeyModeSegW = 128.f;  // 截图 / 长截图 分段控件
   float formatSegW = 128.f;    // PNG / JPG 分段控件
   float suffixSegW = 140.f;    // 日期 / 数字自增分段控件
   float prefixEditW = 150.f;   // 行内 style="width:150px"
@@ -74,6 +75,7 @@ struct SettingsViewState {
   std::wstring hotkey = L"Ctrl+Shift+A";
   bool autoStart = false;
   SaveFormat format = SaveFormat::Png;
+  HotkeyMode hotkeyMode = HotkeyMode::Capture;
   std::wstring prefix = L"截图";
   SuffixMode suffix = SuffixMode::Date;
   std::wstring example = L"截图_20261129_173512.png";
@@ -117,6 +119,9 @@ class SettingsWindow {
   void SetOnFormatChanged(std::function<void(SaveFormat)> callback) {
     onFormatChanged_ = std::move(callback);
   }
+  void SetOnHotkeyModeChanged(std::function<void(HotkeyMode)> callback) {
+    onHotkeyModeChanged_ = std::move(callback);
+  }
   void SetOnSuffixChanged(std::function<void(SuffixMode)> callback) {
     onSuffixChanged_ = std::move(callback);
   }
@@ -152,7 +157,7 @@ class SettingsWindow {
   enum class TipState { None, Error, Ok };
 
   // 命中结果：点击与光标共用一份判定；分段控件用 sub 区分左右两格
-  enum class Control { None, Close, Hotkey, Toggle, FormatSeg, SuffixSeg, PrefixEdit, Reset };
+  enum class Control { None, Close, Hotkey, HotkeyModeSeg, Toggle, FormatSeg, SuffixSeg, PrefixEdit, Reset };
   struct HitResult {
     Control control = Control::None;
     int sub = 0;
@@ -206,6 +211,7 @@ class SettingsWindow {
   std::function<bool(const std::wstring&)> onHotkeyRecorded_;
   std::function<void(bool)> onAutoStartToggled_;
   std::function<void(SaveFormat)> onFormatChanged_;
+  std::function<void(HotkeyMode)> onHotkeyModeChanged_;
   std::function<void(SuffixMode)> onSuffixChanged_;
   std::function<void()> onResetDefaults_;
   std::function<void(const std::wstring&)> onPrefixCommitted_;

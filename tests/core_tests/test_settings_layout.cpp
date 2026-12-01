@@ -16,7 +16,7 @@ TEST(settings_layout_overall_size) {
   const xcap::SettingsLayout layout = xcap::SolveSettingsLayout();
   // 宽固定 620（原型 .settings），高度按内容累加
   EXPECT_TRUE(Near(620.f, layout.width));
-  EXPECT_TRUE(Near(539.f, layout.height));
+  EXPECT_TRUE(Near(585.f, layout.height));
   // 标题栏 44、页脚 56，正文夹在中间
   EXPECT_TRUE(Near(44.f, layout.titleBar.h));
   EXPECT_TRUE(Near(56.f, layout.footer.h));
@@ -39,8 +39,8 @@ TEST(settings_layout_body_padding_and_close_button) {
 
 TEST(settings_layout_three_sections_in_order) {
   const xcap::SettingsLayout layout = xcap::SolveSettingsLayout();
-  // 三组的行数：快捷键 1、常规 2、文件名 2
-  EXPECT_EQ(1, layout.sections[0].rowCount);
+  // 三组的行数：快捷键 2、常规 2、文件名 2
+  EXPECT_EQ(2, layout.sections[0].rowCount);
   EXPECT_EQ(2, layout.sections[1].rowCount);
   EXPECT_EQ(2, layout.sections[2].rowCount);
   // 只有第一组带说明文案，说明占两行 36
@@ -59,8 +59,8 @@ TEST(settings_layout_three_sections_in_order) {
     }
   }
   // 前两组有下边线，最后一组没有
-  EXPECT_TRUE(Near(173.f, layout.sections[0].lineY));
-  EXPECT_TRUE(Near(302.f, layout.sections[1].lineY));
+  EXPECT_TRUE(Near(219.f, layout.sections[0].lineY));
+  EXPECT_TRUE(Near(348.f, layout.sections[1].lineY));
   EXPECT_TRUE(layout.sections[2].lineY < 0.f);
 }
 
@@ -68,6 +68,7 @@ TEST(settings_layout_rows_keep_prototype_heights) {
   const xcap::SettingsLayout layout = xcap::SolveSettingsLayout();
   // 行高＝max(44, 控件高 + 上下各 7)
   EXPECT_TRUE(Near(48.f, layout.sections[0].rows[0].row.h));  // 键帽框 34
+  EXPECT_TRUE(Near(46.f, layout.sections[0].rows[1].row.h));  // 唤起状态分段 32
   EXPECT_TRUE(Near(44.f, layout.sections[1].rows[0].row.h));  // 开关 22
   EXPECT_TRUE(Near(46.f, layout.sections[1].rows[1].row.h));  // 分段控件 32
   EXPECT_TRUE(Near(46.f, layout.sections[2].rows[0].row.h));  // 前缀输入 32
@@ -94,6 +95,7 @@ TEST(settings_layout_controls_hug_right_edge) {
   };
   const Expect expects[] = {
       {0, 0, 172.f, 34.f},  // 快捷键录制框
+      {0, 1, 128.f, 32.f},  // 快捷键唤起状态
       {1, 0, 40.f, 22.f},   // 开机自启开关
       {1, 1, 128.f, 32.f},  // 保存格式
       {2, 0, 150.f, 32.f},  // 名字前缀
@@ -136,8 +138,8 @@ TEST(settings_layout_reserves_hotkey_tip_line) {
   EXPECT_TRUE(plain.sections[0].tip.w == 0.f);
   EXPECT_TRUE(Near(18.f, withTip.sections[0].tip.h));
   EXPECT_TRUE(Near(plain.height + 26.f, withTip.height));
-  // 提示行紧跟在快捷键那行之下，且仍在第一组下边线之上
-  const xcap::SettingsRowLayout& hotkeyRow = withTip.sections[0].rows[0];
+  // 提示行紧跟在快捷键组最后一行之下，且仍在第一组下边线之上
+  const xcap::SettingsRowLayout& hotkeyRow = withTip.sections[0].rows[1];
   EXPECT_TRUE(Near(hotkeyRow.row.y + hotkeyRow.row.h + 8.f, withTip.sections[0].tip.y));
   EXPECT_TRUE(withTip.sections[0].tip.y + withTip.sections[0].tip.h <=
               withTip.sections[0].lineY);
@@ -165,6 +167,7 @@ TEST(settings_layout_reserves_prefix_tip_line) {
 TEST(settings_layout_follows_measured_control_widths) {
   xcap::SettingsMetrics metrics;
   metrics.hotkeyFieldW = 210.f;
+  metrics.hotkeyModeSegW = 140.f;
   metrics.formatSegW = 160.f;
   metrics.suffixSegW = 176.f;
   metrics.prefixEditW = 180.f;
@@ -172,8 +175,9 @@ TEST(settings_layout_follows_measured_control_widths) {
   const float rightEdge = layout.body.x + layout.body.w;
   EXPECT_TRUE(Near(210.f, layout.sections[0].rows[0].control.w));
   EXPECT_TRUE(Near(rightEdge, layout.sections[0].rows[0].control.x + 210.f));
+  EXPECT_TRUE(Near(rightEdge, layout.sections[0].rows[1].control.x + 140.f));
   EXPECT_TRUE(Near(rightEdge, layout.sections[1].rows[1].control.x + 160.f));
   EXPECT_TRUE(Near(rightEdge, layout.sections[2].rows[0].control.x + 180.f));
   // 行高随控件高度变化：录制框高 34 固定，所以标题处不变
-  EXPECT_TRUE(Near(layout.body.h, 439.f));
+  EXPECT_TRUE(Near(layout.body.h, 485.f));
 }

@@ -17,33 +17,22 @@ struct RowSpec {
   float controlW;
 };
 
-constexpr RowSpec kSection0Rows[] = {{tok::kHotkeyFieldH, tok::kHotkeyFieldW}};
-constexpr RowSpec kSection1Rows[] = {{tok::kToggleH, tok::kToggleW}, {tok::kSegH, 128.f}};
-constexpr RowSpec kSection2Rows[] = {{tok::kInputH, tok::kInputW}, {tok::kSegH, 140.f}};
+// 每组各行控件高（宽一律由调用方实测后经 SettingsMetrics 传入，不在这里写死）
+constexpr float kSectionControlH[3][2] = {
+    {tok::kHotkeyFieldH, tok::kSegH},  // 快捷键：录制框 / 唤起状态分段
+    {tok::kToggleH, tok::kSegH},       // 常规：开机自启 / 保存格式
+    {tok::kInputH, tok::kSegH},        // 文件名：前缀输入 / 后缀分段
+};
 
-int RowCountOf(int section) {
-  switch (section) {
-    case 0:
-      return 1;
-    case 1:
-      return 2;
-    default:
-      return 2;
-  }
-}
+constexpr int kRowCountPerSection = 2;
 
 RowSpec SpecOf(int section, int row, const SettingsMetrics& metrics) {
-  RowSpec spec = {0.f, 0.f};
+  RowSpec spec{kSectionControlH[section][row], 0.f};
   if (section == 0) {
-    spec = kSection0Rows[row];
-    spec.controlW = metrics.hotkeyFieldW;
+    spec.controlW = row == 0 ? metrics.hotkeyFieldW : metrics.hotkeyModeSegW;
   } else if (section == 1) {
-    spec = kSection1Rows[row];
-    if (row == 1) {
-      spec.controlW = metrics.formatSegW;
-    }
+    spec.controlW = row == 0 ? tok::kToggleW : metrics.formatSegW;
   } else {
-    spec = kSection2Rows[row];
     spec.controlW = row == 0 ? metrics.prefixEditW : metrics.suffixSegW;
   }
   return spec;
@@ -81,7 +70,7 @@ SettingsLayout SolveSettingsLayout(const SettingsMetrics& metrics, bool hotkeyTi
       rowsTop = section.desc.y + section.desc.h + tok::kPaneDescGapBottom;
     }
 
-    section.rowCount = RowCountOf(s);
+    section.rowCount = kRowCountPerSection;
     float rowY = rowsTop;
     for (int r = 0; r < section.rowCount; ++r) {
       const RowSpec spec = SpecOf(s, r, metrics);

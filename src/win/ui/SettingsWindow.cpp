@@ -37,14 +37,15 @@ constexpr const wchar_t* kSectionBadges[3] = {L"01", L"02", L"03"};
 constexpr const wchar_t* kSectionDesc =
     L"点击键盘帽后直接按组合键录入，必须含 Ctrl / Alt / Shift / Win 之一 + 一个普通键；"
     L"录入后立即检测占用，冲突不保存、沿用原组合。";
-constexpr const wchar_t* kRowTitles[5] = {L"唤起截图", L"开机自启", L"保存格式", L"名字前缀",
-                                          L"后缀方式"};
-constexpr const wchar_t* kRowSubs[5] = {
+constexpr const wchar_t* kRowTitles[6] = {L"唤起截图", L"开机自启", L"保存格式", L"名字前缀",
+                                          L"后缀方式", L"快捷键唤起状态"};
+constexpr const wchar_t* kRowSubs[6] = {
     L"全局生效 · 与系统或其他软件冲突时拒绝保存",
     L"写入 HKCU\\Run，登录后自动常驻托盘 · 修改即时生效",
     L"PNG 无损、体积较大 · JPG 有损、质量固定 95",
     L"默认「截图」· 支持中文与空格 · 最长 20 字符",
     L"日期 = 到秒不重名 · 数字自增 = 同前缀取最大值 +1",
+    L"按快捷键唤起后直接进入所选模式 · 长截图在选定区域后开始拼接",
 };
 constexpr const wchar_t* kFooterNote = L"所有修改即时生效并自动保存 · 关闭窗口不撤销";
 constexpr const wchar_t* kResetLabel = L"恢复默认";
@@ -91,16 +92,16 @@ std::wstring TrimWide(const std::wstring& text) {
   return text.substr(first, last - first + 1);
 }
 
-// 第 section 组第 row 行在 kRowTitles/kRowSubs 里的下标
-int TextIndexOf(int section, int row) {
-  if (section == 0) {
-    return 0;
-  }
-  if (section == 1) {
-    return 1 + row;
-  }
-  return 3 + row;
+// 两格分段控件的宽度：两格实测文字各留 30 内边距，再取最小宽度与容器内边距
+float SegWidthOf(D2DRenderer* renderer, const wchar_t* first, const wchar_t* second,
+                 float minFirst, float minSecond) {
+  return std::max(minFirst, renderer->MeasureText(first, tok::kFontSegItem) + 30.f) +
+         std::max(minSecond, renderer->MeasureText(second, tok::kFontSegItem) + 30.f) +
+         tok::kSegPad * 2.f + tok::kSegGap;
 }
+
+// 第 section 组第 row 行在 kRowTitles/kRowSubs 里的下标（表与布局同形，新增行时不会错位）
+constexpr int kRowTextIndex[3][2] = {{0, 5}, {1, 2}, {3, 4}};
 
 std::vector<std::wstring> SplitKeycaps(const std::wstring& hotkey) {  std::vector<std::wstring> parts;
   std::wstring current;
@@ -184,13 +185,9 @@ void SettingsWindow::SolveGeometry() {
   // 控件宽度全靠实测：文字换字体/换语言时控件跟着变宽，右侧仍贴齐正文右缘
   metrics_ = SettingsMetrics{};
   if (renderer_ != nullptr) {
-    metrics_.formatSegW = std::max(60.f, renderer_->MeasureText(L"PNG", tok::kFontSegItem) + 30.f) +
-                          std::max(60.f, renderer_->MeasureText(L"JPG", tok::kFontSegItem) + 30.f) +
-                          tok::kSegPad * 2.f + tok::kSegGap;
-    metrics_.suffixSegW =
-        std::max(54.f, renderer_->MeasureText(L"日期", tok::kFontSegItem) + 30.f) +
-        std::max(78.f, renderer_->MeasureText(L"数字自增", tok::kFontSegItem) + 30.f) +
-        tok::kSegPad * 2.f + tok::kSegGap;
+    metrics_.formatSegW = SegWidthOf(renderer_, L"PNG", L"JPG", 60.f, 60.f);
+    metrics_.hotkeyModeSegW = SegWidthOf(renderer_, L"截图", L"长截图", 60.f, 78.f);
+    metrics_.suffixSegW = SegWidthOf(renderer_, L"日期", L"数字自增", 54.f, 78.f);
     const std::vector<std::wstring> caps = SplitKeycaps(state_.hotkey);
     float capsW = tok::kHotkeyFieldPadX * 2.f;
     for (size_t i = 0; i < caps.size(); ++i) {
@@ -629,6 +626,12 @@ SettingsWindow::HitResult SettingsWindow::HitTest(int screenX, int screenY) cons
     result.control = Control::Hotkey;
     return result;
   }
+  if (insideDip(itemOf(0, 1))) {
+    result.control = Control::HotkeyModeSeg;
+    const std::array<RectF, 2> items = SegItemRects(itemOf(0, 1), L"截图", L"长截图");
+    result.sub = localX >= items[1].x ? 1 : 0;
+    return result;
+  }
   if (insideDip(itemOf(1, 0))) {
     result.control = Control::Toggle;
     return result;
@@ -953,8 +956,8 @@ void SettingsWindow::DrawSections(const SettingsLayout& layout, float scale) {
 
     for (int r = 0; r < section.rowCount; ++r) {
       const SettingsRowLayout& row = section.rows[static_cast<size_t>(r)];
-      DrawRowText(row, kRowTitles[TextIndexOf(static_cast<int>(s), r)],
-                  kRowSubs[TextIndexOf(static_cast<int>(s), r)], scale);
+      const int textIndex = kRowTextIndex[s][static_cast<size_t>(r)];
+      DrawRowText(row, kRowTitles[textIndex], kRowSubs[textIndex], scale);
       // 行分隔线（最后一行不画，.row:last-child）
       if (r < section.rowCount - 1) {
         renderer_->FillRect(row.row.x * scale, (row.row.y + row.row.h) * scale - 1.f,
@@ -965,6 +968,8 @@ void SettingsWindow::DrawSections(const SettingsLayout& layout, float scale) {
     // 控件
     if (s == 0) {
       DrawHotkeyField(section.rows[0].control, scale);
+      DrawSeg(section.rows[1].control, L"截图", L"长截图",
+              state_.hotkeyMode == HotkeyMode::LongShot, scale);
       if (section.tip.w > 0.f) {
         DrawTip(section.tip, tipText_.c_str(), tipState_ == TipState::Error, scale);
       }
@@ -1103,7 +1108,8 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
       ::ClientToScreen(hwnd_, &pt);
       const HitResult hit = HitTest(pt.x, pt.y);
       const bool closeHover = hit.control == Control::Close;
-      const int segHover = (hit.control == Control::FormatSeg || hit.control == Control::SuffixSeg)
+      const int segHover = (hit.control == Control::HotkeyModeSeg ||
+                            hit.control == Control::FormatSeg || hit.control == Control::SuffixSeg)
                                ? hit.sub
                                : -1;
       const bool resetHover = hit.control == Control::Reset;
@@ -1149,6 +1155,18 @@ LRESULT SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
             StartRecording();
           }
           return 0;
+        case Control::HotkeyModeSeg: {
+          const HotkeyMode mode = hit.sub == 1 ? HotkeyMode::LongShot : HotkeyMode::Capture;
+          if (mode != state_.hotkeyMode) {
+            state_.hotkeyMode = mode;
+            SPDLOG_INFO("设置：快捷键唤起状态切换为 {}", HotkeyModeName(mode));
+            ::InvalidateRect(hwnd_, nullptr, FALSE);
+            if (onHotkeyModeChanged_) {
+              onHotkeyModeChanged_(mode);
+            }
+          }
+          return 0;
+        }
         case Control::Toggle: {
           state_.autoStart = !state_.autoStart;
           SPDLOG_INFO("设置：开机自启切换为 {}", state_.autoStart ? 1 : 0);
