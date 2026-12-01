@@ -5,6 +5,8 @@
 
 #include <windows.h>
 
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -228,4 +230,75 @@ TEST(原子保存_记住保存目录并写入配置) {
   xcap::Config reloaded = loaded.value();
   EXPECT_EQ(reloaded.lastSaveDir, xcap::ResolveInitialSaveDirectory(reloaded));
   RemoveDirQuietly(root);
+}
+
+namespace {
+
+// 从位图按行取数，模拟「FrameBuffer 分片流式读」的数据源
+xcap::StreamRowSource RowSourceOf(const xcap::CapturedBitmap& source) {
+  return [&source](int y0, int rows, std::vector<uint32_t>* out) {
+    if (y0 < 0 || rows <= 0 || y0 + rows > source.height) {
+      return false;
+    }
+    const auto begin = source.pixels.begin() + static_cast<std::ptrdiff_t>(y0) * source.width;
+    out->assign(begin, begin + static_cast<std::ptrdiff_t>(rows) * source.width);
+    return true;
+  };
+}
+
+std::vector<uint8_t> ReadFileBytes(const std::wstring& path) {
+  std::vector<uint8_t> bytes;
+  std::ifstream in(path, std::ios::binary);
+  bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  return bytes;
+}
+
+}  // namespace
+
+// 流式保存：跨多个 256 行分带写出，PNG 解码回来必须逐像素一致
+TEST(save_streaming_png_roundtrips_all_rows) {
+  const int width = 64;
+  const int height = 1500;
+  const xcap::CapturedBitmap source = MakeGradientBitmap(width, height);
+  const std::wstring dir = MakeTempDir(L"stream");
+  const std::wstring target = dir + L"\\stream.png";
+
+  const xcap::Result<void> saved =
+      xcap::SaveScreenshotStreaming(width, height, target, SaveFormat::Png, RowSourceOf(source));
+  ASSERT_TRUE(saved.IsOk());
+  EXPECT_FALSE(::GetFileAttributesW((target + L".tmp").c_str()) != INVALID_FILE_ATTRIBUTES);
+
+  const auto decoded = xcap::DecodePng(ReadFileBytes(target));
+  ASSERT_TRUE(decoded.IsOk());
+  EXPECT_EQ(width, decoded.value().width);
+  EXPECT_EQ(height, decoded.value().height);
+  int mismatched = 0;
+  for (size_t i = 0; i < source.pixels.size() && i < decoded.value().pixels.size(); ++i) {
+    if (source.pixels[i] != decoded.value().pixels[i]) {
+      ++mismatched;
+    }
+  }
+  EXPECT_EQ(0, mismatched);
+  RemoveDirQuietly(dir);
+}
+
+// 数据源中途失败：不能留下半张图，也不能留下 .tmp
+TEST(save_streaming_failure_leaves_no_files) {
+  const std::wstring dir = MakeTempDir(L"streamfail");
+  const std::wstring target = dir + L"\\broken.png";
+  int calls = 0;
+  const xcap::Result<void> saved = xcap::SaveScreenshotStreaming(
+      16, 600, target, SaveFormat::Png,
+      [&calls](int, int rows, std::vector<uint32_t>* out) {
+        ++calls;
+        if (calls > 1) {
+          return false;
+        }
+        out->assign(static_cast<size_t>(16) * rows, 0xFF102030u);
+        return true;
+      });
+  EXPECT_TRUE(saved.IsErr());
+  EXPECT_TRUE(::GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES);
+  EXPECT_TRUE(::GetFileAttributesW((target + L".tmp").c_str()) == INVALID_FILE_ATTRIBUTES);
+  RemoveDirQuietly(dir);
 }

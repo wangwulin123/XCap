@@ -148,6 +148,18 @@ bool StitchWorker::Materialize(std::vector<uint32_t>* pixels, int* width, int* h
   return true;
 }
 
+bool StitchWorker::ReadRows(int y0, int rows, std::vector<uint32_t>* out) {
+  if (out == nullptr || rows <= 0 || y0 < 0) {
+    return false;
+  }
+  std::unique_lock<std::mutex> lock(mutex_);
+  idleCv_.wait(lock, [this] { return queue_.empty() && !busy_; });
+  if (engine_ == nullptr || engine_->buffer() == nullptr) {
+    return false;
+  }
+  return engine_->buffer()->ReadRows(y0, rows, out);
+}
+
 void StitchWorker::Run() {
   for (;;) {
     Bitmap frame;

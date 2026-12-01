@@ -353,4 +353,45 @@ Result<void> SaveScreenshot(const CapturedBitmap& bitmap, const std::wstring& ta
   return Ok();
 }
 
+Result<void> SaveScreenshotStreaming(int width, int height, const std::wstring& targetPath,
+                                     SaveFormat format, const StreamRowSource& rows, Config* config,
+                                     const std::wstring& configFilePath) {
+  if (width <= 0 || height <= 0 || targetPath.empty() || !rows) {
+    SPDLOG_ERROR("流式保存失败：尺寸或路径无效 尺寸={}x{}", width, height);
+    return Err(ErrorCode::SaveFailed);
+  }
+  if (format != SaveFormat::Png && format != SaveFormat::Jpg) {
+    SPDLOG_ERROR("流式保存失败：不支持的格式 {}", static_cast<int>(format));
+    return Err(ErrorCode::SaveFailed);
+  }
+
+  // 与内存保存同样的原子策略：先写同目录 .tmp，成功后再替换目标
+  const std::wstring tempPath = targetPath + L".tmp";
+  const Result<void> encoded =
+      EncodeFileStreaming(tempPath, format, width, height, rows, kDefaultJpegQuality);
+  if (encoded.IsErr()) {
+    SPDLOG_ERROR("流式保存失败：编码失败 尺寸={}x{} 格式={}", width, height,
+                 SaveFormatExtension(format));
+    ::DeleteFileW(tempPath.c_str());
+    return Err(ErrorCode::SaveFailed);
+  }
+  if (!::MoveFileExW(tempPath.c_str(), targetPath.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    SPDLOG_ERROR("流式保存失败：替换目标文件失败 路径={} error={}", xcap::ToUtf8(targetPath),
+                 ::GetLastError());
+    ::DeleteFileW(tempPath.c_str());
+    return Err(ErrorCode::SaveFailed);
+  }
+
+  if (config != nullptr) {
+    const size_t slash = targetPath.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+      config->lastSaveDir = WideToUtf8(targetPath.substr(0, slash));
+      const std::wstring path = configFilePath.empty() ? DefaultConfigPath() : configFilePath;
+      SaveConfigToFile(path, *config);
+    }
+  }
+  return Ok();
+}
+
 }  // namespace xcap

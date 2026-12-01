@@ -9,6 +9,7 @@
 #include "ConfigModel.h"
 #include "FileNameGenerator.h"
 #include "IScreenCapture.h"
+#include "output/ImageCodecWic.h"
 #include "result.h"
 
 namespace xcap {
@@ -71,5 +72,12 @@ Result<SaveDialogResult> ShowSaveDialog(const SaveDialogOptions& options);
 Result<void> SaveScreenshot(const CapturedBitmap& bitmap, const std::wstring& targetPath,
                             SaveFormat format, Config* config = nullptr,
                             const std::wstring& configFilePath = std::wstring());
+
+// 流式保存（超长图专用）：逐行取像素直接编码进 .tmp，再原子替换目标。
+// 与 SaveScreenshot 的原子性、记忆目录语义一致；要求编码期间 width/height 不变
+Result<void> SaveScreenshotStreaming(int width, int height, const std::wstring& targetPath,
+                                     SaveFormat format, const StreamRowSource& rows,
+                                     Config* config = nullptr,
+                                     const std::wstring& configFilePath = std::wstring());
 
 }  // namespace xcap

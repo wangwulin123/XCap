@@ -82,6 +82,8 @@ class StitchWorker {
 
   // 等队列清空 + 在途帧完成，再取出整图（复制/保存用）
   bool Materialize(std::vector<uint32_t>* pixels, int* width, int* height);
+  // 等空闲后按行读缓冲：超长图流式保存用，整幅图不进内存
+  bool ReadRows(int y0, int rows, std::vector<uint32_t>* out);
   // 等队列清空 + 在途帧完成（测试通道要确定性节奏）
   void WaitIdle();
 

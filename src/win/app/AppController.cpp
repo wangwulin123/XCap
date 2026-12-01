@@ -1252,9 +1252,16 @@ std::wstring AppController::CreateDefaultSaveName() {
 }
 
 void AppController::SaveSelectionToFile() {
+  const bool longShot = longShotActive_;
   CapturedBitmap image;
-  if (longShotActive_) {
-    if (!BuildLongShotBitmap(&image)) {
+  int imageWidth = 0;
+  int imageHeight = 0;
+  if (longShot) {
+    // 长图不在 UI 线程整幅合成：下面走流式编码，整幅进内存会把峰值内存顶到数百 MB
+    const StitchStats stats = stitchWorker_.stats();
+    imageWidth = stats.width;
+    imageHeight = stats.totalHeight;
+    if (imageWidth <= 0 || imageHeight <= 0) {
       ShowToast(ToastKind::Failed, L"保存失败", L"长图内容为空");
       return;
     }
@@ -1266,6 +1273,8 @@ void AppController::SaveSelectionToFile() {
       return;
     }
     image = composed.value();
+    imageWidth = image.width;
+    imageHeight = image.height;
   }
   SaveDialogOptions options;
   options.initialDirectory = Utf8ToWide(ResolveInitialSaveDirectory(config_));
@@ -1295,8 +1304,21 @@ void AppController::SaveSelectionToFile() {
     ShowToast(ToastKind::Failed, L"保存失败", L"无法打开另存为对话框");
     return;
   }
-  const Result<void> saved =
-      SaveScreenshot(image, chosen.value().path, chosen.value().format, &config_, configPath_);
+  Result<void> saved;
+  if (longShot) {
+    // 出对话框期间可能又拼进了内容：按当前发布快照重新取尺寸，保证与逐行读取一致
+    const StitchStats stats = stitchWorker_.stats();
+    imageWidth = stats.width;
+    imageHeight = stats.totalHeight;
+    saved = SaveScreenshotStreaming(
+        imageWidth, imageHeight, chosen.value().path, chosen.value().format,
+        [this](int y0, int rows, std::vector<uint32_t>* out) {
+          return stitchWorker_.ReadRows(y0, rows, out);
+        },
+        &config_, configPath_);
+  } else {
+    saved = SaveScreenshot(image, chosen.value().path, chosen.value().format, &config_, configPath_);
+  }
   if (saved.IsErr()) {
     SPDLOG_ERROR("保存失败：写入目标文件失败 路径={} 错误码={}", xcap::ToUtf8(chosen.value().path),
                  static_cast<int>(saved.error()));
@@ -1306,7 +1328,7 @@ void AppController::SaveSelectionToFile() {
   const size_t slash = chosen.value().path.find_last_of(L"\\/");
   const std::wstring fileName =
       slash == std::wstring::npos ? chosen.value().path : chosen.value().path.substr(slash + 1);
-  SPDLOG_INFO("已保存 {}x{} → {}", image.width, image.height,
+  SPDLOG_INFO("已保存 {}x{} → {}", imageWidth, imageHeight,
               xcap::ToUtf8(chosen.value().path));
   // 大图不压不拦，只在副文标体积，让用户知道慢/大是预期的（技术方案 §15）
   std::wstring subtitle = fileName;

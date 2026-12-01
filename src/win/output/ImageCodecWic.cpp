@@ -6,8 +6,11 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstring>
 
+#include "Utf8.h"
+#include "infra/Log.h"
 #include "output/ClipboardService.h"
 
 using Microsoft::WRL::ComPtr;
@@ -219,6 +222,109 @@ Result<std::vector<uint8_t>> EncodeJpeg(const CapturedBitmap& bitmap, int qualit
     return Err<std::vector<uint8_t>>(ErrorCode::SaveFailed);
   }
   return Ok(std::move(bytes));
+}
+
+Result<void> EncodeFileStreaming(const std::wstring& path, SaveFormat format, int width, int height,
+                                 const StreamRowSource& source, int quality) {
+  if (path.empty() || width <= 0 || height <= 0 || !source) {
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+  if (format != SaveFormat::Png && format != SaveFormat::Jpg) {
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+
+  ComScope com;
+  ComPtr<IWICImagingFactory> factory;
+  ::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+  if (!factory) {
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+  ComPtr<IWICStream> stream;
+  if (FAILED(factory->CreateStream(&stream)) ||
+      FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))) {
+    SPDLOG_ERROR("流式编码：无法创建文件流 路径={}", xcap::ToUtf8(path));
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+
+  const GUID container =
+      format == SaveFormat::Jpg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng;
+  ComPtr<IWICBitmapEncoder> encoder;
+  if (FAILED(factory->CreateEncoder(container, nullptr, &encoder)) ||
+      FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))) {
+    SPDLOG_ERROR("流式编码：初始化编码器失败");
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+
+  ComPtr<IWICBitmapFrameEncode> frame;
+  ComPtr<IPropertyBag2> properties;
+  if (FAILED(encoder->CreateNewFrame(&frame, &properties)) ||
+      FAILED(frame->Initialize(properties.Get())) || FAILED(frame->SetSize(static_cast<UINT>(width),
+                                                                          static_cast<UINT>(height)))) {
+    SPDLOG_ERROR("流式编码：初始化帧失败");
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+  if (properties != nullptr) {
+    // JPEG 画质：PNG 编码器忽略这个属性
+    PROPBAG2 option{};
+    option.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+    VARIANT value;
+    VariantInit(&value);
+    value.vt = VT_R4;
+    value.fltVal = static_cast<float>(std::clamp(quality, 1, 100)) / 100.f;
+    properties->Write(1, &option, &value);
+    VariantClear(&value);
+  }
+
+  WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat32bppBGRA;
+  if (FAILED(frame->SetPixelFormat(&pixelFormat))) {
+    SPDLOG_ERROR("流式编码：设置像素格式失败");
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+  const bool bgra = ::IsEqualGUID(pixelFormat, GUID_WICPixelFormat32bppBGRA) != 0;
+  const bool bgr24 = ::IsEqualGUID(pixelFormat, GUID_WICPixelFormat24bppBGR) != 0;
+  if (!bgra && !bgr24) {
+    // JPEG 不接受 32 位带 alpha，编码器会要求 24bppBGR；其它格式说明系统编解码器异常
+    SPDLOG_ERROR("流式编码：不支持的像素格式");
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+
+  const int bandRows = 256;
+  std::vector<uint32_t> rows;
+  std::vector<uint8_t> converted;
+  for (int y = 0; y < height; y += bandRows) {
+    const int count = std::min(bandRows, height - y);
+    if (!source(y, count, &rows) ||
+        rows.size() < static_cast<size_t>(width) * static_cast<size_t>(count)) {
+      SPDLOG_ERROR("流式编码：第 {} 行起的 {} 行读取失败", y, count);
+      return Err<void>(ErrorCode::SaveFailed);
+    }
+    const BYTE* data = reinterpret_cast<const BYTE*>(rows.data());
+    UINT stride = static_cast<UINT>(width) * 4u;
+    UINT bufferSize = static_cast<UINT>(rows.size() * 4u);
+    if (bgr24) {
+      converted.resize(static_cast<size_t>(width) * static_cast<size_t>(count) * 3u);
+      const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(count);
+      for (size_t i = 0; i < pixels; ++i) {
+        const uint32_t px = rows[i];
+        converted[i * 3 + 0] = static_cast<uint8_t>(px & 0xFFu);
+        converted[i * 3 + 1] = static_cast<uint8_t>((px >> 8) & 0xFFu);
+        converted[i * 3 + 2] = static_cast<uint8_t>((px >> 16) & 0xFFu);
+      }
+      data = converted.data();
+      stride = static_cast<UINT>(width) * 3u;
+      bufferSize = static_cast<UINT>(converted.size());
+    }
+    if (FAILED(frame->WritePixels(static_cast<UINT>(count), stride, bufferSize,
+                                  const_cast<BYTE*>(data)))) {
+      SPDLOG_ERROR("流式编码：写入第 {} 行起 {} 行失败", y, count);
+      return Err<void>(ErrorCode::SaveFailed);
+    }
+  }
+  if (FAILED(frame->Commit()) || FAILED(encoder->Commit())) {
+    SPDLOG_ERROR("流式编码：提交失败 尺寸={}x{}", width, height);
+    return Err<void>(ErrorCode::SaveFailed);
+  }
+  return Ok();
 }
 
 Result<CapturedBitmap> DecodePng(const std::vector<uint8_t>& bytes) {
