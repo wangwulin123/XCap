@@ -85,6 +85,16 @@ constexpr const wchar_t* kEndedText = L"已到内容末尾，可直接保存或�
 // 若管道线程无限等 UI 线程派发消息，两边就永久互等（死锁），这里只允许等这么久
 constexpr DWORD kTestCommandTimeoutMs = 1000;
 
+// 导出体积提示阈值（技术方案 §15「物理像素导出体积/耗时上升」）：
+// 超过 8MB 只在 Toast 副文标出体积，不压缩、不阻断
+constexpr size_t kBigExportBytes = 8u * 1024u * 1024u;
+
+std::wstring ExportSizeLabel(size_t bytes) {
+  wchar_t buffer[32] = {};
+  swprintf_s(buffer, L"%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  return buffer;
+}
+
 }  // namespace
 
 AppController::~AppController() {
@@ -1298,7 +1308,14 @@ void AppController::SaveSelectionToFile() {
       slash == std::wstring::npos ? chosen.value().path : chosen.value().path.substr(slash + 1);
   SPDLOG_INFO("已保存 {}x{} → {}", image.width, image.height,
               xcap::ToUtf8(chosen.value().path));
-  ShowToast(ToastKind::Success, L"已保存", fileName);
+  // 大图不压不拦，只在副文标体积，让用户知道慢/大是预期的（技术方案 §15）
+  std::wstring subtitle = fileName;
+  std::error_code sizeError;
+  const auto fileSize = std::filesystem::file_size(chosen.value().path, sizeError);
+  if (!sizeError && fileSize > kBigExportBytes) {
+    subtitle += L" · " + ExportSizeLabel(static_cast<size_t>(fileSize));
+  }
+  ShowToast(ToastKind::Success, L"已保存", subtitle);
   ExitLongShot(false);
   HideDecisionBar();
   overlayHost_.Hide();
