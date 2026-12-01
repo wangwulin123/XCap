@@ -65,6 +65,8 @@ class AppController {
 
   // 遮罩唤起/收起（热键与测试通道共用同一条路径）
   void ActivateOverlay();
+  // 快捷键唤起：按配置决定进入普通截图还是长截图（启动即进遮罩同口径）
+  void ActivateOverlayForHotkey();
   void DismissSession();
   // 决策动作：0=长截图 1=保存 2=取消 3=确认（复制）
   void ApplyDecisionAction(int index);

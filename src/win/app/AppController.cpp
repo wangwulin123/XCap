@@ -183,6 +183,8 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
       // 左键＝直接截图（PRD §7.6：1.0 不提供切换项）；右键＝弹出菜单
       switch (LOWORD(lParam)) {
         case WM_LBUTTONUP:
+          // 左键＝直接截图（PRD §7.6：1.0 不提供切换项）
+          pendingLongShot_ = false;
           ActivateOverlay();
           return 0;
         case WM_RBUTTONUP:
@@ -267,13 +269,30 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
   overlayHost_.InitializeFloatBar(FloatBarHotkeyText(savedHotkey));
   if (FloatBar* floatBar = overlayHost_.floatBar(); floatBar != nullptr) {
     floatBar->SetOnButton([this](int index) {
-      if (index == 1 && !ScrollState().active) {
-        // 长截图：已在决策态就直接沿用选区进 P05；否则先唤起抓取态，选定区域后直接开始。
-        // 抓取中再点不重复进入——状态机不接受二次 Activate，pendingLongShot_ 会悬空
+      FloatBar* bar = overlayHost_.floatBar();
+      if (ScrollState().active) {
+        // 长截图进行中：悬浮条只作「截图后进决策态」的标识，按钮不切模式
+      } else if (index == 1) {
+        // 长截图：已在决策态就直接沿用选区进 P05；否则只切唤起意图，
+        // 等用户框选/单击选定区域后再开始拼接（抓取中重复点不会二次 Activate）
         if (session_.state() == SessionState::Decision && !overlayHost_.selection().Empty()) {
           EnterLongShot();
         } else {
           pendingLongShot_ = true;
+          if (bar != nullptr) {
+            bar->SetMode(FloatBarMode::LongShot);
+          }
+          if (!overlayHost_.IsVisible()) {
+            ActivateOverlay();
+          }
+        }
+      } else {
+        // 截图：清掉「选定后直接长截图」，高亮回到截图
+        pendingLongShot_ = false;
+        if (bar != nullptr) {
+          bar->SetMode(FloatBarMode::Capture);
+        }
+        if (!overlayHost_.IsVisible()) {
           ActivateOverlay();
         }
       }
@@ -392,6 +411,10 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     config_.format = format;
     PersistConfig();
   });
+  settingsWindow_.SetOnHotkeyModeChanged([this](HotkeyMode mode) {
+    config_.hotkeyMode = mode;
+    PersistConfig();
+  });
   settingsWindow_.SetOnSuffixChanged([this](SuffixMode mode) {
     config_.suffix = mode;
     PersistConfig();
@@ -474,7 +497,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
       if (overlayHost_.IsVisible()) {
         DismissSession();
       } else {
-        ActivateOverlay();
+        ActivateOverlayForHotkey();
       }
     });
     const Result<void> registered = hotkey_.Register(hotkeyMods_, hotkeyVk_);
@@ -538,7 +561,7 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
       }
     }
     SPDLOG_INFO("启动即进入截图遮罩（等同按下快捷键）");
-    ActivateOverlay();
+    ActivateOverlayForHotkey();
   }
   return true;
 }
@@ -691,8 +714,8 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     const Rect close = settingsWindow_.CloseButtonRectForTest();
     reply += "close=" + std::to_string(close.x) + "," + std::to_string(close.y) + "," +
              std::to_string(close.w) + "," + std::to_string(close.h) + "\n";
-    const int rows[5][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}};
-    for (int i = 0; i < 5; ++i) {
+    const int rows[6][2] = {{0, 0}, {0, 1}, {1, 0}, {1, 1}, {2, 0}, {2, 1}};
+    for (int i = 0; i < 6; ++i) {
       const Rect control = settingsWindow_.ControlRectForTest(rows[i][0], rows[i][1]);
       reply += "control" + std::to_string(i) + "=" + std::to_string(control.x) + "," +
                std::to_string(control.y) + "," + std::to_string(control.w) + "," +
@@ -713,6 +736,11 @@ std::string AppController::HandleTestCommand(const std::string& command) {
 }
 
 void AppController::ActivateOverlay() {
+  // 悬浮条高亮先跟着本次唤起意图走：即使遮罩已经可见（Activate 被拒），
+  // 托盘/悬浮条切换的意图也要立刻反映在按钮上
+  if (FloatBar* bar = overlayHost_.floatBar(); bar != nullptr) {
+    bar->SetMode(pendingLongShot_ ? FloatBarMode::LongShot : FloatBarMode::Capture);
+  }
   if (!session_.Dispatch(SessionEvent::Activate)) {
     return;
   }
@@ -730,6 +758,12 @@ void AppController::ActivateOverlay() {
   const Rect& hover = overlayHost_.hover();
   SPDLOG_INFO("唤起遮罩 屏幕={} 命中=({},{},{}x{})", overlayHost_.monitors().size(), hover.x, hover.y,
               hover.w, hover.h);
+}
+
+void AppController::ActivateOverlayForHotkey() {
+  // 设置页「快捷键唤起状态」：长截图时先记下意图，选好区域直接进 P05
+  pendingLongShot_ = config_.hotkeyMode == HotkeyMode::LongShot;
+  ActivateOverlay();
 }
 
 void AppController::DismissSession() {
@@ -881,6 +915,10 @@ void AppController::EnterLongShot() {
   overlayHost_.FocusOverlay();
   overlayHost_.SetLongShot(true);
   decisionBar_.SetLongMode(true);
+  // 悬浮条在长截图期间保持可见：高亮长截图档，提示它只是「进决策态」的入口
+  if (FloatBar* bar = overlayHost_.floatBar(); bar != nullptr) {
+    bar->SetMode(FloatBarMode::LongShot);
+  }
   RefreshLongShotPreview();
   UpdateLongShotUi();
   // 引导横幅只在本次会话首次进入时出现，贴采集区内部顶部居中；滚动第一帧收起
@@ -921,6 +959,9 @@ void AppController::ExitLongShot(bool keepCache) {
   HideBanner();
   decisionBar_.SetLongMode(false);
   decisionBar_.SetLongShotFrames(0);
+  if (FloatBar* bar = overlayHost_.floatBar(); bar != nullptr) {
+    bar->SetMode(FloatBarMode::Capture);  // 回到决策态：高亮回到普通截图
+  }
   ScrollState().active = false;
   ScrollState().paused = false;
   // CapLong/Scrolling → Decision：只切换视图，拼接数据按 keepCache 决定保留还是销毁
@@ -1457,6 +1498,7 @@ SettingsViewState AppController::MakeSettingsViewState() {
   // 开关显示注册表实际值：用户手改/删除 Run 项后界面不会骗人
   state.autoStart = autoStart_.IsEnabledFor(executablePath_);
   state.format = config_.format;
+  state.hotkeyMode = config_.hotkeyMode;
   state.prefix = Utf8ToWide(config_.namePrefix);
   state.suffix = config_.suffix;
   // 示例＝"现在按保存会得到的名字"：自增模式下也取真实的下一个序号，而不是写死样例
@@ -1521,6 +1563,8 @@ void AppController::ShowTrayMenu() {
 void AppController::HandleTrayCommand(TrayCommand command) {
   switch (command) {
     case TrayCommand::Screenshot:
+      // 托盘「截图」是显式普通截图：即便设置了快捷键唤起长截图也按本次意图走
+      pendingLongShot_ = false;
       ActivateOverlay();
       return;
     case TrayCommand::LongScreenshot:

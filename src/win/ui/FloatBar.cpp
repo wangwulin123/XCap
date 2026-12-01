@@ -289,6 +289,9 @@ void FloatBar::SetHotkeyText(const std::wstring& hotkeyText) {
 }
 
 void FloatBar::SetMode(FloatBarMode mode) {
+  if (mode_ == mode) {
+    return;
+  }
   mode_ = mode;
   if (visible_) {
     Paint();
