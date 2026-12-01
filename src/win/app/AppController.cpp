@@ -850,6 +850,7 @@ void AppController::EnterLongShot() {
   longShotActive_ = true;
   longShotPaused_ = false;
   tooLongWarned_ = false;
+  lastDroppedFrames_ = 0;
 
   session_.Dispatch(SessionEvent::DecideLongShot);
   overlayHost_.SetLongShot(true);
@@ -1042,6 +1043,13 @@ void AppController::CaptureLongFrame() {
   frame.pixels = shot.value().bitmap.pixels;
   if (!stitchWorker_.EnqueueFrame(std::move(frame))) {
     SPDLOG_WARN("长截图：拼接线程未运行，丢弃一帧");
+    return;
+  }
+  // 队列满时工作线程会丢最旧帧，这里丢的是用户的滚动内容，必须留痕而不是静默
+  const int dropped = stitchWorker_.droppedFrames();
+  if (dropped > lastDroppedFrames_) {
+    SPDLOG_WARN("长截图：拼接队列已满，丢弃 {} 帧（累计 {}）", dropped - lastDroppedFrames_, dropped);
+    lastDroppedFrames_ = dropped;
   }
 }
 

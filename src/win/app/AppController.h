@@ -160,6 +160,7 @@ class AppController {
   bool longShotPaused_ = false;   // 拼接中断后停止采帧，但长图仍可保存
   bool longShotCached_ = false;   // 切回普通截图后保留的拼接待续
   bool tooLongWarned_ = false;
+  int lastDroppedFrames_ = 0;  // 上次已知的拼接丢帧数：只在新增丢帧时告警一次
   // 引导横幅本次会话只出一次：切回普通截图再进来也不重放
   bool bannerIntroShown_ = false;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
