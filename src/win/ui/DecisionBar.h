@@ -80,9 +80,8 @@ class DecisionBar {
   HWND hwnd() const { return hwnd_; }
 
   const Rect& physicalRect() const { return cardRect_; }  // 卡片本身（物理像素）
-  // 含气泡带/阴影的整窗矩形：抓帧前判断会不会压进采集区要用它
-  const Rect& windowPhysicalRect() const { return windowRect_; }
-  const Rect& windowRect() const { return windowRect_; }  // 分层窗（物理像素，含气泡带）
+  // 分层窗矩形（含气泡带）：气泡带全透明，判断会不会被截进长图要用 physicalRect()
+  const Rect& windowRect() const { return windowRect_; }
   LayoutOutput::DBPlace place() const { return place_; }
   const DecisionBarLayout& layout() const { return layout_; }
   float widthDip() const { return layout_.width; }

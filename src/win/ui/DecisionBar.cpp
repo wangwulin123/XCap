@@ -208,8 +208,13 @@ void DecisionBar::Show(const MonitorInfo& anchorMonitor, const Rect& selectionPh
   // 其余情况气泡在按钮上方。带子只加在需要的一侧，避免窗口无谓变大去吞鼠标点击。
   const uint32_t dpi = DpiFromScale(scale_);
   bandTopDip_ = place_ == LayoutOutput::DBPlace::Above ? 0.f : kBubbleBand;
-  windowRect_ = Rect{cardRect_.x, cardRect_.y - tok::RoundToPx(bandTopDip_, dpi), cardRect_.w,
+  const int bandPx = tok::RoundToPx(bandTopDip_, dpi);
+  windowRect_ = Rect{cardRect_.x, cardRect_.y - bandPx, cardRect_.w,
                      tok::RoundToPx(tok::kDecisionH + kBubbleBand, dpi)};
+  // 卡片矩形从分层窗反推：Paint 的卡顶就是窗口顶 + 气泡带。判"会不会被截进长图"的矩形
+  // 必须与实际像素同源，两边各自取整会在非整数缩放下差 1px
+  cardRect_ = Rect{windowRect_.x, windowRect_.y + bandPx, windowRect_.w,
+                   tok::RoundToPx(tok::kDecisionH, dpi)};
 
   EnsureSurface();
   Paint();

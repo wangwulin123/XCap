@@ -171,6 +171,8 @@ class AppController {
   // 滚动抓帧期间被临时藏起的浮层（只藏压在采集区里的）；滚动停顿后统一恢复
   bool previewHiddenForScroll_ = false;
   bool decisionHiddenForScroll_ = false;
+  // 恢复失败（锚定屏/会话暂不可用）时只记一次日志，避免 50ms 定时器刷屏
+  bool restoreRetryLogged_ = false;
   // 系统另存为对话框打开期间暂停抓帧与浮层恢复：否则置顶浮层会盖到对话框上（C-34）
   bool saveDialogOpen_ = false;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
