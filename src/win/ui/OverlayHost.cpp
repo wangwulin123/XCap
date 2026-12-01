@@ -152,9 +152,10 @@ void OverlayHost::SyncFloatBar() {
   if (!floatBarReady_ || !visible_ || monitors_.empty()) {
     return;
   }
-  // 唤起后的抓取态（含悬停到具体窗口）都显示悬浮条，用户要随时能用顶部两个入口；
-  // 只有拖拽框选（P03）与已有选区的决策态（P04）让位——那时屏幕上已经有别的主操作区
-  const bool show = selection_.Empty() && dragPhase_ == DragPhase::None;
+  // 抓取态（含悬停到具体窗口）与长截图抓取期间都显示悬浮条；
+  // 拖拽框选（P03）、已有选区的决策态（P04）以及抓帧瞬间让位
+  const bool show =
+      !floatBarCaptureHidden_ && (longShot_ || (selection_.Empty() && dragPhase_ == DragPhase::None));
   if (show == floatBarShown_) {
     return;
   }
@@ -164,6 +165,14 @@ void OverlayHost::SyncFloatBar() {
   } else {
     floatBar_.Hide();
   }
+}
+
+void OverlayHost::SetFloatBarHiddenForCapture(bool hidden) {
+  if (floatBarCaptureHidden_ == hidden) {
+    return;
+  }
+  floatBarCaptureHidden_ = hidden;
+  SyncFloatBar();
 }
 
 
@@ -453,6 +462,7 @@ bool OverlayHost::Show() {
   // 悬浮条不在这里无条件显示：唤起后 AppController 会立刻按光标重算悬停，
   // 由 SyncFloatBar 决定显隐（悬停在窗口上要隐藏，验收问题 9）
   floatBarShown_ = false;
+  floatBarCaptureHidden_ = false;
   if (floatBarReady_) {
     floatBar_.Hide();
   }
@@ -496,6 +506,13 @@ void OverlayHost::FocusOverlay() {
   }
   ::SetForegroundWindow(target);
   ::SetFocus(target);
+}
+
+void OverlayHost::RaiseFloatBar() {
+  // 只负责把已经该显示的条重新压到置顶层最前，不参与显隐判定
+  if (floatBarReady_ && visible_ && floatBarShown_ && !floatBarCaptureHidden_) {
+    floatBar_.Show(PrimaryOrFirstMonitor());
+  }
 }
 
 int OverlayHost::anchorMonitorIndex() const {
@@ -556,12 +573,13 @@ void OverlayHost::SetLongShot(bool longShot) {
   for (auto& window : windows_) {
     window->SetHoleRect(hole);
   }
-  if (longShot) {
-    // 采集区要露出来给目标窗口滚轮/重绘，悬浮条挤在顶部只会挡路
-    if (floatBarReady_) {
-      floatBar_.Hide();
-    }
-    floatBarShown_ = false;
+  // 长截图抓取期间保持顶部悬浮条（只作「截图后进入决策态」的入口标识）；
+  // 退出长截图回到决策态时由 SyncFloatBar 按"已有选区"重新隐藏
+  const bool shownBefore = floatBarShown_;
+  SyncFloatBar();
+  if (longShot_ && shownBefore && floatBarShown_) {
+    // 进长截图前刚抢过焦点，遮罩会压在悬浮条上面；状态没变也要重新压回去
+    RaiseFloatBar();
   }
   RepaintAll();
 }
@@ -584,6 +602,7 @@ void OverlayHost::Hide() {
     floatBar_.Hide();
   }
   floatBarShown_ = false;
+  floatBarCaptureHidden_ = false;
   for (auto& window : windows_) {
     window->Hide();
   }
