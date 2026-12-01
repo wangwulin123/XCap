@@ -825,6 +825,16 @@ void AppController::EnterLongShot() {
     frame.width = first.value().width;
     frame.height = first.value().height;
     frame.pixels = first.value().pixels;
+    // 换选区重开＝旧会话作废：旧临时目录要连目录一起删，否则 %TEMP%\XCap 下会留下
+    // 只剩空壳的 cap_*（分片由引擎 Reset 删，目录没人管）
+    if (!stitchDir_.empty()) {
+      std::error_code ec;
+      std::filesystem::remove_all(stitchDir_, ec);
+      if (ec) {
+        SPDLOG_WARN("清理旧长截图临时目录失败 路径={}", xcap::ToUtf8(stitchDir_.wstring()));
+      }
+      stitchDir_.clear();
+    }
     stitchDir_ = std::filesystem::path(TempWorkDir()) /
                  ("cap_" + std::to_string(::GetTickCount64()));
     if (!stitchWorker_.Start(stitchDir_, StitchConfig{}, frame)) {
