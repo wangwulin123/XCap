@@ -74,6 +74,8 @@ class AppController {
   void SaveSelectionToFile();
   void ShowDecisionBar();
   void HideDecisionBar();
+  // 点击遮罩会把遮罩抬到置顶层最前：把当前该显示的预览/决策条/横幅重新压回去
+  void RaiseFloatingLayers();
   void ShowToast(ToastKind kind, const std::wstring& title, const std::wstring& subtitle);
   // 键盘路由：只有状态门控通过的按键才会执行动作
   void HandleShortcutKey(UINT virtualKey, bool ctrl);

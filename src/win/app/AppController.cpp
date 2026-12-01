@@ -70,6 +70,15 @@ std::wstring FloatBarHotkeyText(const HotkeySpec& spec) {
   return text;
 }
 
+// 点击遮罩会把它激活并抬到置顶层最前：把已经显示的浮层重新压回去。
+// 只提 Z 序，不重算布局/重绘，也不重置用户拖动的偏移
+void RaiseTopmost(HWND hwnd, bool visible) {
+  if (hwnd != nullptr && visible) {
+    ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  }
+}
+
 // 单调毫秒时钟：滚轮去抖/节流都只看它，不受系统时间调整影响
 long long NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -459,6 +468,11 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
     }
   });
   overlayHost_.SetOnPointer([this](UINT message, WPARAM, Point) {
+    // 点击遮罩会把它激活并抬到置顶层最前，把预览/决策条/横幅压到下面（看起来像自动隐藏）：
+    // 按下瞬间把这些浮层重新置顶；只提 Z 序，不重算布局、不打断点击
+    if (message == WM_LBUTTONDOWN) {
+      RaiseFloatingLayers();
+    }
     // 长截图复用决策条：目标矩形区不做任何点击/拖动语义（右键/双击退出由遮罩自己处理）
     if (overlayHost_.longShot()) {
       return;
@@ -768,6 +782,16 @@ void AppController::ActivateOverlayForHotkey() {
   // 设置页「快捷键唤起状态」：长截图时先记下意图，选好区域直接进 P05
   pendingLongShot_ = config_.hotkeyMode == HotkeyMode::LongShot;
   ActivateOverlay();
+}
+
+void AppController::RaiseFloatingLayers() {
+  if (ScrollState().active) {
+    RaiseTopmost(previewBar_.hwnd(), previewBar_.IsVisible());
+    RaiseTopmost(banner_.hwnd(), banner_.IsVisible());
+  }
+  if (ScrollState().active || session_.state() == SessionState::Decision) {
+    RaiseTopmost(decisionBar_.hwnd(), decisionBar_.IsVisible());
+  }
 }
 
 void AppController::DismissSession() {
