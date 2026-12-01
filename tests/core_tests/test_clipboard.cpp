@@ -105,6 +105,35 @@ TEST(clipboard_keeps_alpha_channel) {
   EXPECT_EQ(0x80000000u | 0x112233u, snapshot.pixels[0]);
 }
 
+// 别的程序可能往剪贴板塞「声明尺寸远大于实际像素数据」的 CF_DIB。
+// 读取端若照声明尺寸 memcpy，就是堆越界读：必须按 total 反算可用字节后拒绝。
+TEST(clipboard_rejects_truncated_dib) {
+  const size_t payload = sizeof(BITMAPINFOHEADER) + 16;  // 只给 4 个像素，却声明 100x100
+  HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, payload);
+  ASSERT_TRUE(memory != nullptr);
+  auto* data = static_cast<uint8_t*>(::GlobalLock(memory));
+  ASSERT_TRUE(data != nullptr);
+  BITMAPINFOHEADER header{};
+  header.biSize = sizeof(BITMAPINFOHEADER);
+  header.biWidth = 100;
+  header.biHeight = 100;
+  header.biPlanes = 1;
+  header.biBitCount = 32;
+  header.biCompression = BI_RGB;
+  std::memcpy(data, &header, sizeof(header));
+  ::GlobalUnlock(memory);
+
+  ASSERT_TRUE(::OpenClipboard(nullptr) != 0);
+  ::EmptyClipboard();
+  ASSERT_TRUE(::SetClipboardData(CF_DIB, memory) != nullptr);
+  ::CloseClipboard();
+
+  const xcap::CapturedBitmap bitmap = xcap::ReadBitmapFromClipboard();
+  EXPECT_EQ(0, bitmap.width);
+  EXPECT_EQ(0, bitmap.height);
+  EXPECT_TRUE(bitmap.pixels.empty());
+}
+
 TEST(clipboard_rejects_invalid_bitmap) {
   xcap::CapturedBitmap empty;
   const xcap::Result<void> result = xcap::WriteBitmapToClipboard(empty);

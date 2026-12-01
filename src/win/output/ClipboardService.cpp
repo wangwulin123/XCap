@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #include "infra/Log.h"
@@ -141,13 +142,26 @@ CapturedBitmap ReadBitmapFromClipboard() {
     headerSize = header.biSize;
   }
 
+  // 剪贴板数据来自别的程序：声明尺寸必须与实际字节数自洽。
+  // 只校验 total >= headerSize 仍会按声明宽高 memcpy，越界读会把邻堆内容当像素交付。
+  const bool heightNegatable = height != std::numeric_limits<int>::min();
   const bool topDown = height < 0;
-  const int absHeight = topDown ? -height : height;
-  if (width > 0 && absHeight > 0 && bitCount == 32 && total >= headerSize) {
+  const int absHeight = heightNegatable ? (topDown ? -height : height) : 0;
+  const bool headerSane = headerSize >= sizeof(BITMAPINFOHEADER) && headerSize <= total &&
+                          width > 0 && absHeight > 0 && bitCount == 32;
+  if (headerSane) {
+    const size_t stride = static_cast<size_t>(width) * 4u;
+    // 用除法反算可用行数，避免 stride * absHeight 在乘法处溢出
+    if (static_cast<size_t>(absHeight) > (total - headerSize) / stride) {
+      SPDLOG_WARN("读剪贴板位图：声明尺寸 {}x{} 超出数据长度 {} 字节，已拒绝", width, absHeight,
+                  total);
+      ::GlobalUnlock(handle);
+      ::CloseClipboard();
+      return bitmap;
+    }
     bitmap.width = width;
     bitmap.height = absHeight;
     bitmap.pixels.assign(static_cast<size_t>(width) * absHeight, 0);
-    const size_t stride = static_cast<size_t>(width) * 4u;
     const uint8_t* pixels = data + headerSize;
     for (int y = 0; y < absHeight; ++y) {
       const int sourceRow = topDown ? y : (absHeight - 1 - y);
