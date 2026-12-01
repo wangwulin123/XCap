@@ -1,6 +1,7 @@
 ﻿#include "AppController.h"
 
 #include <dwmapi.h>
+#include <shellapi.h>
 
 #include <chrono>
 #include <cstdio>
@@ -192,14 +193,15 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
       RequestQuit();
       return 0;
     case kTrayIcon:
-      // 左键＝直接截图（PRD §7.6：1.0 不提供切换项）；右键＝弹出菜单
+      // 左键与右键都弹托盘菜单（用户指定：左键不再直接唤起截图）。
+      // TrayService 已设 NOTIFYICON_VERSION_4：真实点击走 NIN_SELECT/NIN_KEYSELECT/WM_CONTEXTMENU，
+      // 旧版 WM_LBUTTONUP/WM_RBUTTONUP 只有降级到 legacy 行为时才会来，两条路径都收
       switch (LOWORD(lParam)) {
         case WM_LBUTTONUP:
-          // 左键＝直接截图（PRD §7.6：1.0 不提供切换项）
-          pendingLongShot_ = false;
-          ActivateOverlay();
-          return 0;
         case WM_RBUTTONUP:
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+        case WM_CONTEXTMENU:
           ShowTrayMenu();
           return 0;
         default:
