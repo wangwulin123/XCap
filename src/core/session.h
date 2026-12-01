@@ -37,6 +37,12 @@ struct ScrollSession {
   int totalHeight = 0;   // 累计高度（物理像素）
   bool reachedEnd = false;
   std::vector<uint8_t> preview;  // 预览缩略图（BGRA）
+  // 「是否在长截图 / 是否暂停 / 是否保留待续拼」也归会话层（技术方案 §10.2 唯一事实源），
+  // UI 不再自己留一份标记，避免两边判断错开出现两套 UI
+  bool active = false;
+  bool paused = false;
+  bool cached = false;
+  bool bannerIntroShown = false;  // 本次会话是否已经出现过引导横幅
 };
 
 struct Session {

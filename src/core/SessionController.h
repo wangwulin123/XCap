@@ -63,6 +63,16 @@ class SessionController {
   const Session& session() const { return session_; }
   Session& session() { return session_; }
 
+  // 长截图会话（懒创建）：是否在长截图、是否暂停、是否保留待续拼都从这里读写，
+  // UI 不再自己维护一份（技术方案 §10.2 唯一事实源）
+  ScrollSession& scrollState() {
+    if (!session_.scroll) {
+      session_.scroll = std::make_unique<ScrollSession>();
+    }
+    return *session_.scroll;
+  }
+  const ScrollSession* scrollStateOrNull() const { return session_.scroll.get(); }
+
   // 合法事件返回 true 并完成迁移；非法事件返回 false，状态与数据都不动
   bool Dispatch(SessionEvent event);
   // 按键入口：门控通过才转为事件（Enter→ConfirmEnter、Esc/右键→Cancel）

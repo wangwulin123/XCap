@@ -53,6 +53,9 @@ class AppController {
   HWND messageWindow() const { return messageWindow_; }
 
  private:
+  // 长截图会话事实源统一走会话层（技术方案 §10.2），UI 不再自己留标记
+  ScrollSession& ScrollState() { return session_.scrollState(); }
+  const ScrollSession* ScrollStateOrNull() const { return session_.scrollStateOrNull(); }
   static LRESULT CALLBACK WindowProcThunk(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
 
@@ -155,15 +158,10 @@ class AppController {
   // UI 线程缓存的缩略图：抓帧期间不重取，避免等拼接锁；结果到达时刷新
   StitchPreview previewSnapshot_;
   std::filesystem::path stitchDir_;
-  Rect longShotSelection_;
-  bool longShotActive_ = false;
+  // 长截图选区/活跃/暂停/续拼/引导横幅已收敛到 ScrollSession（ScrollState()）
   bool pendingLongShot_ = false;  // 从悬浮条/托盘进长截图：等用户选定采集区后直接开始
-  bool longShotPaused_ = false;   // 拼接中断后停止采帧，但长图仍可保存
-  bool longShotCached_ = false;   // 切回普通截图后保留的拼接待续
   bool tooLongWarned_ = false;
   int lastDroppedFrames_ = 0;  // 上次已知的拼接丢帧数：只在新增丢帧时告警一次
-  // 引导横幅本次会话只出一次：切回普通截图再进来也不重放
-  bool bannerIntroShown_ = false;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
   Config config_;
   std::wstring configPath_;
