@@ -176,9 +176,12 @@ inline constexpr float kSizeTagInsideShift = 76.f;   // 整屏时移入内部并
 
 // ---------------------------------------------------------------------------
 // 长截图预览（原型 2026-12 修订：真实长截图缩略）
-// 初始缩放 = 采集区宽 × 1/3；撞到工作区边缘 4px 后锁高、等比收窄宽度
+// 初始缩放 = 采集区宽 × 1/3；撞到工作区边缘 4px 后锁高、等比收窄宽度；
+// 四向都放不下时吸顶采集区右上角，初始宽 × 1/4，高度到采集区高 1/2 后等比缩小
 // ---------------------------------------------------------------------------
 inline constexpr float kPreviewRatio = 1.f / 3.f;     // 初始宽 = 采集区宽 × 1/3
+inline constexpr float kPreviewInsideRatio = 1.f / 4.f;      // 四向都放不下时初始宽 = 采集区宽 × 1/4
+inline constexpr float kPreviewInsideMaxHeightRatio = 0.5f;  // 内嵌档高度上限 = 采集区高 × 1/2
 inline constexpr float kPreviewGap = 8.f;             // 距采集区右/左/上 8
 inline constexpr float kPreviewGapBottom = 4.f;       // 预览落在采集区下方时 4
 inline constexpr float kPreviewEdge = 4.f;            // 工作区边缘安全距

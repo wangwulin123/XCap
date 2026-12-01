@@ -63,6 +63,7 @@ PreviewLayout SolvePreview(const LayoutInput& in, double workL, double workT, do
   const double belowSpace = (workB - edge) - (selBottom + gapBottom);
 
   double maxH = 0.0;
+  double initialRatio = tok::kPreviewRatio;
   if (rightSpace >= wantW && fullH >= tok::kPreviewMinH) {
     out.place = LayoutOutput::PVPlace::Right;
     maxH = fullH;
@@ -77,13 +78,17 @@ PreviewLayout SolvePreview(const LayoutInput& in, double workL, double workT, do
     out.place = LayoutOutput::PVPlace::Bottom;
     maxH = belowSpace;
   } else {
-    // 全屏选区：内嵌右上角，高度要给决策条留位置（四向都放不下时的最终兜底）
+    // 四向都放不下：吸顶采集区右上角；初始宽更窄（× 1/4），
+    // 拼接高到采集区高 1/2 后锁高、宽高等比缩小，避免压掉太多采集内容。
+    // 内嵌决策条落在右下角，高度也不能越过它的上沿（PRD：浮层不得重叠）
     out.place = LayoutOutput::PVPlace::Inside;
-    maxH = std::max<double>(tok::kPreviewMinH, in.sel.h - dbH - tok::kPreviewGap * 2.0 - 16.0);
+    initialRatio = tok::kPreviewInsideRatio;
+    const double aboveBar = in.sel.h - dbH - tok::kDecisionInset - tok::kPreviewGap;
+    maxH = std::max(0.0, std::min(in.sel.h * tok::kPreviewInsideMaxHeightRatio, aboveBar));
   }
 
   // 缩放比：内容越长越先撞到可用高度，此时高度封顶、宽度等比收窄
-  out.scale = std::min<double>(tok::kPreviewRatio, maxH / std::max(1.0, contentH));
+  out.scale = std::min<double>(initialRatio, maxH / std::max(1.0, contentH));
   out.w = std::max<double>(tok::kPreviewMinW, std::round(in.sel.w * out.scale));
   out.h = std::max<double>(16.0, std::min<double>(std::round(contentH * out.scale), maxH));
   out.selBox = std::max<double>(tok::kSelBoxMinH, std::round(in.sel.h * out.scale));

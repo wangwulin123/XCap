@@ -94,15 +94,41 @@ TEST(layout_preview_goes_bottom_with_four_pixel_gap) {
 }
 
 TEST(layout_preview_inside_when_all_four_sides_full) {
+  // 四向都放不下：吸顶采集区右上角，初始宽 = 采集区宽 × 1/4
   LayoutInput in = BaseInput();
   in.sel = RectD{2.0, 30.0, 1916.0, 1000.0};
   const LayoutOutput out = xcap::Solve(in);
 
   EXPECT_EQ(LayoutOutput::PVPlace::Inside, out.pvPlace);
-  EXPECT_NEAR(1271.0, out.previewPos.x, kEps);  // 1918 - 639 - 8
-  EXPECT_NEAR(38.0, out.previewPos.y, kEps);    // 30 + 8
-  EXPECT_NEAR(639.0, out.previewWidth, kEps);
-  EXPECT_NEAR(333.0, out.previewHeight, kEps);
+  EXPECT_NEAR(1431.0, out.previewPos.x, kEps);  // 1918 - 479 - 8，贴右边
+  EXPECT_NEAR(38.0, out.previewPos.y, kEps);    // 30 + 8，吸顶
+  EXPECT_NEAR(479.0, out.previewWidth, kEps);   // 1916 / 4
+  EXPECT_NEAR(250.0, out.previewHeight, kEps);  // 1000 × 1/4
+  EXPECT_NEAR(0.25, out.previewScale, 1e-6);
+  EXPECT_NEAR(250.0, out.previewSelBox, kEps);
+}
+
+TEST(layout_preview_inside_caps_height_at_half_capture_area) {
+  LayoutInput in = BaseInput();
+  in.sel = RectD{2.0, 30.0, 1916.0, 1000.0};
+
+  // 未到采集区高 1/2：宽度锁在 1/4，高度随拼接增长
+  in.contentHeight = 1500.0;
+  LayoutOutput out = xcap::Solve(in);
+  EXPECT_EQ(LayoutOutput::PVPlace::Inside, out.pvPlace);
+  EXPECT_NEAR(479.0, out.previewWidth, kEps);
+  EXPECT_NEAR(375.0, out.previewHeight, kEps);  // 1500 × 1/4
+  EXPECT_NEAR(38.0, out.previewPos.y, kEps);
+
+  // 到 1/2 采集区高（500）后锁高，宽高按同一比例收窄，仍贴右边、吸顶
+  in.contentHeight = 3000.0;
+  out = xcap::Solve(in);
+  EXPECT_EQ(LayoutOutput::PVPlace::Inside, out.pvPlace);
+  EXPECT_NEAR(500.0, out.previewHeight, kEps);
+  EXPECT_NEAR(319.0, out.previewWidth, kEps);   // round(1916 × 500 / 3000)
+  EXPECT_NEAR(1591.0, out.previewPos.x, kEps);  // 1918 - 319 - 8
+  EXPECT_NEAR(38.0, out.previewPos.y, kEps);
+  EXPECT_NEAR(167.0, out.previewSelBox, kEps);  // 1000 × 500 / 3000
 }
 
 TEST(layout_preview_locks_height_and_narrows_width) {

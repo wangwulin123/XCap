@@ -206,11 +206,8 @@ void PreviewBar::Paint(const PreviewImage& image) {
   renderer_->FillRect(boxX, boxY + selH - line, boxW, line, border);
   renderer_->FillRect(boxX, boxY, line, selH, border);
   renderer_->FillRect(boxX + boxW - line, boxY, line, selH, border);
-  // 内嵌档用更亮的蓝边，提示「预览压在采集区上」（原型 [data-place="inside"]）
-  const tok::Color frame = place_ == LayoutOutput::PVPlace::Inside
-                               ? tok::kSelBoxBorder.WithAlpha(0.60f)
-                               : tok::kCard.WithAlpha(tok::kPreviewBorderAlpha);
-  renderer_->StrokeRoundRect(0.f, 0.f, wf, hf, radiusPx, frame, tok::Scale(1.f, dpi));
+  // 预览外框与「初始位置矩形」同色：五档定位统一品牌蓝（用户 2026-12-01 指定）
+  renderer_->StrokeRoundRect(0.f, 0.f, wf, hf, radiusPx, border, line);
   renderer_->EndFrame();
 
   // 提交为分层窗（ULW_ALPHA，预乘 alpha 由渲染器保证）
