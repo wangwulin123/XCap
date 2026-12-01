@@ -89,6 +89,9 @@ long long NowMs() {
 // 长截图横幅文案：引导与末尾两种状态要能被识别后收回，集中在这里
 constexpr const wchar_t* kScrollHint = L"滚动鼠标滚轮开始长截图";
 constexpr const wchar_t* kEndedText = L"已到内容末尾，可直接保存或复制";
+// 滚动停顿判定：滚轮增量已清空且距最后一次滚轮超过它，才把抓帧期间藏起的浮层恢复。
+// 比去抖 100ms 更长，避免"连续滚动→穿插几次抓帧"时浮层反复隐藏/显示
+constexpr long long kFloatsRestoreMs = 250;
 
 // 测试通道命令等 UI 线程派发的上限：退出时 UI 线程会 join 管道线程，
 // 若管道线程无限等 UI 线程派发消息，两边就永久互等（死锁），这里只允许等这么久
@@ -683,6 +686,8 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     CaptureLongFrame();
     stitchWorker_.WaitIdle();
     DrainFrameOutcomes();
+    // 测试命令绕过了滚动停顿判定：抓完立刻恢复浮层，不影响后续断言
+    RestoreLongShotFloats();
     const StitchStats stats = stitchWorker_.stats();
     return "height=" + std::to_string(stats.totalHeight) +
            " frames=" + std::to_string(stats.frameCount) + "\n";
@@ -935,6 +940,8 @@ void AppController::EnterLongShot() {
   ScrollState().selection = selection;
   ScrollState().active = true;
   ScrollState().paused = false;
+  previewHiddenForScroll_ = false;
+  decisionHiddenForScroll_ = false;
   tooLongWarned_ = false;
   lastDroppedFrames_ = 0;
 
@@ -982,6 +989,9 @@ void AppController::ExitLongShot(bool keepCache) {
     return;
   }
   StopLongShotCapture();
+  // 退出时清掉"滚动期间藏起浮层"的标记，避免下次进入误判
+  previewHiddenForScroll_ = false;
+  decisionHiddenForScroll_ = false;
   overlayHost_.SetLongShot(false);
   previewBar_.Hide();
   HideBanner();
@@ -1040,6 +1050,24 @@ void AppController::UpdateLongShotUi() {
   decisionBar_.Show(*anchor, overlayHost_.selection(), CurrentSizeText());
 }
 
+void AppController::RestoreLongShotFloats() {
+  if (!previewHiddenForScroll_ && !decisionHiddenForScroll_) {
+    return;
+  }
+  previewHiddenForScroll_ = false;
+  decisionHiddenForScroll_ = false;
+  if (!ScrollState().active) {
+    return;  // 退出路径自己会摆浮层，别在这里抢着显示
+  }
+  RefreshLongShotPreview();
+  if (overlayHost_.anchorMonitor() == nullptr || !stitchWorker_.hasSession()) {
+    SPDLOG_WARN("长截图：滚动停顿但无法恢复浮层（锚定屏/拼接会话不可用）");
+    return;
+  }
+  SPDLOG_INFO("长截图：滚动停顿，恢复抓帧期间临时隐藏的浮层");
+  UpdateLongShotUi();
+}
+
 void AppController::RefreshLongShotPreview() {
   StitchPreview snapshot;
   if (stitchWorker_.FetchPreview(&snapshot)) {
@@ -1092,13 +1120,20 @@ void AppController::OnLongShotWheel(int delta, Point, bool inside) {
 }
 
 void AppController::OnLongShotTimer() {
-  if (!ScrollState().active || ScrollState().paused) {
+  if (!ScrollState().active || ScrollState().paused || saveDialogOpen_) {
     return;
   }
-  if (!ShouldCapture(scrollGate_, NowMs())) {
+  const long long now = NowMs();
+  // 滚动停顿（增量已清空且静默超过 kFloatsRestoreMs）才恢复抓帧期间藏起的浮层；
+  // 不能只看 ShouldCapture==false——去抖/节流两条分支都会返回 false，但那不代表滚动结束
+  if (scrollGate_.pendingDelta == 0 &&
+      (scrollGate_.lastWheelMs < 0 || now - scrollGate_.lastWheelMs >= kFloatsRestoreMs)) {
+    RestoreLongShotFloats();
+  }
+  if (!ShouldCapture(scrollGate_, now)) {
     return;
   }
-  TakeCapture(scrollGate_, NowMs());
+  TakeCapture(scrollGate_, now);
   CaptureLongFrame();
 }
 
@@ -1118,22 +1153,42 @@ void AppController::CaptureLongFrame() {
   const bool bannerWasVisible = banner_.IsVisible();
   const std::wstring bannerText = banner_.text();
   const BannerKind bannerKind = banner_.kind();
-  // 浮层若压在采集区里会被一起抓进长图：抓帧瞬间统一藏起来
-  previewBar_.Hide();
+  // 判断是否压进采集区时外扩 2px：DWM 取整与 1px 描边可能溢入，宁可多藏也不把浮层拼进长图。
+  // 只藏真正重叠的浮层，不重叠的保持显示；藏起的保持到滚动停顿再恢复，避免逐帧闪烁
+  const Rect probe{selection.x - 2, selection.y - 2, selection.w + 4, selection.h + 4};
+  const auto overlapsSelection = [&probe](const Rect& rect) {
+    return !rect.Intersect(probe).Empty();
+  };
+  if (!previewHiddenForScroll_ && previewBar_.IsVisible() &&
+      overlapsSelection(previewBar_.physicalRect())) {
+    previewBar_.Hide();
+    previewHiddenForScroll_ = true;
+    SPDLOG_INFO("长截图：预览图压进采集区，滚动期间临时隐藏");
+  }
+  if (!decisionHiddenForScroll_ && decisionBar_.IsVisible() &&
+      overlapsSelection(decisionBar_.windowPhysicalRect())) {
+    decisionBar_.Hide();
+    decisionHiddenForScroll_ = true;
+    SPDLOG_INFO("长截图：决策条压进采集区，滚动期间临时隐藏");
+  }
+  // 横幅贴采集区顶部，抓帧时一律藏起，抓完按原状态恢复（首帧滚动后本就收起）
   banner_.Hide();
-  decisionBar_.Hide();
   // 隐藏是异步的：不等 DWM 合成完，BitBlt 抓到的还是上一帧（浮层还在屏幕上）
   ::DwmFlush();
   const Result<CapturedScreen> shot = captureRouter_.capture().CaptureRect(selection);
-  // 抓屏一结束就恢复常驻浮层：拼接交给工作线程，界面不能跟着一起等
-  const PreviewImage image = previewSnapshot_.pixels.empty()
-                                 ? PreviewImage{}
-                                 : PreviewImage{previewSnapshot_.pixels.data(),
-                                                previewSnapshot_.width, previewSnapshot_.height};
-  previewBar_.Show(*anchor, selection, std::max(0, stats.frameCount - 1), image,
-                   decisionBar_.widthDip(), decisionBar_.heightDip());
-  decisionBar_.SetLongShotFrames(std::max(0, stats.frameCount - 1));
-  decisionBar_.Show(*anchor, selection, CurrentSizeText());
+  // 抓屏结束：没被藏起的浮层按新尺寸重画；藏起的等滚动停顿再显示
+  if (!previewHiddenForScroll_) {
+    const PreviewImage image = previewSnapshot_.pixels.empty()
+                                   ? PreviewImage{}
+                                   : PreviewImage{previewSnapshot_.pixels.data(),
+                                                  previewSnapshot_.width, previewSnapshot_.height};
+    previewBar_.Show(*anchor, selection, std::max(0, stats.frameCount - 1), image,
+                     decisionBar_.widthDip(), decisionBar_.heightDip());
+  }
+  if (!decisionHiddenForScroll_) {
+    decisionBar_.SetLongShotFrames(std::max(0, stats.frameCount - 1));
+    decisionBar_.Show(*anchor, selection, CurrentSizeText());
+  }
   if (bannerWasVisible) {
     banner_.Show(*anchor, selection, bannerText, bannerKind);
   }
@@ -1210,20 +1265,28 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
                  BannerKind::Warn, tok::kBannerAutoHideMs);
       ScrollState().paused = true;
       StopLongShotCapture();
-      break;
+      // 抓帧已停：把滚动期间藏起的预览/决策条恢复回来，用户仍可保存/复制；
+      // 恢复已包含最新一次重绘，尾部不再重复 Show
+      RestoreLongShotFloats();
+      return;
   }
-  // 预览图按最新拼接结果变长，决策条的尺寸文字跟着累计高度走
+  // 预览图按最新拼接结果变长，决策条的尺寸文字跟着累计高度走；
+  // 滚动期间被临时藏起的浮层不在这里重画，等滚动停顿由 RestoreLongShotFloats 统一恢复
   RefreshLongShotPreview();
   const int frames = std::max(0, outcome.stats.frameCount - 1);
-  const PreviewImage image =
-      previewSnapshot_.pixels.empty()
-          ? PreviewImage{}
-          : PreviewImage{previewSnapshot_.pixels.data(), previewSnapshot_.width,
-                         previewSnapshot_.height};
-  previewBar_.Show(*anchor, selection, frames, image, decisionBar_.widthDip(),
-                   decisionBar_.heightDip());
-  decisionBar_.SetLongShotFrames(frames);
-  decisionBar_.Show(*anchor, selection, CurrentSizeText());
+  if (!previewHiddenForScroll_) {
+    const PreviewImage image =
+        previewSnapshot_.pixels.empty()
+            ? PreviewImage{}
+            : PreviewImage{previewSnapshot_.pixels.data(), previewSnapshot_.width,
+                           previewSnapshot_.height};
+    previewBar_.Show(*anchor, selection, frames, image, decisionBar_.widthDip(),
+                     decisionBar_.heightDip());
+  }
+  if (!decisionHiddenForScroll_) {
+    decisionBar_.SetLongShotFrames(frames);
+    decisionBar_.Show(*anchor, selection, CurrentSizeText());
+  }
 }
 
 bool AppController::BuildLongShotBitmap(CapturedBitmap* out) {
@@ -1363,12 +1426,17 @@ void AppController::SaveSelectionToFile() {
   previewBar_.Hide();
   HideBanner();
   overlayHost_.SetTemporarilyHidden(true);
+  saveDialogOpen_ = true;
   const Result<SaveDialogResult> chosen = ShowSaveDialog(options);
+  saveDialogOpen_ = false;
   overlayHost_.SetTemporarilyHidden(false);
   if (chosen.IsErr()) {
     if (chosen.error() == ErrorCode::SaveCanceled) {
       SPDLOG_INFO("另存为被取消，保持决策态");
       if (ScrollState().active) {
+        // 对话框期间抓帧被暂停，这里按最新内容重摆；清掉"滚动期间藏起"的标记
+        previewHiddenForScroll_ = false;
+        decisionHiddenForScroll_ = false;
         UpdateLongShotUi();
       } else {
         ShowDecisionBar();

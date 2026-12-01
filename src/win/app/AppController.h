@@ -105,6 +105,8 @@ class AppController {
   void DrainFrameOutcomes();
   void OnFrameStitched(const StitchFrameOutcome& outcome);
   void UpdateLongShotUi();
+  // 滚动停顿/抓帧停止后，把抓帧期间临时藏起的预览与决策条恢复回来
+  void RestoreLongShotFloats();
   void OnLongShotWheel(int delta, Point screenPoint, bool inside);
   void OnLongShotTimer();
   void StopLongShotCapture();
@@ -166,6 +168,11 @@ class AppController {
   bool pendingLongShot_ = false;  // 从悬浮条/托盘进长截图：等用户选定采集区后直接开始
   bool tooLongWarned_ = false;
   int lastDroppedFrames_ = 0;  // 上次已知的拼接丢帧数：只在新增丢帧时告警一次
+  // 滚动抓帧期间被临时藏起的浮层（只藏压在采集区里的）；滚动停顿后统一恢复
+  bool previewHiddenForScroll_ = false;
+  bool decisionHiddenForScroll_ = false;
+  // 系统另存为对话框打开期间暂停抓帧与浮层恢复：否则置顶浮层会盖到对话框上（C-34）
+  bool saveDialogOpen_ = false;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
   Config config_;
   std::wstring configPath_;
