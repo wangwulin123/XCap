@@ -185,6 +185,11 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
       scrollDriver_.HandleWheel(static_cast<int>(static_cast<INT_PTR>(wParam)),
                                 Point{static_cast<short>(LOWORD(lParam)),
                                       static_cast<short>(HIWORD(lParam))});
+      // 转发时会临时把前台切给目标窗口、随后切回遮罩；激活遮罩会把它抬到置顶层最前，
+      // 压住同为 TOPMOST 的预览/横幅/决策条。放在这里而不是成功分支之后：
+      // 失败回退、采集区外、暂停这几种早退路径同样经历过切前台，都要补一次重新置顶。
+      // 两步 Z 序变更落在同一个 UI 线程回合内，实测没有中间帧
+      RaiseFloatingLayers();
       return 0;
     case kMsgQuit:
       RequestQuit();
