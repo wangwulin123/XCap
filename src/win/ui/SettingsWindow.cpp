@@ -710,7 +710,7 @@ void SettingsWindow::Paint() {
   // 不透明底：窗口不是分层窗，先铺白再画
   renderer_->FillRect(0.f, 0.f, width, height, tok::kCard);
   renderer_->StrokeRoundRect(0.f, 0.f, width - 1.f, height - 1.f, tok::kSettingsRadius * scale,
-                             tok::kLine2, 1.f);
+                             tok::kLine2, 1.f * scale);
 
   DrawTitle(layout_, scale);
   DrawSections(layout_, scale);
@@ -769,7 +769,7 @@ void SettingsWindow::DrawHotkeyField(const RectF& rect, float scale) {
   renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale, radius,
                              error ? tok::kDangerLine
                                    : (recording_ ? tok::kAccent : tok::kLine2),
-                             recording_ || error ? 1.5f : 1.f);
+                             recording_ || error ? 1.5f * scale : 1.f * scale);
 
   const float capH = 21.f;
   const float capY = rect.y + (rect.h - capH) / 2.f;
@@ -806,7 +806,7 @@ void SettingsWindow::DrawHotkeyField(const RectF& rect, float scale) {
     renderer_->FillRoundRect(x * scale, capY * scale, capW * scale, capH * scale,
                              tok::kKeycapRadius * scale, tok::kKeycapBg);
     renderer_->StrokeRoundRect(x * scale, capY * scale, capW * scale, capH * scale,
-                               tok::kKeycapRadius * scale, tok::kLine2, 1.f);
+                               tok::kKeycapRadius * scale, tok::kLine2, 1.f * scale);
     renderer_->DrawText(caps[i], x * scale, capY * scale, capW * scale, capH * scale,
                         tok::kFontKeycap * scale, tok::kAccentDeep, 1);
     x += capW + tok::kKeycapGap;
@@ -840,7 +840,7 @@ void SettingsWindow::DrawTip(const RectF& rect, const wchar_t* text, bool error,
   if (error) {
     // 圆形感叹号：外圈描边 + 竖点（与原型 err-tip 的图标同构，13px 下不追求逐像素）
     renderer_->StrokeRoundRect(rect.x * scale, iconY, iconSize, iconSize, iconSize / 2.f, color,
-                               1.5f);
+                               1.5f * scale);
     renderer_->FillRect((rect.x + 6.f) * scale, iconY + 3.5f * scale, 1.5f * scale, 4.f * scale,
                         color);
     renderer_->FillRect((rect.x + 6.f) * scale, iconY + 9.f * scale, 1.5f * scale,
@@ -869,7 +869,7 @@ void SettingsWindow::DrawSeg(const RectF& rect, const wchar_t* first, const wcha
   renderer_->FillRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
                            tok::kRadiusMd * scale, tok::kPaper2);
   renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
-                             tok::kRadiusMd * scale, tok::kLine, 1.f);
+                             tok::kRadiusMd * scale, tok::kLine, 1.f * scale);
   const std::array<RectF, 2> items = SegItemRects(rect, first, second);
   // 选中格用白底浮起；未选中格在悬停时文字加深（原型 .seg-i:hover span）
   const int selected = secondActive ? 1 : 0;
@@ -907,7 +907,7 @@ void SettingsWindow::DrawExampleCard(const RectF& rect, float scale) {
   renderer_->FillRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
                            tok::kRadiusSm * scale, tok::kFnameCardBg);
   renderer_->StrokeRoundRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale,
-                             tok::kRadiusSm * scale, tok::kLine, 1.f);
+                             tok::kRadiusSm * scale, tok::kLine, 1.f * scale);
   const float midY = rect.y;
   renderer_->DrawText(kExampleLabel, (rect.x + tok::kFnameCardPadX) * scale, midY * scale,
                       140.f * scale, rect.h * scale, tok::kFontFnameLabel * scale, tok::kTxt3, 0);

@@ -285,7 +285,7 @@ void DecisionBar::Paint() {
     renderer_->FillRoundRect(0.f, cardTop, cardWidth, cardHeight, radius,
                              tok::kDecisionBarBg.WithAlpha(tok::kDecisionBarAlpha));
     renderer_->StrokeRoundRect(0.f, cardTop, cardWidth, cardHeight, radius,
-                               tok::kCard.WithAlpha(tok::kGlassBorderAlpha), 1.f);
+                               tok::kCard.WithAlpha(tok::kGlassBorderAlpha), tok::Scale(1.f, dpi));
 
     // 长截图标识胶囊（原型 .db-label）：蓝底 20% + 圆点 + 「长截图」，圆点常亮不呼吸
     if (layout_.labelWidth > 0.f) {

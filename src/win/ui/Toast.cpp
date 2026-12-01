@@ -169,7 +169,7 @@ void Toast::Paint() {
     renderer_->FillRoundRect(0.f, 0.f, width, height, tok::kToastRadius * scale,
                              tok::kToastBg.WithAlpha(tok::kToastAlpha));
     renderer_->StrokeRoundRect(0.f, 0.f, width, height, tok::kToastRadius * scale,
-                               tok::kCard.WithAlpha(tok::kGlassBorderAlpha), 1.f);
+                               tok::kCard.WithAlpha(tok::kGlassBorderAlpha), 1.f * scale);
 
     // 图标底盘（色块近似，真实勾/叉在 T1.11 校准）
     const float iconSize = tok::kToastIcon * scale;
