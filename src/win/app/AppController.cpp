@@ -996,6 +996,15 @@ void AppController::OnLongShotWheel(int delta, Point, bool inside) {
   if (banner_.IsVisible() && banner_.text() == L"请在采集区内滚动") {
     HideBanner();
   }
+  // 转发失败就别记账：目标窗口根本没动，100ms 后抓到的是同一屏，
+  // 会被拼成「已到内容末尾」，把"没转过去"伪装成"已经到底"
+  if (!scrollDriver_.lastForwardOk()) {
+    SPDLOG_WARN("长截图：滚轮未能转发到目标窗口 窗口=0x{:X}",
+                reinterpret_cast<uintptr_t>(scrollDriver_.targetWindow()));
+    ShowBanner(L"无法向该窗口转发滚动，请直接在该窗口内滚动", BannerKind::Warn,
+               tok::kBannerAutoHideMs);
+    return;
+  }
   NoteWheel(scrollGate_, delta, NowMs());
 }
 
