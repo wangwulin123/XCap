@@ -8,6 +8,19 @@
 
 namespace {
 
+// 把 [y0, y1) 行刷成"固定内容"：两帧同位置逐像素相同，模拟页头/页脚/工具栏这类不滚动的区域
+void StampStaticBand(xcap::Bitmap& prev, xcap::Bitmap& next, int y0, int y1) {
+  for (int y = y0; y < y1; ++y) {
+    for (int x = 0; x < prev.width; ++x) {
+      const uint32_t value =
+          0xFF000000u | (static_cast<uint32_t>((y * 7) & 0x7Fu) << 16) |
+          (static_cast<uint32_t>((x * 5) & 0x7Fu) << 8) | 0x40u;
+      prev.pixels[static_cast<size_t>(y) * prev.width + x] = value;
+      next.pixels[static_cast<size_t>(y) * next.width + x] = value;
+    }
+  }
+}
+
 uint32_t Mix(uint32_t a, uint32_t b) {
   uint32_t h = a * 0x9E3779B1u + b * 0x85EBCA77u;
   h ^= h >> 15;
@@ -227,4 +240,74 @@ TEST(ncc_prefers_smallest_offset_when_scores_tie) {
   };
   const xcap::MatchOutcome result = xcap::MatchVerticalShift(render(0), render(80));
   EXPECT_EQ(0, result.offset);
+}
+
+// ---- 固定上下边带（C-70）----
+
+// 选区底部有不可滚动的固定区域（页脚/状态栏）时，固定行两帧逐点相同，
+// 若不排除会把位移投票拉向 0、NCC/一致率也被拉垮，最终判成"拼接失败"
+TEST(ncc_detects_static_bottom_band_and_matches_content) {
+  const xcap::Bitmap tall = MakeTallImage(96, 700);
+  xcap::Bitmap prev = CropRows(tall, 0, 300);
+  xcap::Bitmap next = CropRows(tall, 40, 300);
+  StampStaticBand(prev, next, 180, 300);  // 底部 120 行固定
+
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, next);
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(40, result.offset);
+  EXPECT_EQ(0, result.topBand);
+  EXPECT_EQ(120, result.bottomBand);
+}
+
+// 上下都有固定区域：两边都不投票，中间的滚动区照常求出位移
+TEST(ncc_detects_static_top_and_bottom_bands) {
+  const xcap::Bitmap tall = MakeTallImage(96, 800);
+  xcap::Bitmap prev = CropRows(tall, 0, 300);
+  xcap::Bitmap next = CropRows(tall, 30, 300);
+  StampStaticBand(prev, next, 0, 50);    // 顶部 50 行固定（粘性页头）
+  StampStaticBand(prev, next, 220, 300);  // 底部 80 行固定
+
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, next);
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(30, result.offset);
+  EXPECT_EQ(50, result.topBand);
+  EXPECT_EQ(80, result.bottomBand);
+}
+
+// 向上滚动：新帧内容整体下移，位移必须是有符号的负数（负号＝在顶部追加）
+TEST(ncc_reports_negative_offset_for_upward_scroll) {
+  const xcap::Bitmap tall = MakeTallImage(96, 700);
+  const xcap::Bitmap prev = CropRows(tall, 40, 300);
+  const xcap::Bitmap next = CropRows(tall, 10, 300);
+
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, next);
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(-30, result.offset);
+  EXPECT_EQ(0, result.topBand);
+  EXPECT_EQ(0, result.bottomBand);
+}
+
+// 向上滚动 + 上下固定区域：固定区不参与投票，位移仍是负数
+TEST(ncc_upward_scroll_with_static_bands) {
+  const xcap::Bitmap tall = MakeTallImage(96, 800);
+  xcap::Bitmap prev = CropRows(tall, 40, 300);
+  xcap::Bitmap next = CropRows(tall, 10, 300);
+  StampStaticBand(prev, next, 0, 40);
+  StampStaticBand(prev, next, 210, 300);
+
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, next);
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(-30, result.offset);
+  EXPECT_EQ(40, result.topBand);
+  EXPECT_EQ(90, result.bottomBand);
+}
+
+// 纯滚动画面（没有固定区）不能误判出边带，否则固定区会被当成"不变"，长图顶部/底部被冻住
+TEST(ncc_reports_no_static_bands_for_pure_scroll) {
+  const xcap::Bitmap tall = MakeTallImage(96, 700);
+  const xcap::MatchOutcome result =
+      xcap::MatchVerticalShift(CropRows(tall, 0, 300), CropRows(tall, 40, 300));
+  EXPECT_TRUE(result.matched);
+  EXPECT_EQ(0, result.topBand);
+  EXPECT_EQ(0, result.bottomBand);
 }
