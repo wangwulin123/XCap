@@ -69,7 +69,44 @@ TEST(preview_bar_draws_real_thumbnail_pixels) {
   ASSERT_TRUE(w > 4 && h > 4);
   // 底部中央：绕过顶部蓝框，必须是被拉伸后的缩略图原色
   const uint32_t pixel = bar.surfaceBitsForTest()[static_cast<size_t>(h - 10) * w + w / 2];
-  // 只比较 RGB：分层窗表面按预乘 alpha 输出，alpha 由窗口合成负责
+  // RGB 必须是缩略图原色；alpha 必须不透明——分层窗按逐像素 alpha 合成，
+  // alpha=0 会让整块预览变成"透明玻璃"，后面的窗口直接透出来（验收反馈的预览透明）
   EXPECT_EQ(0x00FF00u, pixel & 0xFFFFFFu);
+  EXPECT_EQ(0xFFu, (pixel >> 24) & 0xFFu);
+  bar.Hide();
+}
+
+// 向上滚动后「初始位置矩形」要落在长图里的真实位置：起点比例变大，遮罩整体下移
+TEST(preview_bar_sel_mask_follows_first_screen_position) {
+  xcap::D2DRenderer renderer;
+  ASSERT_TRUE(renderer.Initialize(D2D1_ALPHA_MODE_PREMULTIPLIED));
+  xcap::PreviewBar bar;
+  ASSERT_TRUE(bar.Create(::GetModuleHandleW(nullptr), &renderer));
+
+  const xcap::MonitorInfo monitor = FirstMonitor();
+  const uint32_t dpi = static_cast<uint32_t>(monitor.scale * 96.0f + 0.5f);
+  const xcap::Rect area{monitor.physicalWork.x + xcap::tok::RoundToPx(40.f, dpi),
+                        monitor.physicalWork.y + xcap::tok::RoundToPx(80.f, dpi),
+                        xcap::tok::RoundToPx(600.f, dpi), xcap::tok::RoundToPx(300.f, dpi)};
+  // 2:1 的竖图：内容高是选区的两倍，会画初始位置遮罩
+  const int thumbW = 100;
+  const int thumbH = 200;
+  std::vector<uint32_t> pixels(static_cast<size_t>(thumbW) * thumbH, 0xFF00FF00u);
+  const xcap::PreviewImage image{pixels.data(), thumbW, thumbH};
+
+  bar.Show(monitor, area, 1, image, 220.f, 44.f, 0.5f);  // 初始屏从长图一半处开始
+  ASSERT_TRUE(bar.surfaceBitsForTest() != nullptr);
+  const int w = bar.surfaceWidthForTest();
+  const int h = bar.surfaceHeightForTest();
+  ASSERT_TRUE(w > 4 && h > 8);
+  const int centerX = w / 2;
+  const uint32_t above = bar.surfaceBitsForTest()[static_cast<size_t>(h / 5) * w + centerX];
+  const uint32_t inside = bar.surfaceBitsForTest()[static_cast<size_t>(h * 3 / 5) * w + centerX];
+  // 遮罩上方仍是缩略图原色
+  EXPECT_EQ(0x00FF00u, above & 0xFFFFFFu);
+  // 遮罩范围内被浅蓝盖住，不再是纯绿
+  EXPECT_NE(0x00FF00u, inside & 0xFFFFFFu);
+  // 遮罩本身也不能把窗口画成全透明
+  EXPECT_EQ(0xFFu, (inside >> 24) & 0xFFu);
   bar.Hide();
 }

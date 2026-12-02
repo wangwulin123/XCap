@@ -29,6 +29,8 @@ struct StitchStats {
   int noChangeCount = 0;
   int noChangeLimit = 0;
   int lastOffset = 0;  // 最近一帧求出的有符号位移（>0 向下滚动 / <0 向上滚动）
+  // 「最初那一屏」的内容在长图中的起始行（顶带 + 向上滚动插进来的行）：预览用它摆初始位置遮罩
+  int firstScreenTop = 0;
   bool broken = false;
 };
 

@@ -307,6 +307,7 @@ StitchStats StitchWorker::StatsLocked() const {
   stats.contentHeight = engine_->contentHeight();
   stats.topBand = engine_->topBandHeight();
   stats.bottomBand = engine_->bottomBandHeight();
+  stats.firstScreenTop = engine_->firstScreenTop();
   stats.frameCount = engine_->frameCount();
   stats.noChangeCount = engine_->noChangeCount();
   stats.noChangeLimit = engine_->config().noChangeLimit;

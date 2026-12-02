@@ -137,6 +137,15 @@ bool StitchEngine::LockBands(int top, int bottom) {
   return true;
 }
 
+int StitchEngine::firstScreenTop() const {
+  if (!bandsLocked_) {
+    return 0;
+  }
+  // contentTop_ ≤ 0：负数部分是向上滚动插到首帧内容之前的新行
+  const int prepended = std::max(0, -contentTop_);
+  return topBandHeight_ + prepended;
+}
+
 int StitchEngine::totalHeight() const {
   if (!bandsLocked_) {
     return firstFrame_.Valid() ? firstFrame_.height : 0;

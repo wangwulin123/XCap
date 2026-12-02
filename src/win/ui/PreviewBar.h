@@ -36,9 +36,12 @@ class PreviewBar {
   bool Create(HINSTANCE instance, D2DRenderer* renderer);
 
   // 摆位并显示：capturePhysical 为采集区（虚拟桌面物理像素），frameCount 不含首帧；
-  // decisionSizeDip 用于内嵌档给决策条预留高度
+  // decisionSizeDip 用于内嵌档给决策条预留高度；
+  // firstScreenTopRatio ＝「最初那一屏」在长图中的起点（0~1，向上滚动时会变大），
+  // 用来把初始位置遮罩画到真实位置上，而不是永远贴在预览顶部
   void Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysical, int frameCount,
-            const PreviewImage& image, float decisionWidthDip, float decisionHeightDip);
+            const PreviewImage& image, float decisionWidthDip, float decisionHeightDip,
+            float firstScreenTopRatio = 0.f);
   void Hide();
   bool IsVisible() const { return visible_; }
   HWND hwnd() const { return hwnd_; }
@@ -69,6 +72,7 @@ class PreviewBar {
   int frameCount_ = 0;
   float scale_ = 0.f;
   float selBoxDip_ = 0.f;
+  float firstScreenTopRatio_ = 0.f;  // 初始选区在长图中的起点比例（0＝贴顶）
   bool showSelMask_ = false;  // 长图超出首屏后才标初始区域，避免首帧整张预览蒙蓝
 
   HDC memoryDc_ = nullptr;

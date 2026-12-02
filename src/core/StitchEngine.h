@@ -49,6 +49,8 @@ class StitchEngine {
   // 缓冲第 0 行对应文档的哪一行（相对首帧内容窗顶部）：向上滚动插入行时它会变小，
   // 缩略图据此判断「整张预览是否要重画」（内容整体下移，不能再按增量往下接）
   int contentOrigin() const { return contentTop_; }
+  // 「最初那一屏」的内容在长图里的起始行：顶带 + 向上滚动插到前面的行
+  int firstScreenTop() const;
   bool broken() const { return broken_; }
   bool bandsLocked() const { return bandsLocked_; }
 
