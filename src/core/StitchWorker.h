@@ -77,8 +77,9 @@ class StitchWorker {
   bool hasSession() const;
   bool running() const;
 
-  // 入队即返回；线程未运行时返回 false
-  bool EnqueueFrame(Bitmap frame);
+  // 入队即返回；线程未运行时返回 false。
+  // countNoChange=false：补抓帧（滚轮已停，只是再确认一次），无变化时不计入「到末尾」计数
+  bool EnqueueFrame(Bitmap frame, bool countNoChange = true);
   // 在 worker 线程回调；UI 线程要自己切回去再碰窗口
   void SetResultCallback(ResultCallback callback);
 
@@ -95,8 +96,14 @@ class StitchWorker {
   void WaitIdle();
 
  private:
+  // 待拼接的一帧：位图 + 这一帧是否参与「到末尾」的无变化计数
+  struct QueuedFrame {
+    Bitmap frame;
+    bool countNoChange = true;
+  };
+
   void Run();
-  StitchFrameOutcome ProcessFrame(const Bitmap& frame);
+  StitchFrameOutcome ProcessFrame(const Bitmap& frame, bool countNoChange);
   StitchStats StatsLocked() const;
   // 把新增的行按等比降到缩略图（每帧只处理新行长；整图比例对所有行一致）。
   // restart=true 时整张重画：向上滚动把头插进来会让已有内容整体下移，增量接不上去
@@ -108,7 +115,7 @@ class StitchWorker {
   mutable std::mutex publishMutex_;
   std::condition_variable frameCv_;  // worker 等新帧
   std::condition_variable idleCv_;   // WaitIdle/Materialize 等空闲
-  std::deque<Bitmap> queue_;
+  std::deque<QueuedFrame> queue_;
   std::unique_ptr<StitchEngine> engine_;
   std::filesystem::path tempDir_;
   StitchConfig config_;

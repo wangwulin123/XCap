@@ -103,8 +103,9 @@ class AppController {
   void EnsureLongShotUi();
   // 退出：keepCache=true 表示切回普通截图但保留已拼帧（同选区可续拼，T2.5）
   void ExitLongShot(bool keepCache);
-  // 抓一帧（浮层藏好→抓屏→恢复浮层）并把整帧入队，拼接在工作线程做
-  void CaptureLongFrame();
+  // 抓一帧（浮层藏好→抓屏→恢复浮层）并把整帧入队，拼接在工作线程做。
+  // countNoChange=false：补抓帧（滚轮已停，只是再确认一次），无变化时不计入「到末尾」计数
+  void CaptureLongFrame(bool countNoChange = true);
   // 工作线程回投的结果在 UI 线程落地：提示文案、预览条、决策条
   void DrainFrameOutcomes();
   void OnFrameStitched(const StitchFrameOutcome& outcome);

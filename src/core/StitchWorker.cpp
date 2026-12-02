@@ -87,7 +87,7 @@ bool StitchWorker::running() const {
   return running_;
 }
 
-bool StitchWorker::EnqueueFrame(Bitmap frame) {
+bool StitchWorker::EnqueueFrame(Bitmap frame, bool countNoChange) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!running_ || engine_ == nullptr) {
     return false;
@@ -96,7 +96,7 @@ bool StitchWorker::EnqueueFrame(Bitmap frame) {
     queue_.pop_front();
     ++dropped_;
   }
-  queue_.push_back(std::move(frame));
+  queue_.push_back(QueuedFrame{std::move(frame), countNoChange});
   frameCv_.notify_one();
   return true;
 }
@@ -164,18 +164,18 @@ bool StitchWorker::ReadRows(int y0, int rows, std::vector<uint32_t>* out) {
 
 void StitchWorker::Run() {
   for (;;) {
-    Bitmap frame;
+    QueuedFrame queued;
     {
       std::unique_lock<std::mutex> lock(mutex_);
       frameCv_.wait(lock, [this]() { return !running_ || !queue_.empty(); });
       if (!running_) {
         return;
       }
-      frame = std::move(queue_.front());
+      queued = std::move(queue_.front());
       queue_.pop_front();
       busy_ = true;
     }
-    const StitchFrameOutcome outcome = ProcessFrame(frame);
+    const StitchFrameOutcome outcome = ProcessFrame(queued.frame, queued.countNoChange);
     ResultCallback callback;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -194,14 +194,14 @@ void StitchWorker::Run() {
   }
 }
 
-StitchFrameOutcome StitchWorker::ProcessFrame(const Bitmap& frame) {
+StitchFrameOutcome StitchWorker::ProcessFrame(const Bitmap& frame, bool countNoChange) {
   StitchFrameOutcome outcome;
   std::lock_guard<std::mutex> lock(mutex_);
   if (engine_ == nullptr) {
     outcome.status = StitchStatus::Broken;
     return outcome;
   }
-  outcome.status = engine_->AddFrame(frame);
+  outcome.status = engine_->AddFrame(frame, countNoChange);
   if (outcome.status == StitchStatus::Broken) {
     const MatchOutcome match =
         MatchVerticalShift(engine_->previous(), frame, engine_->config().match);

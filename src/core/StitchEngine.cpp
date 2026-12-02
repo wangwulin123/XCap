@@ -33,7 +33,7 @@ bool StitchEngine::Start(const Bitmap& firstFrame) {
   return true;
 }
 
-StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame) {
+StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange) {
   if (broken_ || buffer_ == nullptr || !nextFrame.Valid()) {
     return StitchStatus::Broken;
   }
@@ -51,7 +51,9 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame) {
   }
   if (!bandsLocked_) {
     if (match.offset == 0) {
-      ++noChangeCount_;
+      if (countNoChange) {
+        ++noChangeCount_;
+      }
       return StitchStatus::NoChange;
     }
     // 第一次真正滚动时才锁定固定边带：此时缓冲里只有首帧，拆带代价最小
@@ -71,7 +73,7 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame) {
     // 滚回了已经拼过的区域：画面动了但没有新内容，不能当成「到末尾」
     previous_ = nextFrame;
     previousFrameTop_ = frameTop;
-    if (match.offset == 0) {
+    if (match.offset == 0 && countNoChange) {
       ++noChangeCount_;
     }
     return StitchStatus::NoChange;
