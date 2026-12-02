@@ -115,6 +115,74 @@ TEST(frame_buffer_clear_removes_chunks) {
   std::filesystem::remove_all(dir, ec);
 }
 
+// 头部插入（C-70）：向上滚动时新内容出现在最上方，帧缓冲必须支持在头部插入而不打乱顺序
+TEST(frame_buffer_prepends_rows_at_head) {
+  const std::filesystem::path dir = MakeTempDir("prepend");
+  {
+    xcap::FrameBuffer buffer(4, dir);
+    const auto body = MakeRows(4, 120, 1000);
+    EXPECT_TRUE(buffer.AppendFrame(body.data(), 120));
+    const auto head = MakeRows(4, 30, 5000);
+    EXPECT_TRUE(buffer.PrependFrame(head.data(), 30));
+    EXPECT_EQ(150, buffer.totalHeight());
+
+    const std::vector<uint32_t> all = buffer.Materialize();
+    ASSERT_EQ(static_cast<size_t>(4 * 150), all.size());
+    EXPECT_EQ(5000u, all[0]);                                  // 插入块的第一行成为第 0 行
+    EXPECT_EQ(5029u, all[static_cast<size_t>(4 * 29)]);        // 插入块最后一行
+    EXPECT_EQ(1000u, all[static_cast<size_t>(4 * 30)]);        // 原首行被整体后移 30 行
+    EXPECT_EQ(1119u, all[static_cast<size_t>(4 * 149)]);
+
+    // 跨插入边界按行读：第 25 行是 5025，第 30 行（原缓冲第 0 行）是 1000
+    std::vector<uint32_t> rows;
+    EXPECT_TRUE(buffer.ReadRows(25, 10, &rows));
+    ASSERT_EQ(static_cast<size_t>(4 * 10), rows.size());
+    EXPECT_EQ(5025u, rows[0]);
+    EXPECT_EQ(1000u, rows[static_cast<size_t>(4 * 5)]);
+  }
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
+// 已经分片落盘后再插头部：分片文件与内存块的接缝仍要按行连续
+TEST(frame_buffer_prepend_keeps_order_after_spill) {
+  const std::filesystem::path dir = MakeTempDir("prepend_spill");
+  {
+    xcap::FrameBuffer buffer(2, dir);
+    const auto body = MakeRows(2, 16000, 1000);
+    EXPECT_TRUE(buffer.AppendFrame(body.data(), 16000));
+    EXPECT_TRUE(buffer.spilled());
+
+    const auto head = MakeRows(2, 300, 90000);
+    EXPECT_TRUE(buffer.PrependFrame(head.data(), 300));
+    EXPECT_EQ(16300, buffer.totalHeight());
+
+    const std::vector<uint32_t> all = buffer.Materialize();
+    ASSERT_EQ(static_cast<size_t>(2 * 16300), all.size());
+    for (int y = 0; y < 300; ++y) {
+      EXPECT_EQ(90000u + static_cast<uint32_t>(y), all[static_cast<size_t>(y) * 2]);
+    }
+    for (int y = 0; y < 16000; ++y) {
+      EXPECT_EQ(1000u + static_cast<uint32_t>(y),
+                all[static_cast<size_t>(300 + y) * 2]);
+    }
+  }
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
+// 没有临时目录时只允许内存缓冲：头部插入同样受 15000 行上限约束
+TEST(frame_buffer_prepend_respects_memory_cap_without_temp_dir) {
+  xcap::FrameBuffer buffer(4);
+  const auto body = MakeRows(4, 14950, 1);
+  EXPECT_TRUE(buffer.AppendFrame(body.data(), 14950));
+  const auto extra = MakeRows(4, 51, 2);
+  EXPECT_FALSE(buffer.PrependFrame(extra.data(), 51));
+  EXPECT_EQ(14950, buffer.totalHeight());
+  EXPECT_TRUE(buffer.PrependFrame(extra.data(), 50));
+  EXPECT_EQ(15000, buffer.totalHeight());
+}
+
 TEST(frame_buffer_sweeps_stale_session_dirs) {
   const std::filesystem::path root = MakeTempDir("sweep_root");
   const std::filesystem::path stale = root / "cap_999_1";
