@@ -1,4 +1,5 @@
 #include "TestRunner.h"
+#include "TrayToggle.h"
 #include "app/AppController.h"
 #include "app/AppMessages.h"
 #include "infra/EventLoopWin.h"
@@ -58,7 +59,8 @@ TEST(app_controller_quit_is_idempotent) {
   EXPECT_EQ(0, app.Run());
 }
 
-// 托盘图标点击（C-69）：走真实消息路径，第一次点击弹出菜单，再点一次必须收起
+// 托盘图标点击（C-69/C-71）：走真实消息路径。
+// 一次物理点击会送来多条回调 → 连发两条只算一次；隔开时间再点才收起
 TEST(app_controller_tray_icon_click_toggles_menu) {
   xcap::AppController app;
   // --test-mode：启动即进遮罩的行为关掉，测试只关心托盘消息路径
@@ -68,11 +70,22 @@ TEST(app_controller_tray_icon_click_toggles_menu) {
   EXPECT_FALSE(app.trayMenuVisible());
 
   // 左键/右键/溢出区在 NOTIFYICON_VERSION_4 下都会落到这几个回调值上，这里用 WM_CONTEXTMENU
-  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, MAKELPARAM(WM_CONTEXTMENU, 0));
+  const LPARAM callback = MAKELPARAM(WM_CONTEXTMENU, 0);
+  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, callback);
+  EXPECT_TRUE(app.trayMenuVisible());
+  // 同一次点击的重复回调：不能把刚弹出来的菜单又收起来（验收反馈的"闪一下就没了"）
+  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, callback);
   EXPECT_TRUE(app.trayMenuVisible());
 
-  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, MAKELPARAM(WM_CONTEXTMENU, 0));
+  // 隔开去重窗再点：真正的第二次点击 → 收起
+  ::Sleep(xcap::kTrayClickDebounceMs + 60);
+  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, callback);
   EXPECT_FALSE(app.trayMenuVisible());
+
+  // 再隔开一段时间：重新弹出
+  ::Sleep(xcap::kTrayToggleGuardMs + 60);
+  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, callback);
+  EXPECT_TRUE(app.trayMenuVisible());
 
   app.Quit();
   EXPECT_EQ(0, app.Run());

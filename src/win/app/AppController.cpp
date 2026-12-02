@@ -1059,8 +1059,12 @@ void AppController::UpdateLongShotUi() {
                                  ? PreviewImage{}
                                  : PreviewImage{previewSnapshot_.pixels.data(),
                                                 previewSnapshot_.width, previewSnapshot_.height};
+  const float firstScreenRatio =
+      stats.totalHeight > 0
+          ? static_cast<float>(stats.firstScreenTop) / static_cast<float>(stats.totalHeight)
+          : 0.f;
   previewBar_.Show(*anchor, overlayHost_.selection(), frames, image, decisionBar_.widthDip(),
-                   decisionBar_.heightDip());
+                   decisionBar_.heightDip(), firstScreenRatio);
   decisionBar_.SetLongShotFrames(frames);
   decisionBar_.Show(*anchor, overlayHost_.selection(), CurrentSizeText());
 }
@@ -1267,8 +1271,9 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
         tooLongWarned_ = true;
         ShowBanner(L"图片较大，继续拼接可能变慢", BannerKind::Warn, tok::kBannerAutoHideMs);
       }
-      SPDLOG_INFO("长截图：追加一帧 位移={}px 累计={}px 帧数={}", outcome.stats.lastOffset,
-                  outcome.stats.totalHeight, outcome.stats.frameCount);
+      SPDLOG_INFO("长截图：追加一帧 位移={}px 累计={}px 帧数={} 固定边带={}/{}", outcome.stats.lastOffset,
+                  outcome.stats.totalHeight, outcome.stats.frameCount, outcome.stats.topBand,
+                  outcome.stats.bottomBand);
       break;
     case StitchStatus::NoChange:
       if (outcome.stats.noChangeCount >= outcome.stats.noChangeLimit) {
@@ -1300,7 +1305,11 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
             : PreviewImage{previewSnapshot_.pixels.data(), previewSnapshot_.width,
                            previewSnapshot_.height};
     previewBar_.Show(*anchor, selection, frames, image, decisionBar_.widthDip(),
-                     decisionBar_.heightDip());
+                     decisionBar_.heightDip(),
+                     outcome.stats.totalHeight > 0
+                         ? static_cast<float>(outcome.stats.firstScreenTop) /
+                               static_cast<float>(outcome.stats.totalHeight)
+                         : 0.f);
   }
   if (!decisionHiddenForScroll_) {
     decisionBar_.SetLongShotFrames(frames);
@@ -1673,19 +1682,25 @@ void AppController::ShowTrayMenu() {
 }
 
 void AppController::ToggleTrayMenu() {
-  // 左键/右键/溢出区点击语义一致：菜单开着就收起；菜单刚被这次点击按掉（点击让菜单
-  // 失去前台焦点、菜单先自己收起，随后点击消息才到）也不再弹回来，否则「点两次都弹」
-  const bool visible = trayMenu_.IsVisible();
-  const bool hide = TrayClickHidesMenu(visible, ::GetTickCount64(),
-                                       trayMenu_.lastFocusLossHideMs(), kTrayToggleGuardMs);
-  if (hide) {
-    if (visible) {
+  // 一次物理点击可能送来多条回调（NIN_SELECT + WM_CONTEXTMENU…），先去重再决定开/关：
+  // 旧实现把重复回调当成两次点击，结果是「菜单弹出后立刻又被收起」＝闪一下就没了
+  const unsigned long long now = ::GetTickCount64();
+  const TrayClickAction action =
+      DecideTrayClick(trayMenu_.IsVisible(), now, lastTrayClickMs_,
+                      trayMenu_.lastFocusLossHideMs());
+  lastTrayClickMs_ = now;
+  switch (action) {
+    case TrayClickAction::Ignore:
+      SPDLOG_DEBUG("托盘图标点击：同一次点击的重复回调，忽略");
+      return;
+    case TrayClickAction::Hide:
       trayMenu_.Hide();
-    }
-    SPDLOG_INFO("托盘图标再次点击：收起菜单");
-    return;
+      SPDLOG_INFO("托盘图标再次点击：收起菜单");
+      return;
+    case TrayClickAction::Show:
+      ShowTrayMenu();
+      return;
   }
-  ShowTrayMenu();
 }
 
 void AppController::HandleTrayCommand(TrayCommand command) {

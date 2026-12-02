@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "TrayToggle.h"
 #include "ui/D2DRenderer.h"
 #include "ui/Icons.h"
 
@@ -284,6 +285,7 @@ void TrayMenuWindow::Show(const MonitorInfo& anchorMonitor, const RectF& workAre
   visible_ = true;
   // 新的一次弹出：上一次失焦收起的记录不再参与托盘点击判定
   lastFocusLossHideMs_ = 0;
+  shownAtMs_ = ::GetTickCount64();
 }
 
 void TrayMenuWindow::Hide() {
@@ -432,7 +434,13 @@ LRESULT TrayMenuWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
       // 点到菜单外面（或切走焦点）＝收起：与系统菜单的手感一致。
       // 点托盘图标本身也会先走这条路径：记下时间，让随后的图标点击不把菜单重新弹出来
       if (visible_ && (message == WM_KILLFOCUS || LOWORD(wParam) == WA_INACTIVE)) {
-        lastFocusLossHideMs_ = ::GetTickCount64();
+        const unsigned long long now = ::GetTickCount64();
+        // 刚弹出的「激活安定期」内失焦是外壳在抢前台，不是用户点走：此时收起就是
+        //「点一下托盘图标，菜单闪一下就没了」。等过了安定期再按正常规则收起
+        if (shownAtMs_ != 0 && now >= shownAtMs_ && now - shownAtMs_ < kTrayMenuSettleMs) {
+          return 0;
+        }
+        lastFocusLossHideMs_ = now;
         Hide();
         if (onDismiss_) {
           onDismiss_();
