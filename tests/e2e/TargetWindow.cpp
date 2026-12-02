@@ -1,6 +1,7 @@
-﻿#include "TargetWindow.h"
+#include "TargetWindow.h"
 
 #include <algorithm>
+#include <cwchar>
 #include <string>
 
 namespace xcap {
@@ -15,8 +16,12 @@ const COLORREF kBands[] = {
 };
 constexpr int kBandHeight = 80;
 constexpr int kBandCount = static_cast<int>(sizeof(kBands) / sizeof(kBands[0]));
+// 固定页脚底色：与内容色板不重合，便于像素断言「页脚只出现一次且在长图最下方」
+constexpr COLORREF kFooterColor = RGB(24, 32, 48);
 
 }  // namespace
+
+COLORREF TargetWindow::FooterColor() { return kFooterColor; }
 
 const wchar_t* TargetWindow::ClassName() { return kTargetClass; }
 
@@ -39,6 +44,7 @@ bool TargetWindow::Create(HINSTANCE instance, const Options& options, const wcha
   contentHeight_ = options.contentHeight;
   background_ = options.background;
   solid_ = options.solid;
+  footerHeight_ = options.footerHeight;
 
   hwnd_ = ::CreateWindowExW(0, kTargetClass, title, WS_OVERLAPPEDWINDOW, 100, 100, width_, height_,
                             nullptr, nullptr, instance, this);
@@ -119,9 +125,11 @@ void TargetWindow::Paint(HDC dc, const RECT& client) {
     return;
   }
 
+  // 页脚占底部的固定高度：可滚动内容只画到它上沿，页脚本身每帧都画在同一位置
+  const int contentBottom = std::max(client.top, client.bottom - footerHeight_);
   const int bandHeight = kBandHeight;
   const int cycle = bandHeight * kBandCount;
-  for (int y = client.top; y < client.bottom; ++y) {
+  for (int y = client.top; y < contentBottom; ++y) {
     const int absolute = y + scrollOffset_;
     const int index = (absolute / bandHeight) % kBandCount;
     HBRUSH brush = ::CreateSolidBrush(kBands[index]);
@@ -142,7 +150,7 @@ void TargetWindow::Paint(HDC dc, const RECT& client) {
       continue;
     }
     ::MoveToEx(dc, x, client.top, nullptr);
-    ::LineTo(dc, x, client.bottom);
+    ::LineTo(dc, x, contentBottom);
   }
   ::SelectObject(dc, oldPen);
   ::DeleteObject(pen);
@@ -152,12 +160,23 @@ void TargetWindow::Paint(HDC dc, const RECT& client) {
   ::SetTextColor(dc, RGB(16, 20, 32));
   const int textStep = 200;
   const int firstText = (scrollOffset_ / textStep) * textStep;
-  for (int y = firstText - scrollOffset_; y < client.bottom + textStep; y += textStep) {
+  for (int y = firstText - scrollOffset_; y < contentBottom + textStep; y += textStep) {
     if (y < client.top - textStep) {
       continue;
     }
     const std::wstring label = std::to_wstring(y + scrollOffset_);
     ::TextOutW(dc, 8, y + 4, label.c_str(), static_cast<int>(label.size()));
+  }
+
+  // 固定页脚：不随滚动移动，长截图里必须只出现一次并留在最下方
+  if (footerHeight_ > 0) {
+    RECT footer{client.left, contentBottom, client.right, client.bottom};
+    HBRUSH brush = ::CreateSolidBrush(kFooterColor);
+    ::FillRect(dc, &footer, brush);
+    ::DeleteObject(brush);
+    ::SetTextColor(dc, RGB(240, 244, 250));
+    const wchar_t* label = L"XCap fixed footer";
+    ::TextOutW(dc, 12, contentBottom + 10, label, static_cast<int>(wcslen(label)));
   }
 }
 
