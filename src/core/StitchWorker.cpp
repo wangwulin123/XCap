@@ -124,15 +124,16 @@ void StitchWorker::WaitIdle() {
 bool StitchWorker::Materialize(std::vector<uint32_t>* pixels, int* width, int* height) {
   std::unique_lock<std::mutex> lock(mutex_);
   idleCv_.wait(lock, [this]() { return queue_.empty() && !busy_; });
-  if (engine_ == nullptr || engine_->buffer() == nullptr) {
+  if (engine_ == nullptr) {
     return false;
   }
-  const int w = engine_->buffer()->width();
+  // 导出的是「最终长图」：引擎负责把顶带、拼接内容、底带按行序合起来
+  const int w = engine_->width();
   const int h = engine_->totalHeight();
   if (w <= 0 || h <= 0) {
     return false;
   }
-  std::vector<uint32_t> image = engine_->buffer()->Materialize();
+  std::vector<uint32_t> image = engine_->Materialize();
   if (image.size() != static_cast<size_t>(w) * static_cast<size_t>(h)) {
     return false;
   }
@@ -154,10 +155,10 @@ bool StitchWorker::ReadRows(int y0, int rows, std::vector<uint32_t>* out) {
   }
   std::unique_lock<std::mutex> lock(mutex_);
   idleCv_.wait(lock, [this] { return queue_.empty() && !busy_; });
-  if (engine_ == nullptr || engine_->buffer() == nullptr) {
+  if (engine_ == nullptr) {
     return false;
   }
-  return engine_->buffer()->ReadRows(y0, rows, out);
+  return engine_->ReadRows(y0, rows, out);
 }
 
 void StitchWorker::Run() {
@@ -235,12 +236,11 @@ void StitchWorker::UpdatePreviewLocked() {
   // 调用方已持有 mutex_（要读 engine_），这里再拿发布锁把新行写进 UI 可见的快照。
   // 锁顺序全局固定为 mutex_ → publishMutex_，UI 侧只拿 publishMutex_，不会反向嵌套
   std::lock_guard<std::mutex> publishLock(publishMutex_);
-  if (engine_ == nullptr || engine_->buffer() == nullptr) {
+  if (engine_ == nullptr) {
     return;
   }
-  FrameBuffer* buffer = engine_->buffer();
-  const int srcW = buffer->width();
-  const int totalH = buffer->totalHeight();
+  const int srcW = engine_->width();
+  const int totalH = engine_->totalHeight();
   if (srcW <= 0 || totalH <= 0) {
     return;
   }
@@ -257,7 +257,7 @@ void StitchWorker::UpdatePreviewLocked() {
   for (int ty = preview_.height; ty < targetRows; ++ty) {
     const int y0 = std::min(totalH - 1, static_cast<int>(std::floor(ty * step)));
     const int y1 = std::min(totalH, std::max(y0 + 1, static_cast<int>(std::floor((ty + 1) * step))));
-    if (!buffer->ReadRows(y0, y1 - y0, &rows)) {
+    if (!engine_->ReadRows(y0, y1 - y0, &rows)) {
       // 读失败就停在已生成部分，预览少一条也不影响拼接
       preview_.height = ty;
       return;
@@ -299,9 +299,7 @@ StitchStats StitchWorker::StatsLocked() const {
   stats.noChangeCount = engine_->noChangeCount();
   stats.noChangeLimit = engine_->config().noChangeLimit;
   stats.broken = engine_->broken();
-  if (engine_->buffer() != nullptr) {
-    stats.width = engine_->buffer()->width();
-  }
+  stats.width = engine_->width();
   return stats;
 }
 
