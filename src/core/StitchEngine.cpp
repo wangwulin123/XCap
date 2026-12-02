@@ -25,6 +25,7 @@ bool StitchEngine::Start(const Bitmap& firstFrame) {
   frameCount_ = 1;
   noChangeCount_ = 0;
   broken_ = false;
+  skippedFrames_ = 0;
   bandsLocked_ = false;
   topBandHeight_ = 0;
   bottomBandHeight_ = 0;
@@ -44,11 +45,20 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
   }
   const MatchOutcome match = MatchVerticalShift(previous_, nextFrame, config_.match);
   lastOffset_ = match.offset;
+  lastScore_ = match.score;
+  lastAgreeRatio_ = match.agreeRatio;
   if (!match.matched) {
+    // 设了方向先验却没匹配上：这一帧多半是"滚轮方向与画面不一致"（重复内容别名 / 抓在半动画上），
+    // 跳过它等下一帧，既不往回跳视口、也不中断采集；连续多次才判中断
+    if (config_.match.preferredSign != 0 && skippedFrames_ < 3) {
+      ++skippedFrames_;
+      return StitchStatus::NoChange;
+    }
     // 宁可中断提示「已保留前 N 屏」，也不静默拼错（技术方案 §7.2）
     broken_ = true;
     return StitchStatus::Broken;
   }
+  skippedFrames_ = 0;
   if (!bandsLocked_) {
     if (match.offset == 0) {
       if (countNoChange) {
@@ -270,6 +280,7 @@ void StitchEngine::Reset() {
   noChangeCount_ = 0;
   broken_ = false;
   bandsLocked_ = false;
+  skippedFrames_ = 0;
   contentTop_ = 0;
   previousFrameTop_ = 0;
 }

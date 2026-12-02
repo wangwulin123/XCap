@@ -165,6 +165,32 @@ TEST(stitch_engine_retry_frames_do_not_count_as_no_change) {
   std::filesystem::remove_all(dir, ec);
 }
 
+// 方向先验（C-77）：滚轮向下时，若这一帧只匹配得上"往回"的位移（重复内容别名），
+// 跳过它等下一帧，绝不把视口往回跳；连续多帧都不行才判中断
+TEST(stitch_engine_skips_frames_that_only_match_backwards) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(48, 900);
+
+  xcap::StitchEngine engine(dir);
+  ASSERT_TRUE(engine.Start(CropRows(tall, 100, 300)));
+  engine.SetPreferredDirection(1);  // 滚轮向下：只接受向前（offset>0）
+  const int heightBefore = engine.totalHeight();
+
+  // 新帧内容在上一帧之前（等价于向上滚）：与方向先验冲突 → 跳过
+  EXPECT_TRUE(engine.AddFrame(CropRows(tall, 40, 300)) == xcap::StitchStatus::NoChange);
+  EXPECT_EQ(heightBefore, engine.totalHeight());
+  EXPECT_FALSE(engine.broken());
+  EXPECT_EQ(0, engine.noChangeCount());  // 跳过不算「到末尾」
+
+  // 连续多次仍不一致：才判中断（避免一直空转）
+  EXPECT_TRUE(engine.AddFrame(CropRows(tall, 40, 300)) == xcap::StitchStatus::NoChange);
+  EXPECT_TRUE(engine.AddFrame(CropRows(tall, 40, 300)) == xcap::StitchStatus::NoChange);
+  EXPECT_TRUE(engine.AddFrame(CropRows(tall, 40, 300)) == xcap::StitchStatus::Broken);
+
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 TEST(stitch_engine_rejects_invalid_frames) {
   xcap::StitchEngine engine;
   xcap::Bitmap empty;

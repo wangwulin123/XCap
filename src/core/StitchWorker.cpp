@@ -101,6 +101,13 @@ bool StitchWorker::EnqueueFrame(Bitmap frame, bool countNoChange) {
   return true;
 }
 
+void StitchWorker::SetPreferredDirection(int sign) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (engine_ != nullptr) {
+    engine_->SetPreferredDirection(sign);
+  }
+}
+
 void StitchWorker::SetResultCallback(ResultCallback callback) {
   std::lock_guard<std::mutex> lock(mutex_);
   callback_ = std::move(callback);
@@ -328,6 +335,8 @@ StitchStats StitchWorker::StatsLocked() const {
   stats.noChangeCount = engine_->noChangeCount();
   stats.noChangeLimit = engine_->config().noChangeLimit;
   stats.lastOffset = engine_->lastOffset();
+  stats.lastScore = engine_->lastScore();
+  stats.lastAgreeRatio = engine_->lastAgreeRatio();
   stats.broken = engine_->broken();
   stats.width = engine_->width();
   return stats;

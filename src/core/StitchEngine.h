@@ -39,6 +39,10 @@ class StitchEngine {
   // 但整帧无变化时不计入「已到内容末尾」的连续计数，否则每次停手都会误报末尾
   StitchStatus AddFrame(const Bitmap& nextFrame, bool countNoChange = true);
 
+  // 方向先验（+1 只先找向前、-1 只先找向后）：调用方按最近的滚轮方向设置，
+  // 避免重复内容把位移匹配到反方向、让预览视口往回跳（C-77）
+  void SetPreferredDirection(int sign) { config_.match.preferredSign = sign; }
+
   // 最终长图高度＝顶带 + 已拼内容 + 底带（没识别出边带时等于已拼内容高）
   int totalHeight() const;
   int width() const { return width_; }
@@ -48,6 +52,8 @@ class StitchEngine {
   int frameCount() const { return frameCount_; }
   int noChangeCount() const { return noChangeCount_; }
   int lastOffset() const { return lastOffset_; }  // 最近一帧求出的有符号位移（诊断/测试通道用）
+  double lastScore() const { return lastScore_; }
+  double lastAgreeRatio() const { return lastAgreeRatio_; }
   // 缓冲第 0 行对应文档的哪一行（相对首帧内容窗顶部）：向上滚动插入行时它会变小，
   // 缩略图据此判断「整张预览是否要重画」（内容整体下移，不能再按增量往下接）
   int contentOrigin() const { return contentTop_; }
@@ -94,8 +100,12 @@ class StitchEngine {
   int frameCount_ = 0;
   int noChangeCount_ = 0;
   int lastOffset_ = 0;
+  double lastScore_ = 0.0;
+  double lastAgreeRatio_ = 0.0;
   bool broken_ = false;
   bool bandsLocked_ = false;
+  // 连续多少帧因为"方向与滚轮不一致"被跳过（达到上限才判中断）
+  int skippedFrames_ = 0;
 };
 
 }  // namespace xcap

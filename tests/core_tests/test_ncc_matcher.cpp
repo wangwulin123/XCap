@@ -302,6 +302,50 @@ TEST(ncc_upward_scroll_with_static_bands) {
   EXPECT_EQ(90, result.bottomBand);
 }
 
+// 方向先验（C-77）：内容等距重复时，「往回一个周期」也能拿到接近满分，
+// 结果会让预览视口往回跳。给定滚轮方向后必须只在那个方向里找。
+TEST(ncc_preferred_direction_rejects_backward_alias) {
+  const int width = 64;
+  const int height = 320;
+  const int period = 60;
+  const auto render = [&](int y0) {
+    xcap::Bitmap bitmap;
+    bitmap.width = width;
+    bitmap.height = height;
+    bitmap.pixels.resize(static_cast<size_t>(width) * height);
+    for (int y = 0; y < height; ++y) {
+      const int phase = (y0 + y) % period;
+      const int v = 40 + phase * 3;  // 60 行一个周期，周期内单调，便于出现「周期别名」
+      for (int x = 0; x < width; ++x) {
+        bitmap.pixels[static_cast<size_t>(y) * width + x] =
+            (0xFFu << 24) | (static_cast<uint32_t>(v) << 16) | (static_cast<uint32_t>(v) << 8) |
+            static_cast<uint32_t>(v);
+      }
+    }
+    return bitmap;
+  };
+  const xcap::Bitmap prev = render(0);
+  const xcap::Bitmap next = render(100);  // 真实位移 +100，但 60 行一周期 → -20 也是满分
+
+  xcap::MatchConfig free;
+  const xcap::MatchOutcome aliased = xcap::MatchVerticalShift(prev, next, free);
+  // 不加先验时会被周期别名带偏（命中 40 或 -20 之类的假位移，而不是真实的 100）
+  EXPECT_TRUE(aliased.offset != 100);
+
+  xcap::MatchConfig forward = free;
+  forward.preferredSign = 1;
+  const xcap::MatchOutcome preferred = xcap::MatchVerticalShift(prev, next, forward);
+  EXPECT_TRUE(preferred.matched);
+  EXPECT_TRUE(preferred.offset > 0);
+
+  // 反方向先验：即使真实内容在向前，也只在负半轴里找（用于滚轮向上）
+  xcap::MatchConfig backward = free;
+  backward.preferredSign = -1;
+  const xcap::MatchOutcome back = xcap::MatchVerticalShift(prev, next, backward);
+  EXPECT_TRUE(back.matched);
+  EXPECT_TRUE(back.offset <= 0);
+}
+
 // 纯滚动画面（没有固定区）不能误判出边带，否则固定区会被当成"不变"，长图顶部/底部被冻住
 TEST(ncc_reports_no_static_bands_for_pure_scroll) {
   const xcap::Bitmap tall = MakeTallImage(96, 700);
