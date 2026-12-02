@@ -1059,12 +1059,11 @@ void AppController::UpdateLongShotUi() {
                                  ? PreviewImage{}
                                  : PreviewImage{previewSnapshot_.pixels.data(),
                                                 previewSnapshot_.width, previewSnapshot_.height};
-  const float firstScreenRatio =
-      stats.totalHeight > 0
-          ? static_cast<float>(stats.firstScreenTop) / static_cast<float>(stats.totalHeight)
-          : 0.f;
+  const float total = static_cast<float>(std::max(1, stats.totalHeight));
+  const float viewportTop = static_cast<float>(stats.viewportTop) / total;
+  const float viewportHeight = static_cast<float>(stats.viewportHeight) / total;
   previewBar_.Show(*anchor, overlayHost_.selection(), frames, image, decisionBar_.widthDip(),
-                   decisionBar_.heightDip(), firstScreenRatio);
+                   decisionBar_.heightDip(), viewportTop, viewportHeight);
   decisionBar_.SetLongShotFrames(frames);
   decisionBar_.Show(*anchor, overlayHost_.selection(), CurrentSizeText());
 }
@@ -1304,12 +1303,11 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
             ? PreviewImage{}
             : PreviewImage{previewSnapshot_.pixels.data(), previewSnapshot_.width,
                            previewSnapshot_.height};
+    const float frameTotal = static_cast<float>(std::max(1, outcome.stats.totalHeight));
     previewBar_.Show(*anchor, selection, frames, image, decisionBar_.widthDip(),
                      decisionBar_.heightDip(),
-                     outcome.stats.totalHeight > 0
-                         ? static_cast<float>(outcome.stats.firstScreenTop) /
-                               static_cast<float>(outcome.stats.totalHeight)
-                         : 0.f);
+                     static_cast<float>(outcome.stats.viewportTop) / frameTotal,
+                     static_cast<float>(outcome.stats.viewportHeight) / frameTotal);
   }
   if (!decisionHiddenForScroll_) {
     decisionBar_.SetLongShotFrames(frames);

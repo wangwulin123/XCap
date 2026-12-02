@@ -84,13 +84,14 @@ bool PreviewBar::Create(HINSTANCE instance, D2DRenderer* renderer) {
 
 void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysical, int frameCount,
                       const PreviewImage& image, float decisionWidthDip, float decisionHeightDip,
-                      float firstScreenTopRatio) {
+                      float viewportTopRatio, float viewportHeightRatio) {
   if (hwnd_ == nullptr) {
     return;
   }
   monitor_ = anchorMonitor;
   frameCount_ = std::max(0, frameCount);
-  firstScreenTopRatio_ = std::clamp(firstScreenTopRatio, 0.f, 1.f);
+  viewportTopRatio_ = std::clamp(viewportTopRatio, 0.f, 1.f);
+  viewportHeightRatio_ = std::clamp(viewportHeightRatio, 0.f, 1.f);
   const RectF work = PhysicalToDip(monitor_.physicalWork, monitor_);
   const RectF area = PhysicalToDip(capturePhysical, monitor_);
 
@@ -242,10 +243,13 @@ void PreviewBar::Paint(const PreviewImage& image) {
   const float line = tok::Scale(tok::kOutlineWidth, dpi);
   const tok::Color accent = tok::kSelBoxBorder.WithAlpha(tok::kSelBoxBorderAlpha);
   if (showSelMask_) {
-    // 初始位置矩形：向上滚动后它在长图里的位置会下移，不能永远贴在预览顶部
-    const int maskTopPx =
-        insetPx + static_cast<int>(std::lround(firstScreenTopRatio_ * static_cast<float>(contentH)));
-    float selH = std::max(tok::Scale(tok::kSelBoxMinH, dpi), tok::Scale(selBoxDip_, dpi));
+    // 视口矩形：当前可滚动区域看到的是长图的哪一段——滚动时它跟着上下走，不是固定标首屏
+    const int maskTopPx = std::clamp(
+        insetPx + static_cast<int>(std::lround(viewportTopRatio_ * static_cast<float>(contentH))),
+        insetPx, insetPx + contentH - 1);
+    float selH = viewportHeightRatio_ > 0.f
+                     ? viewportHeightRatio_ * static_cast<float>(contentH)
+                     : std::max(tok::Scale(tok::kSelBoxMinH, dpi), tok::Scale(selBoxDip_, dpi));
     const float available = static_cast<float>(insetPx + contentH - maskTopPx);
     selH = std::max(1.f, std::min(selH, available));
     const float boxX = static_cast<float>(insetPx);
