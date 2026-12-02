@@ -44,6 +44,8 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
     broken_ = true;
     return StitchStatus::Broken;
   }
+  lastPrependRows_ = 0;
+  lastAppendRows_ = 0;
   // 固定边带可能"滚动时隐藏、回滚时又出现"（知乎这类吸顶栏）：这一帧的内容窗起点
   // 由"顶带是否真的出现"决定，并且要分别告诉匹配器上一帧与本帧的窗口（C-78）
   const bool topVisible = topBandHeight_ <= 0 || TopBandVisibleIn(nextFrame);
@@ -104,6 +106,7 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
   lastContentRows_ = contentRows;
   // 用「文档行号」判断新帧带来多少新内容：只按位移符号加减会把已经拼过的行重复插入
   const int frameTop = previousFrameTop_ + match.offset;
+  lastFrameTop_ = frameTop;
   const int frameBottom = frameTop + contentRows;
   const int bufferBottom = contentTop_ + buffer_->totalHeight();
   const int prependRows = std::max(0, contentTop_ - frameTop);
@@ -127,6 +130,7 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
     return StitchStatus::Broken;
   }
   if (prependRows > 0) {
+    lastPrependRows_ = prependRows;
     // 向上滚动：新帧内容窗的最前 prependRows 行是长图上方的新内容
     if (!buffer_->PrependFrame(
             nextFrame.pixels.data() + static_cast<size_t>(extractTop) * static_cast<size_t>(width_),
@@ -137,6 +141,7 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
     contentTop_ = frameTop;
   } else {
     // 向下滚动：新帧内容窗的最后 appendRows 行接在长图下方
+    lastAppendRows_ = appendRows;
     const int firstRow = extractTop + contentRows - appendRows;
     if (!buffer_->AppendFrame(
             nextFrame.pixels.data() +
@@ -355,6 +360,9 @@ void StitchEngine::Reset() {
   skippedFrames_ = 0;
   contentTop_ = 0;
   previousFrameTop_ = 0;
+  lastPrependRows_ = 0;
+  lastAppendRows_ = 0;
+  lastFrameTop_ = 0;
 }
 
 }  // namespace xcap

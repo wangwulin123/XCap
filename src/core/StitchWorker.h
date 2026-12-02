@@ -29,6 +29,12 @@ struct StitchStats {
   int noChangeCount = 0;
   int noChangeLimit = 0;
   int lastOffset = 0;  // 最近一帧求出的有符号位移（>0 向下滚动 / <0 向上滚动）
+  // 诊断：最近一帧实际追加/插入的行数，以及该帧内容窗顶部在缓冲里的文档行号。
+  // 向上滚动时 插入行 应等于 |位移|；对不上就说明位移被重复内容带偏（长图会重复/缺行）
+  int lastPrependRows = 0;
+  int lastAppendRows = 0;
+  int lastFrameTop = 0;
+  int contentTop = 0;
   double lastScore = 0.0;       // 最近一帧的 NCC（诊断匹配质量）
   double lastAgreeRatio = 0.0;  // 最近一帧的逐点一致率
   // 当前视口在长图中的起始行与高度（不含固定上下边带）：预览用它画跟随滚动的视口矩形

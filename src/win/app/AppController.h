@@ -122,6 +122,9 @@ class AppController {
   void RefreshLongShotPreview();
   // 已拼长图（BGRA）；没有可保存内容时返回 false
   bool BuildLongShotBitmap(CapturedBitmap* out);
+  // 诊断：XCAP_LONGSHOT_DUMP=<目录> 时把每帧原样落盘（正常使用不启用、不写盘）。
+  // 用于复现「反向滚动拼出重复段」这类只看数字定位不了的问题
+  void DumpLongShotFrame(const Bitmap& frame);
   // 单帧诊断日志（位移/匹配质量/视口位置/时间间隔），定位"预览视口偶发往上跳"用
   void LogLongShotFrame(const char* tag, const StitchFrameOutcome& outcome);
   Point LongShotCenter() const;
@@ -187,6 +190,10 @@ class AppController {
   // 长截图单帧诊断：上一次记日志的时间、最近一次抓帧取走的滚轮增量（方向诊断用）
   long long lastLongShotLogMs_ = -1;
   int lastWheelDeltaForLog_ = 0;
+  // 诊断落盘：目录只解析一次（空表示不启用），index 用于按抓帧顺序对齐日志
+  bool longShotDumpInited_ = false;
+  std::filesystem::path longShotDumpDir_;
+  int longShotDumpIndex_ = 0;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
   Config config_;
   std::wstring configPath_;

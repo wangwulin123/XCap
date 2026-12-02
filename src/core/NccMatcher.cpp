@@ -9,6 +9,9 @@ namespace {
 // 判定「逐点相等」的灰度容差：网页纯色块受抗锯齿/亚像素影响会有 1~2 级抖动
 constexpr double kAgreeTolerance = 8.0;
 
+// 粗筛保留的候选数：真峰在降采样剖面上可能很窄，只留 3 个容易把真峰挤掉（C-80）
+constexpr size_t kCoarseCandidates = 8;
+
 // 候选位移：正数＝内容上移（向下滚动），负数＝内容下移（向上滚动）
 struct Candidate {
   int offset = 0;
@@ -241,6 +244,9 @@ struct ShiftSearch {
   bool found = false;  // 找到候选并通过接受判定
   int offset = 0;
   double score = -2.0;
+  // 次优候选的分数：与最优相差很小时说明存在同分竞争（重复内容/空白区），
+  // 单看最优分数没法区分真假，需要回原分辨率密扫复核（C-80）
+  double runnerUpScore = -2.0;
   double meanAbsDiff = 255.0;
   double agreeRatio = 0.0;
 };
@@ -257,7 +263,14 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
       grayPrev.width <= 0 || grayNext.width <= 0) {
     return result;
   }
-  const int maxShift = std::min(contentPrev, contentNext) - config.minOverlapRows;
+  // 重叠下限按内容窗比例算：只有几十行重叠时 NCC 几乎必然虚高（空白行/重复周期），
+  // 粗筛会因此把位移选成帧高的好几倍，长图随之重复或错位（C-80）
+  const int overlapPercent = std::clamp(config.minOverlapPercent, 5, 80);
+  const auto minOverlapOf = [overlapPercent](int prevRows, int nextRows) {
+    return std::max(4, std::min(prevRows, nextRows) * overlapPercent / 100);
+  };
+  const int minOverlapRows = minOverlapOf(contentPrev, contentNext);
+  const int maxShift = std::min(contentPrev, contentNext) - minOverlapRows;
   // maxShift 可以为 0（内容窗刚好只剩最小重叠行数）：此时只有「无位移」一个候选
   if (maxShift < 0) {
     return result;
@@ -279,7 +292,7 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
                            int prevTopRows, int nextTopRows, int prevRows, int nextRows, int shift,
                            int rowStep) {
     const int overlap = overlapOf(shift, prevRows, nextRows);
-    if (overlap < config.minOverlapRows) {
+    if (overlap < minOverlapOf(prevRows, nextRows)) {
       return -2.0;
     }
     const int startNext = startOfNext(shift);
@@ -292,7 +305,7 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
                                 const std::vector<float>& profileB, int prevTopRows,
                                 int nextTopRows, int prevRows, int nextRows, int step) {
     std::vector<Candidate> coarse;
-    const int limit = std::min(prevRows, nextRows) - config.minOverlapRows;
+    const int limit = std::min(prevRows, nextRows) - minOverlapOf(prevRows, nextRows);
     if (limit < 0) {
       return coarse;
     }
@@ -308,8 +321,11 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
       coarse.push_back(Candidate{shift, score});
     }
     std::sort(coarse.begin(), coarse.end(), BetterCandidate);
-    if (coarse.size() > 3) {
-      coarse.resize(3);
+    // 粗筛只是"提示"，保留的候选要够多：文字类内容的相关峰只有 1~2 行宽，
+    // 半分辨率粗筛按 4 行步长采样常常正好跨过真峰，只留 3 个会把真峰挤掉，
+    // 最后选中"空白对空白"的伪峰（C-80）。多留几个交给精配核验，代价是几十次剖面相关
+    if (coarse.size() > kCoarseCandidates) {
+      coarse.resize(kCoarseCandidates);
     }
     return coarse;
   };
@@ -317,7 +333,10 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
   const auto refine = [&](const std::vector<Candidate>& coarse, int radius) {
     std::vector<Candidate> refined;
     for (const Candidate& candidate : coarse) {
-      Candidate best = candidate;
+      // 候选分数来自粗筛（可能是半分辨率 + 粗行步长），不能直接拿来跟精配分数比：
+      // 先把该位移在原分辨率剖面上重算一次，再在邻域里找更好的（C-80）
+      Candidate best{candidate.offset, scoreAt(profilePrev, profileNext, prevTop, nextTop,
+                                               contentPrev, contentNext, candidate.offset, 1)};
       const int from = std::max(-maxShift, candidate.offset - radius);
       const int to = std::min(maxShift, candidate.offset + radius);
       for (int shift = from; shift <= to; ++shift) {
@@ -337,9 +356,13 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
   const auto verify = [&](const std::vector<Candidate>& refined) {
     std::vector<Candidate> scored;
     std::vector<double> agree;
-    for (const Candidate& candidate : refined) {
+    // 只核验剖面分数最高的 3 个：二维核验是整条链路里最贵的一步（1080p 单次要 10ms 量级），
+    // 粗筛多留的候选只是为了让真峰进入精配，真峰在精配后一定排在最前，不必全部核验
+    const size_t limit = std::min<size_t>(refined.size(), 3);
+    for (size_t index = 0; index < limit; ++index) {
+      const Candidate& candidate = refined[index];
       const int overlap = overlapOf(candidate.offset, contentPrev, contentNext);
-      if (overlap < config.minOverlapRows) {
+      if (overlap < minOverlapRows) {
         continue;
       }
       const int startNext = startOfNext(candidate.offset);
@@ -363,6 +386,11 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
     result.offset = scored[bestIndex].offset;
     result.score = scored[bestIndex].score;
     result.agreeRatio = agree[bestIndex];
+    for (size_t i = 0; i < scored.size(); ++i) {
+      if (i != bestIndex && scored[i].score > result.runnerUpScore) {
+        result.runnerUpScore = scored[i].score;
+      }
+    }
     // 用行剖面算平均差：纵向网格线/滚动条这类「横移」噪声会被列平均摊平，
     // 纯色页面（NCC 方差小）也能靠「逐行几乎相同」判定为匹配
     const int overlap = overlapOf(result.offset, contentPrev, contentNext);
@@ -403,7 +431,7 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
       const int halfHeight = std::min(halfPrev.height, halfNext.height);
       const int halfPrevRows = halfHeight - halfPrevTop - prevBottom / 2;
       const int halfNextRows = halfHeight - halfNextTop - nextBottom / 2;
-      if (std::min(halfPrevRows, halfNextRows) >= std::max(4, config.minOverlapRows / 2)) {
+      if (std::min(halfPrevRows, halfNextRows) >= minOverlapOf(halfPrevRows, halfNextRows)) {
         const std::vector<float> halfProfilePrev =
             RowProfile(halfPrev, 0, halfPrev.width, config.coarseColumnStep);
         const std::vector<float> halfProfileNext =
@@ -411,6 +439,7 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
         const std::vector<Candidate> halfCoarse =
             coarseSearch(halfProfilePrev, halfProfileNext, halfPrevTop, halfNextTop, halfPrevRows,
                          halfNextRows, config.coarseStep);
+
         // 半分辨率位移换回原分辨率；量化误差由精配半径覆盖（2×粗筛步长）
         for (const Candidate& candidate : halfCoarse) {
           coarse.push_back(Candidate{candidate.offset * 2, candidate.score});
@@ -429,16 +458,24 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
 
   const int radius = usedPyramid ? std::max(config.fineRadius, config.coarseStep * 2)
                                  : config.fineRadius;
-  ShiftSearch verified = verify(refine(coarse, radius));
+  const std::vector<Candidate> refinedCandidates = refine(coarse, radius);
+  ShiftSearch verified = verify(refinedCandidates);
 
-  // 步骤 2：金字塔没通过时换原分辨率重试一次（宁可多算一遍，也不要错拼）
-  if (usedPyramid && !passes(verified)) {
-    const std::vector<Candidate> fullCoarse =
-        coarseSearch(profilePrev, profileNext, prevTop, nextTop, contentPrev, contentNext,
-                     config.coarseStep);
-    const ShiftSearch retry = verify(refine(fullCoarse, config.fineRadius));
-    if (passes(retry) || (retry.found && (!verified.found || retry.score > verified.score))) {
-      verified = retry;
+  // 步骤 2：结果可疑时用原分辨率密扫一遍再核验（宁可多算一遍，也不要错拼）。
+  // 可疑＝没通过接受判定，或分数不高且与次优几乎同分：半分辨率粗筛按 4 行步长采样，
+  // 文字类内容的相关峰只有 1~2 行宽，真峰可能整个被跨过去，剩下几个"空白对空白"的伪峰
+  // 分数又彼此咬得很紧。只看分数低于 0.98 就复核会把正常内容也拖慢一倍，加"分数接近"
+  // 这个条件才既挡住伪峰、又不影响普通滚动（C-80）
+  const bool ambiguous = verified.score - verified.runnerUpScore < config.ambiguousMargin;
+  // 值得复核的是"一次跳掉四分之一屏以上、分数又不高"的结果：这正是把空白区/重复内容
+  // 当成位移的形态。小位移（正常滚动）即使分数一般也不必回炉，否则每帧都要多算一遍
+  const bool farShift = std::abs(verified.offset) * 4 > std::min(contentPrev, contentNext);
+  if (!passes(verified) || (verified.score < config.confidentScore && ambiguous && farShift)) {
+    const std::vector<Candidate> denseCoarse =
+        coarseSearch(profilePrev, profileNext, prevTop, nextTop, contentPrev, contentNext, 2);
+    const ShiftSearch dense = verify(refine(denseCoarse, config.fineRadius));
+    if (dense.found && (!verified.found || dense.score > verified.score)) {
+      verified = dense;
     }
   }
   return verified;
