@@ -1,4 +1,4 @@
-﻿// 应用控制器：启动序列、消息窗口、退出清理（实施计划 T0.7b，后续任务在此挂服务）
+// 应用控制器：启动序列、消息窗口、退出清理（实施计划 T0.7b，后续任务在此挂服务）
 #pragma once
 
 #include <windows.h>
@@ -51,6 +51,8 @@ class AppController {
   void Quit();
 
   HWND messageWindow() const { return messageWindow_; }
+  // 托盘菜单当前是否可见：组件测试与 E2E 读状态用，不参与产品逻辑
+  bool trayMenuVisible() const { return trayMenu_.IsVisible(); }
 
  private:
   // 长截图会话事实源统一走会话层（技术方案 §10.2），UI 不再自己留标记
@@ -84,6 +86,8 @@ class AppController {
   std::wstring CreateDefaultSaveName();
   // 托盘菜单：右键图标弹出；命令分发与六项接线（T3.1d）
   void ShowTrayMenu();
+  // 托盘图标点击（左键/右键/溢出区）：开着就收起，刚被这次点击按掉时不再重新弹出（C-69）
+  void ToggleTrayMenu();
   void HandleTrayCommand(TrayCommand command);
   void RequestQuit();
   // 设置窗（T3.2）：托盘「设置」与冲突弹窗「修改」共用；内容取自当前配置

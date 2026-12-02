@@ -282,6 +282,8 @@ void TrayMenuWindow::Show(const MonitorInfo& anchorMonitor, const RectF& workAre
   ::SetForegroundWindow(hwnd_);
   ::SetFocus(hwnd_);
   visible_ = true;
+  // 新的一次弹出：上一次失焦收起的记录不再参与托盘点击判定
+  lastFocusLossHideMs_ = 0;
 }
 
 void TrayMenuWindow::Hide() {
@@ -427,8 +429,10 @@ LRESULT TrayMenuWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
       break;
     case WM_KILLFOCUS:
     case WM_ACTIVATE:
-      // 点到菜单外面（或切走焦点）＝收起：与系统菜单的手感一致
+      // 点到菜单外面（或切走焦点）＝收起：与系统菜单的手感一致。
+      // 点托盘图标本身也会先走这条路径：记下时间，让随后的图标点击不把菜单重新弹出来
       if (visible_ && (message == WM_KILLFOCUS || LOWORD(wParam) == WA_INACTIVE)) {
+        lastFocusLossHideMs_ = ::GetTickCount64();
         Hide();
         if (onDismiss_) {
           onDismiss_();
