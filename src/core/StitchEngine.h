@@ -45,6 +45,7 @@ class StitchEngine {
   int contentHeight() const { return buffer_ != nullptr ? buffer_->totalHeight() : 0; }
   int frameCount() const { return frameCount_; }
   int noChangeCount() const { return noChangeCount_; }
+  int lastOffset() const { return lastOffset_; }  // 最近一帧求出的有符号位移（诊断/测试通道用）
   bool broken() const { return broken_; }
   bool bandsLocked() const { return bandsLocked_; }
 
@@ -83,6 +84,7 @@ class StitchEngine {
   int previousFrameTop_ = 0;
   int frameCount_ = 0;
   int noChangeCount_ = 0;
+  int lastOffset_ = 0;
   bool broken_ = false;
   bool bandsLocked_ = false;
 };

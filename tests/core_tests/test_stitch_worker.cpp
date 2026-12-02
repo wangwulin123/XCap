@@ -191,6 +191,10 @@ TEST(stitch_worker_exports_composed_long_image_with_bands) {
   worker.WaitIdle();
   EXPECT_EQ(kFrameHeight + 40, worker.stats().totalHeight);  // 40 顶带 + 240 内容 + 60 底带
   EXPECT_EQ(64, worker.stats().width);
+  EXPECT_EQ(kContentRows + 40, worker.stats().contentHeight);
+  EXPECT_EQ(kTop, worker.stats().topBand);
+  EXPECT_EQ(kBottom, worker.stats().bottomBand);
+  EXPECT_EQ(40, worker.stats().lastOffset);
 
   std::vector<uint32_t> pixels;
   int width = 0;

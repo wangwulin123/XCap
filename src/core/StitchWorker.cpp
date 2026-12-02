@@ -295,9 +295,13 @@ StitchStats StitchWorker::StatsLocked() const {
     return stats;
   }
   stats.totalHeight = engine_->totalHeight();
+  stats.contentHeight = engine_->contentHeight();
+  stats.topBand = engine_->topBandHeight();
+  stats.bottomBand = engine_->bottomBandHeight();
   stats.frameCount = engine_->frameCount();
   stats.noChangeCount = engine_->noChangeCount();
   stats.noChangeLimit = engine_->config().noChangeLimit;
+  stats.lastOffset = engine_->lastOffset();
   stats.broken = engine_->broken();
   stats.width = engine_->width();
   return stats;

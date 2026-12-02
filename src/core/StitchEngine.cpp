@@ -43,6 +43,7 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame) {
     return StitchStatus::Broken;
   }
   const MatchOutcome match = MatchVerticalShift(previous_, nextFrame, config_.match);
+  lastOffset_ = match.offset;
   if (!match.matched) {
     // 宁可中断提示「已保留前 N 屏」，也不静默拼错（技术方案 §7.2）
     broken_ = true;

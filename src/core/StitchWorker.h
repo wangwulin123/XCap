@@ -21,10 +21,14 @@ namespace xcap {
 // 引擎状态快照：UI 线程读它，避免直接碰工作线程正在改的 StitchEngine
 struct StitchStats {
   int width = 0;
-  int totalHeight = 0;
+  int totalHeight = 0;   // 最终长图高度＝顶带 + 拼接内容 + 底带
+  int contentHeight = 0; // 其中滚动内容的高度（不含固定边带）
+  int topBand = 0;       // 识别出的固定顶带行数（不滚动的区域）
+  int bottomBand = 0;    // 识别出的固定底带行数
   int frameCount = 0;
   int noChangeCount = 0;
   int noChangeLimit = 0;
+  int lastOffset = 0;  // 最近一帧求出的有符号位移（>0 向下滚动 / <0 向上滚动）
   bool broken = false;
 };
 
