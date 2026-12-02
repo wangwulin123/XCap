@@ -7,17 +7,17 @@ using xcap::ScrollGate;
 using xcap::ScrollPolicy;
 
 TEST(scroll_policy_captures_after_short_settle) {
-  ScrollPolicy policy;  // 默认每次滚轮后等 40ms
+  ScrollPolicy policy;  // 默认每次滚轮后等约一帧（16ms）
   ScrollGate gate;
   xcap::NoteWheel(gate, 120, 1000, policy);
-  // 刚滚完 30ms：目标可能还在重绘，先别抓
-  EXPECT_FALSE(xcap::ShouldCapture(gate, 1030, policy));
-  EXPECT_TRUE(xcap::ShouldCapture(gate, 1040, policy));
-  EXPECT_EQ(120, xcap::TakeCapture(gate, 1040));
+  // 刚滚完 10ms：目标可能还没开始重绘，先别抓
+  EXPECT_FALSE(xcap::ShouldCapture(gate, 1010, policy));
+  EXPECT_TRUE(xcap::ShouldCapture(gate, 1020, policy));
+  EXPECT_EQ(120, xcap::TakeCapture(gate, 1020));
   // 抓完还有补抓机会（目标重绘慢/平滑滚动），但同样受 100ms 节流
-  EXPECT_FALSE(xcap::ShouldCapture(gate, 1100, policy));
-  EXPECT_TRUE(xcap::ShouldCapture(gate, 1140, policy));
-  EXPECT_EQ(0, xcap::TakeCapture(gate, 1140));  // 补抓没有新增量
+  EXPECT_FALSE(xcap::ShouldCapture(gate, 1080, policy));
+  EXPECT_TRUE(xcap::ShouldCapture(gate, 1120, policy));
+  EXPECT_EQ(0, xcap::TakeCapture(gate, 1120));  // 补抓没有新增量
 }
 
 TEST(scroll_policy_merges_rapid_wheel_deltas) {
@@ -26,22 +26,25 @@ TEST(scroll_policy_merges_rapid_wheel_deltas) {
   xcap::NoteWheel(gate, 120, 1000, policy);
   xcap::NoteWheel(gate, 120, 1040, policy);
   xcap::NoteWheel(gate, -120, 1080, policy);
-  // 快速连滚：等最后一次滚轮过去后再抓一帧，增量按代数和合并（120+120-120=120）
-  EXPECT_FALSE(xcap::ShouldCapture(gate, 1100, policy));
-  EXPECT_TRUE(xcap::ShouldCapture(gate, 1120, policy));
-  EXPECT_EQ(120, xcap::TakeCapture(gate, 1120));
+  // 连续滚动期间也能抓：抓的时候把这一段的增量代数和取走（120+120-120=120）
+  EXPECT_TRUE(xcap::ShouldCapture(gate, 1100, policy));
+  EXPECT_EQ(120, xcap::TakeCapture(gate, 1100));
+  // 停手后再滚一次，增量只算新的那部分
+  xcap::NoteWheel(gate, 240, 1150, policy);
+  EXPECT_TRUE(xcap::ShouldCapture(gate, 1260, policy));
+  EXPECT_EQ(240, xcap::TakeCapture(gate, 1260));
 }
 
 TEST(scroll_policy_throttles_to_ten_frames_per_second) {
   ScrollPolicy policy;
   ScrollGate gate;
   xcap::NoteWheel(gate, 120, 1000, policy);
-  EXPECT_EQ(120, xcap::TakeCapture(gate, 1040));
+  EXPECT_EQ(120, xcap::TakeCapture(gate, 1020));
   // 距离上一帧不足 100ms：即使这次滚轮已经等够 settleMs，也不能再抓
-  xcap::NoteWheel(gate, 120, 1060, policy);
-  EXPECT_FALSE(xcap::ShouldCapture(gate, 1100, policy));
-  EXPECT_TRUE(xcap::ShouldCapture(gate, 1140, policy));
-  EXPECT_EQ(120, xcap::TakeCapture(gate, 1140));
+  xcap::NoteWheel(gate, 120, 1040, policy);
+  EXPECT_FALSE(xcap::ShouldCapture(gate, 1080, policy));
+  EXPECT_TRUE(xcap::ShouldCapture(gate, 1120, policy));
+  EXPECT_EQ(120, xcap::TakeCapture(gate, 1120));
   // 累加的高度按每次抓帧的增量计
   EXPECT_EQ(240, gate.capturedDelta);
 }
@@ -106,7 +109,7 @@ TEST(scroll_policy_marks_capture_tick_even_without_pending) {
   ScrollGate gate;
   xcap::MarkCaptured(gate, 5000);
   xcap::NoteWheel(gate, 120, 5050);
-  EXPECT_FALSE(xcap::ShouldCapture(gate, 5080, ScrollPolicy{}));   // 滚轮后还没等够 40ms
+  EXPECT_FALSE(xcap::ShouldCapture(gate, 5060, ScrollPolicy{}));   // 滚轮后还没等够 settleMs
   EXPECT_FALSE(xcap::ShouldCapture(gate, 5095, ScrollPolicy{}));   // 距首帧不足 100ms
   EXPECT_TRUE(xcap::ShouldCapture(gate, 5100, ScrollPolicy{}));
 }
