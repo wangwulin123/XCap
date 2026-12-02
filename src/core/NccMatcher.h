@@ -37,6 +37,11 @@ struct MatchConfig {
   int fineRowStep = 2;
   int fineColumnStep = 4;
   double threshold = 0.92;   // NCC 接受阈值（技术方案 §7.2）
+  // "确信"分数线：低于它、且与次优候选几乎同分（差距 < ambiguousMargin）时，
+  // 不再把粗筛结果当定论，回原分辨率密扫重算一遍（C-80）。
+  // 真正对齐的两帧 NCC 通常 ≥0.98；0.92~0.97 又互相咬得很紧的，往往是重复内容/空白区的伪峰
+  double confidentScore = 0.98;
+  double ambiguousMargin = 0.02;
   // 平均灰度绝对差兜底阈值：纯色页面 NCC 方差太小，逐像素几乎相同也应当接受
   double maxMeanAbsDiff = 6.0;
   // 兜底还必须满足「逐点几乎相同」的比例下限：网格线/滚动条这类高对比离群点会把 NCC
@@ -46,7 +51,11 @@ struct MatchConfig {
   // 检测不到固定顶带时，匹配仍排除的顶部行数（粘性页头兜底；C-70 起以检测结果为准）
   int stickyHeaderPx = 64;
   int maxSearchPermille = 900;  // 搜索范围上限＝上一帧高度的 90%
-  int minOverlapRows = 32;      // 重叠区不足 32 行不做匹配
+  int minOverlapRows = 32;      // 重叠区不足 32 行不做匹配（绝对下限）
+  // 重叠比例下限（%）：重叠区太小时 NCC 不可信——几十行空白/重复内容就能到 0.95+，
+  // 重复内容还会在「多跳一个周期」的位置拿高分，把单帧位移放大成几倍（C-80）。
+  // 25% 表示位移最多到内容窗的 75%，超出部分宁可跳过该帧等下一帧
+  int minOverlapPercent = 25;
   // 金字塔粗筛：先在 1/2 分辨率上找候选位移，再回原分辨率精配/核验（技术方案 §7.2 步骤 1）
   bool usePyramid = true;
   // ---- 固定上下边带（C-70）----

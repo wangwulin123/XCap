@@ -355,3 +355,15 @@ TEST(ncc_reports_no_static_bands_for_pure_scroll) {
   EXPECT_EQ(0, result.topBand);
   EXPECT_EQ(0, result.bottomBand);
 }
+
+// C-80：重叠太小时 NCC 不可信——PDF 页间空隙、白底页这类大片空白，
+// 「多跳很远、只剩几十行重叠」的伪峰也能拿到 0.92+，把单帧位移放大成几倍，
+// 长图里就会整段重复。位移上限按内容窗比例限制后，这种伪峰不允许被选中。
+TEST(ncc_rejects_shift_with_too_little_overlap) {
+  const xcap::Bitmap tall = MakeTallImage(96, 900);
+  const xcap::Bitmap prev = CropRows(tall, 0, 300);
+  const xcap::Bitmap next = CropRows(tall, 250, 300);  // 真实位移 250，只剩 50 行重叠
+  const xcap::MatchOutcome result = xcap::MatchVerticalShift(prev, next);
+  // 保留 25% 重叠下限：最多允许 225px；伪峰要么被排除，要么整帧判为不可匹配
+  EXPECT_TRUE(!result.matched || (result.offset <= 225 && result.offset >= -225));
+}

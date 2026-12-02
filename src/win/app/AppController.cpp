@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <fstream>
 
 #include "FileNameGenerator.h"
 #include "HotkeyRules.h"
@@ -40,6 +41,37 @@ std::wstring Utf8ToWide(const std::string& text) {
   std::wstring wide(static_cast<size_t>(size), L'\0');
   ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
   return wide;
+}
+
+// 诊断用：把长截图抓到的整帧写成 32 位 BMP（行序自下而上，与 Bitmap 的 BGRA 内存序一致）。
+// 只在 XCAP_LONGSHOT_DUMP 指定目录时调用，正常使用不产生任何磁盘写入
+void WriteDumpBmp(const std::filesystem::path& path, const Bitmap& bitmap) {
+  if (!bitmap.Valid()) {
+    return;
+  }
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  if (!file) {
+    return;
+  }
+  BITMAPINFOHEADER info{};
+  info.biSize = sizeof(BITMAPINFOHEADER);
+  info.biWidth = bitmap.width;
+  info.biHeight = bitmap.height;
+  info.biPlanes = 1;
+  info.biBitCount = 32;
+  info.biCompression = BI_RGB;
+  info.biSizeImage = static_cast<DWORD>(bitmap.width * bitmap.height * 4);
+  BITMAPFILEHEADER header{};
+  header.bfType = 0x4D42;  // "BM"
+  header.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+  header.bfSize = header.bfOffBits + info.biSizeImage;
+  file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+  file.write(reinterpret_cast<const char*>(&info), sizeof(info));
+  for (int y = bitmap.height - 1; y >= 0; --y) {
+    file.write(reinterpret_cast<const char*>(bitmap.pixels.data() +
+                                             static_cast<size_t>(y) * static_cast<size_t>(bitmap.width)),
+               static_cast<std::streamsize>(bitmap.width) * 4);
+  }
 }
 
 // HotkeySpec（core 的布尔修饰键）→ RegisterHotKey 的 MOD_* 位
@@ -1213,6 +1245,7 @@ void AppController::CaptureLongFrame(bool countNoChange) {
   frame.width = shot.value().bitmap.width;
   frame.height = shot.value().bitmap.height;
   frame.pixels = shot.value().bitmap.pixels;
+  DumpLongShotFrame(frame);
   if (!stitchWorker_.EnqueueFrame(std::move(frame), countNoChange)) {
     SPDLOG_WARN("长截图：拼接线程未运行，丢弃一帧");
     return;
@@ -1304,6 +1337,30 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
   }
 }
 
+// 诊断落盘：XCAP_LONGSHOT_DUMP=<目录> 时把每帧原样写成 BMP，日志里记索引方便与拼接结果对齐。
+// 只在排查「反向滚动拼出重复段」这类问题上手动开启；正常使用完全不碰磁盘
+void AppController::DumpLongShotFrame(const Bitmap& frame) {
+  if (!longShotDumpInited_) {
+    longShotDumpInited_ = true;
+    wchar_t buffer[MAX_PATH]{};
+    const DWORD length = ::GetEnvironmentVariableW(L"XCAP_LONGSHOT_DUMP", buffer, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) {
+      longShotDumpDir_ = buffer;
+    }
+  }
+  if (longShotDumpDir_.empty() || !frame.Valid()) {
+    return;
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(longShotDumpDir_, ec);
+  const int index = ++longShotDumpIndex_;
+  const std::filesystem::path path =
+      longShotDumpDir_ / (L"frame_" + std::to_wstring(index) + L".bmp");
+  WriteDumpBmp(path, frame);
+  SPDLOG_INFO("长截图：诊断落盘 #{} 尺寸={}x{} 路径={}", index, frame.width, frame.height,
+              xcap::ToUtf8(path.wstring()));
+}
+
 // 单帧诊断日志：位移/匹配质量/视口位置/时间间隔都记下来，
 // 用户反馈"预览视口偶发往上跳"时靠它定位是匹配错位、抓帧顺序错、还是视口记账错（C-77）
 void AppController::LogLongShotFrame(const char* tag, const StitchFrameOutcome& outcome) {
@@ -1317,12 +1374,13 @@ void AppController::LogLongShotFrame(const char* tag, const StitchFrameOutcome& 
           : 0.0;
   SPDLOG_INFO(
       "长截图帧[{}] 位移={}px 分数={:.3f} 一致={:.3f} 累计={}px 视口={}px({:.3f}) 高={}px "
-      "边带={}/{} 帧数={} 掉帧={} 滚轮增量={} 距滚轮={}ms 距上帧={}ms",
+      "边带={}/{} 插入={} 追加={} 帧顶={} 缓冲顶={} 帧数={} 掉帧={} 滚轮增量={} 距滚轮={}ms 距上帧={}ms",
       tag, outcome.stats.lastOffset, outcome.stats.lastScore, outcome.stats.lastAgreeRatio,
       outcome.stats.totalHeight, outcome.stats.viewportTop, viewportRatio,
       outcome.stats.viewportHeight, outcome.stats.topBand, outcome.stats.bottomBand,
-      outcome.stats.frameCount, stitchWorker_.droppedFrames(), lastWheelDeltaForLog_, sinceWheel,
-      sinceCapture);
+      outcome.stats.lastPrependRows, outcome.stats.lastAppendRows, outcome.stats.lastFrameTop,
+      outcome.stats.contentTop, outcome.stats.frameCount, stitchWorker_.droppedFrames(),
+      lastWheelDeltaForLog_, sinceWheel, sinceCapture);
   // 方向异常：滚轮明明在下滚（delta<0）却算出负位移，或反之——这正是"视口往上跳"的形态
   if (lastWheelDeltaForLog_ != 0 &&
       ((lastWheelDeltaForLog_ < 0 && outcome.stats.lastOffset < 0) ||

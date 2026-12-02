@@ -335,6 +335,10 @@ StitchStats StitchWorker::StatsLocked() const {
   stats.noChangeCount = engine_->noChangeCount();
   stats.noChangeLimit = engine_->config().noChangeLimit;
   stats.lastOffset = engine_->lastOffset();
+  stats.lastPrependRows = engine_->lastPrependRows();
+  stats.lastAppendRows = engine_->lastAppendRows();
+  stats.lastFrameTop = engine_->lastFrameTop();
+  stats.contentTop = engine_->contentOrigin();
   stats.lastScore = engine_->lastScore();
   stats.lastAgreeRatio = engine_->lastAgreeRatio();
   stats.broken = engine_->broken();

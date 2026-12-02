@@ -54,6 +54,12 @@ class StitchEngine {
   int lastOffset() const { return lastOffset_; }  // 最近一帧求出的有符号位移（诊断/测试通道用）
   double lastScore() const { return lastScore_; }
   double lastAgreeRatio() const { return lastAgreeRatio_; }
+  // 最近一帧实际插入/追加的行数（诊断用：向上滚动 插入行 应等于 |位移|，
+  // 差得离谱就说明位移被重复内容带偏，长图会出现重复段或空档）
+  int lastPrependRows() const { return lastPrependRows_; }
+  int lastAppendRows() const { return lastAppendRows_; }
+  // 最近一帧内容窗顶部相对缓冲起点的文档行号（>0 表示还在下方，<0 表示已滚到起点之上）
+  int lastFrameTop() const { return lastFrameTop_; }
   // 缓冲第 0 行对应文档的哪一行（相对首帧内容窗顶部）：向上滚动插入行时它会变小，
   // 缩略图据此判断「整张预览是否要重画」（内容整体下移，不能再按增量往下接）
   int contentOrigin() const { return contentTop_; }
@@ -103,6 +109,9 @@ class StitchEngine {
   int frameCount_ = 0;
   int noChangeCount_ = 0;
   int lastOffset_ = 0;
+  int lastPrependRows_ = 0;
+  int lastAppendRows_ = 0;
+  int lastFrameTop_ = 0;
   double lastScore_ = 0.0;
   double lastAgreeRatio_ = 0.0;
   bool broken_ = false;
