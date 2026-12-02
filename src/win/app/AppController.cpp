@@ -8,7 +8,6 @@
 
 #include "FileNameGenerator.h"
 #include "HotkeyRules.h"
-#include "StartupPolicy.h"
 #include "TrayToggle.h"
 #include "app/AppMessages.h"
 #include "capture/WindowHitTest.h"
@@ -98,16 +97,6 @@ constexpr long long kFloatsRestoreMs = 800;
 // 测试通道命令等 UI 线程派发的上限：退出时 UI 线程会 join 管道线程，
 // 若管道线程无限等 UI 线程派发消息，两边就永久互等（死锁），这里只允许等这么久
 constexpr DWORD kTestCommandTimeoutMs = 1000;
-
-// 导出体积提示阈值（技术方案 §15「物理像素导出体积/耗时上升」）：
-// 超过 8MB 只在 Toast 副文标出体积，不压缩、不阻断
-constexpr size_t kBigExportBytes = 8u * 1024u * 1024u;
-
-std::wstring ExportSizeLabel(size_t bytes) {
-  wchar_t buffer[32] = {};
-  swprintf_s(buffer, L"%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
-  return buffer;
-}
 
 }  // namespace
 
@@ -225,7 +214,7 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLine) {
   instance_ = instance != nullptr ? instance : ::GetModuleHandleW(nullptr);
   testMode_ = commandLine.find(L"--test-mode") != std::wstring::npos;
-  // 开机自启用 --minimized 启动：只常驻托盘，不铺遮罩（C-39 的例外）
+  // 开机自启用 --minimized 启动：安静常驻托盘，登录时不弹冲突提示
   const bool minimizedMode = commandLine.find(L"--minimized") != std::wstring::npos;
   {
     wchar_t modulePath[MAX_PATH] = {};
@@ -568,29 +557,24 @@ bool AppController::Initialize(HINSTANCE instance, const std::wstring& commandLi
               overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.w,
               overlayHost_.monitors().empty() ? 0 : overlayHost_.monitors().front().physicalBounds.h);
 
-  // 启动策略（C-39）：热键可用 → 直接进截图遮罩（等同按了快捷键）；
-  // 被别的程序占用 → 弹原型 P08 的冲突提示，而不是静默待在托盘让用户以为程序没反应
-  StartupContext startup;
-  startup.testMode = testMode_;
-  startup.hotkeyRegistered = hotkeyRegistered_;
-  startup.minimized = minimizedMode;
-  // 开机自启被最小化时不要在登录时弹 P08：安静留在托盘，托盘仍可截图
+  // 启动策略（C-79）：双击 exe / 开机自启只在托盘常驻，不自动进入截图抓取状态；
+  // 需要截图时按快捷键或点托盘图标。热键被占用时仍弹原型 P08 的冲突提示，
+  // 而不是静默待在托盘让用户以为程序没反应
   if (!hotkeyRegistered_ && !testMode_ && !minimizedMode) {
     SPDLOG_WARN("启动时快捷键被占用：弹出冲突提示");
     const std::vector<MonitorInfo>& monitors = overlayHost_.monitors();
     if (!monitors.empty()) {
       conflictDialog_.Show(monitors.front(), Utf8ToWide(config_.hotkey));
     }
-  } else if (ShouldInvokeOverlayOnStartup(startup)) {
+  } else {
+    // 首次启动落一份默认配置，后续启动直接按它来
     if (!configExistedAtStartup_) {
-      // 首次启动落一份默认配置，后续启动直接按它来
       const Result<void> saved = SaveConfigToFile(configPath_, config_);
       if (saved.IsErr()) {
         SPDLOG_WARN("首次启动写默认配置失败 错误码={}", static_cast<int>(saved.error()));
       }
     }
-    SPDLOG_INFO("启动即进入截图遮罩（等同按下快捷键）");
-    ActivateOverlayForHotkey();
+    SPDLOG_INFO("启动完成：常驻托盘，等待快捷键或托盘图标");
   }
   return true;
 }
@@ -1425,8 +1409,7 @@ void AppController::CopySelectionToClipboard() {
     return;
   }
   SPDLOG_INFO("已复制到剪贴板 {}x{}", image.width, image.height);
-  ShowToast(ToastKind::Success, L"已复制到剪贴板",
-            std::to_wstring(image.width) + L" × " + std::to_wstring(image.height));
+  // 截图完成后不再弹右下角 toast（C-79）：成功本身有日志与浮层消失可依据，不打扰用户
   ExitLongShot(false);
   HideDecisionBar();
   overlayHost_.Hide();
@@ -1538,19 +1521,8 @@ void AppController::SaveSelectionToFile() {
     ShowToast(ToastKind::Failed, L"保存失败", L"目标文件写入失败");
     return;
   }
-  const size_t slash = chosen.value().path.find_last_of(L"\\/");
-  const std::wstring fileName =
-      slash == std::wstring::npos ? chosen.value().path : chosen.value().path.substr(slash + 1);
-  SPDLOG_INFO("已保存 {}x{} → {}", imageWidth, imageHeight,
-              xcap::ToUtf8(chosen.value().path));
-  // 大图不压不拦，只在副文标体积，让用户知道慢/大是预期的（技术方案 §15）
-  std::wstring subtitle = fileName;
-  std::error_code sizeError;
-  const auto fileSize = std::filesystem::file_size(chosen.value().path, sizeError);
-  if (!sizeError && fileSize > kBigExportBytes) {
-    subtitle += L" · " + ExportSizeLabel(static_cast<size_t>(fileSize));
-  }
-  ShowToast(ToastKind::Success, L"已保存", subtitle);
+  SPDLOG_INFO("已保存 {}x{} → {}", imageWidth, imageHeight, xcap::ToUtf8(chosen.value().path));
+  // 保存成功不再弹右下角 toast（C-79）：路径与尺寸已进日志，浮层收起即可
   ExitLongShot(false);
   HideDecisionBar();
   overlayHost_.Hide();

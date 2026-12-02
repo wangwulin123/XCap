@@ -2,7 +2,7 @@
 //
 // 值形如 `"C:\Program Files\XCap\XCap.exe" --minimized`：
 // - 路径必须加引号（安装目录可能含空格）
-// - 必须带 --minimized，否则每次开机都会在用户面前铺满截图遮罩（C-39 启动即进遮罩）
+// - 必须带 --minimized：登录时不弹快捷键冲突提示，也是"这一项由本程序写入"的标识（C-79）
 #pragma once
 
 #include <string>
