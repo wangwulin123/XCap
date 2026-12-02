@@ -29,6 +29,7 @@ bool StitchEngine::Start(const Bitmap& firstFrame) {
   bandsLocked_ = false;
   topBandHeight_ = 0;
   bottomBandHeight_ = 0;
+  lastContentRows_ = 0;
   topBand_ = Bitmap{};
   bottomBand_ = Bitmap{};
   return true;
@@ -43,14 +44,32 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
     broken_ = true;
     return StitchStatus::Broken;
   }
+  // 固定边带可能"滚动时隐藏、回滚时又出现"（知乎这类吸顶栏）：这一帧的内容窗起点
+  // 由"顶带是否真的出现"决定，并且要分别告诉匹配器上一帧与本帧的窗口（C-78）
+  const bool topVisible = topBandHeight_ <= 0 || TopBandVisibleIn(nextFrame);
+  const bool bottomVisible = bottomBandHeight_ <= 0 || BottomBandVisibleIn(nextFrame);
+  if (bandsLocked_) {
+    config_.match.forcedPrevTopRows = prevTopVisible_ ? topBandHeight_ : 0;
+    config_.match.forcedPrevBottomRows = prevBottomVisible_ ? bottomBandHeight_ : 0;
+    config_.match.forcedTopRows = topVisible ? topBandHeight_ : 0;
+    config_.match.forcedBottomRows = bottomVisible ? bottomBandHeight_ : 0;
+  } else {
+    // 还没锁定边带：让匹配器自己检测（首帧拆带那一步）
+    config_.match.forcedPrevTopRows = -1;
+    config_.match.forcedPrevBottomRows = -1;
+    config_.match.forcedTopRows = -1;
+    config_.match.forcedBottomRows = -1;
+  }
   const MatchOutcome match = MatchVerticalShift(previous_, nextFrame, config_.match);
+  prevTopVisible_ = topVisible;
+  prevBottomVisible_ = bottomVisible;
   lastOffset_ = match.offset;
   lastScore_ = match.score;
   lastAgreeRatio_ = match.agreeRatio;
   if (!match.matched) {
-    // 设了方向先验却没匹配上：这一帧多半是"滚轮方向与画面不一致"（重复内容别名 / 抓在半动画上），
-    // 跳过它等下一帧，既不往回跳视口、也不中断采集；连续多次才判中断
-    if (config_.match.preferredSign != 0 && skippedFrames_ < 3) {
+    // 这一帧对不上（抓在半动画上 / 懒加载正在换内容 / 重复内容别名）：跳过它等下一帧。
+    // 跳过的帧既不推进文档位置、也不计入"到末尾"，连续多帧都不行才判中断（C-78）
+    if (skippedFrames_ < 3) {
       ++skippedFrames_;
       return StitchStatus::NoChange;
     }
@@ -72,7 +91,17 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
       return StitchStatus::Broken;
     }
   }
-  const int contentRows = frameHeight_ - topBandHeight_ - bottomBandHeight_;
+  // 固定边带可能"滚动时隐藏、回滚时又出现"（知乎这类吸顶栏）：按这一帧的实际内容窗取行，
+  // 否则隐藏时会把顶栏那几行真实内容当成边带丢掉，长图里出现错位（C-78）
+  const int extractTop = config_.match.forcedTopRows >= 0 ? config_.match.forcedTopRows : topBandHeight_;
+  const int extractBottom =
+      config_.match.forcedBottomRows >= 0 ? config_.match.forcedBottomRows : bottomBandHeight_;
+  const int contentRows = frameHeight_ - extractTop - extractBottom;
+  if (contentRows < config_.match.minOverlapRows) {
+    broken_ = true;
+    return StitchStatus::Broken;
+  }
+  lastContentRows_ = contentRows;
   // 用「文档行号」判断新帧带来多少新内容：只按位移符号加减会把已经拼过的行重复插入
   const int frameTop = previousFrameTop_ + match.offset;
   const int frameBottom = frameTop + contentRows;
@@ -100,8 +129,7 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
   if (prependRows > 0) {
     // 向上滚动：新帧内容窗的最前 prependRows 行是长图上方的新内容
     if (!buffer_->PrependFrame(
-            nextFrame.pixels.data() +
-                static_cast<size_t>(topBandHeight_) * static_cast<size_t>(width_),
+            nextFrame.pixels.data() + static_cast<size_t>(extractTop) * static_cast<size_t>(width_),
             prependRows)) {
       broken_ = true;
       return StitchStatus::Broken;
@@ -109,7 +137,7 @@ StitchStatus StitchEngine::AddFrame(const Bitmap& nextFrame, bool countNoChange)
     contentTop_ = frameTop;
   } else {
     // 向下滚动：新帧内容窗的最后 appendRows 行接在长图下方
-    const int firstRow = topBandHeight_ + contentRows - appendRows;
+    const int firstRow = extractTop + contentRows - appendRows;
     if (!buffer_->AppendFrame(
             nextFrame.pixels.data() +
                 static_cast<size_t>(firstRow) * static_cast<size_t>(width_),
@@ -144,6 +172,7 @@ bool StitchEngine::LockBands(int top, int bottom) {
   contentTop_ = 0;
   previousFrameTop_ = 0;
   bandsLocked_ = true;
+  lastContentRows_ = contentRows;
   // 首帧内容已经进了缓冲，整帧副本不再需要（长图可能很长，别白占内存）
   firstFrame_ = Bitmap{};
   return true;
@@ -161,7 +190,49 @@ int StitchEngine::viewportHeight() const {
   if (!bandsLocked_) {
     return totalHeight();
   }
+  if (lastContentRows_ > 0) {
+    return lastContentRows_;
+  }
   return std::max(0, frameHeight_ - topBandHeight_ - bottomBandHeight_);
+}
+
+// 顶栏是否还在这一帧里：逐行比较帧顶部若干采样列与首帧顶带，几乎相同才算"还在"。
+// 用采样比较而不是重新跑边带检测，是为了避免检测噪声让每帧的内容窗上下抖动（C-78）
+bool StitchEngine::TopBandVisibleIn(const Bitmap& frame) const {
+  if (topBandHeight_ <= 0 || !topBand_.Valid() || frame.height < topBandHeight_) {
+    return false;
+  }
+  long long sum = 0;
+  int count = 0;
+  const int step = std::max(1, width_ / 64);
+  for (int y = 0; y < topBandHeight_; y += 4) {
+    for (int x = 0; x < width_; x += step) {
+      const int a = static_cast<int>(frame.pixels[static_cast<size_t>(y) * width_ + x] & 0xFFu);
+      const int b = static_cast<int>(topBand_.pixels[static_cast<size_t>(y) * width_ + x] & 0xFFu);
+      sum += std::abs(a - b);
+      ++count;
+    }
+  }
+  return count > 0 && (static_cast<double>(sum) / count) <= 6.0;
+}
+
+bool StitchEngine::BottomBandVisibleIn(const Bitmap& frame) const {
+  if (bottomBandHeight_ <= 0 || !bottomBand_.Valid() || frame.height < bottomBandHeight_) {
+    return false;
+  }
+  long long sum = 0;
+  int count = 0;
+  const int step = std::max(1, width_ / 64);
+  for (int y = 0; y < bottomBandHeight_; y += 4) {
+    const int frameY = frame.height - bottomBandHeight_ + y;
+    for (int x = 0; x < width_; x += step) {
+      const int a = static_cast<int>(frame.pixels[static_cast<size_t>(frameY) * width_ + x] & 0xFFu);
+      const int b = static_cast<int>(bottomBand_.pixels[static_cast<size_t>(y) * width_ + x] & 0xFFu);
+      sum += std::abs(a - b);
+      ++count;
+    }
+  }
+  return count > 0 && (static_cast<double>(sum) / count) <= 6.0;
 }
 
 int StitchEngine::totalHeight() const {
@@ -276,6 +347,7 @@ void StitchEngine::Reset() {
   frameHeight_ = 0;
   topBandHeight_ = 0;
   bottomBandHeight_ = 0;
+  lastContentRows_ = 0;
   frameCount_ = 0;
   noChangeCount_ = 0;
   broken_ = false;

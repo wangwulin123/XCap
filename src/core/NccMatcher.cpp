@@ -245,15 +245,19 @@ struct ShiftSearch {
   double agreeRatio = 0.0;
 };
 
-ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, int topRows,
-                         int bottomRows, const MatchConfig& config) {
+// 两帧的内容窗起点可以不同：吸顶栏这一帧显示、下一帧隐藏时，prev/next 的顶带高度不一样（C-78）
+ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, int prevTop,
+                         int prevBottom, int nextTop, int nextBottom,
+                         const MatchConfig& config) {
   ShiftSearch result;
   const int height = std::min(grayPrev.height, grayNext.height);
-  const int contentRows = height - topRows - bottomRows;
-  if (contentRows < config.minOverlapRows || grayPrev.width <= 0 || grayNext.width <= 0) {
+  const int contentPrev = height - prevTop - prevBottom;
+  const int contentNext = height - nextTop - nextBottom;
+  if (contentPrev < config.minOverlapRows || contentNext < config.minOverlapRows ||
+      grayPrev.width <= 0 || grayNext.width <= 0) {
     return result;
   }
-  const int maxShift = contentRows - config.minOverlapRows;
+  const int maxShift = std::min(contentPrev, contentNext) - config.minOverlapRows;
   // maxShift 可以为 0（内容窗刚好只剩最小重叠行数）：此时只有「无位移」一个候选
   if (maxShift < 0) {
     return result;
@@ -263,26 +267,41 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
   const std::vector<float> profileNext =
       RowProfile(grayNext, 0, grayNext.width, config.coarseColumnStep);
 
-  // 位移 s 的剖面相关度：next[i] == prev[top + s + i]
+  // 位移 s：next 内容窗第 i 行 == prev 内容窗第 i+s 行
+  const auto overlapOf = [](int shift, int prevRows, int nextRows) {
+    const int startNext = std::max(0, -shift);
+    const int end = std::min(nextRows, prevRows - shift);
+    return end - startNext;
+  };
+  const auto startOfNext = [](int shift) { return std::max(0, -shift); };
+
   const auto scoreAt = [&](const std::vector<float>& profileA, const std::vector<float>& profileB,
-                           int top, int rows, int shift, int rowStep) {
-    const int overlap = rows - std::abs(shift);
+                           int prevTopRows, int nextTopRows, int prevRows, int nextRows, int shift,
+                           int rowStep) {
+    const int overlap = overlapOf(shift, prevRows, nextRows);
     if (overlap < config.minOverlapRows) {
       return -2.0;
     }
-    const int start = std::max(0, -shift);
-    return ProfileNcc(profileA, top + shift + start, profileB, top + start, overlap, rowStep);
+    const int startNext = startOfNext(shift);
+    const int startPrev = startNext + shift;
+    return ProfileNcc(profileA, prevTopRows + startPrev, profileB, nextTopRows + startNext,
+                      overlap, rowStep);
   };
 
   const auto coarseSearch = [&](const std::vector<float>& profileA,
-                                const std::vector<float>& profileB, int top, int rows, int step) {
+                                const std::vector<float>& profileB, int prevTopRows,
+                                int nextTopRows, int prevRows, int nextRows, int step) {
     std::vector<Candidate> coarse;
-    const int limit = rows - config.minOverlapRows;
+    const int limit = std::min(prevRows, nextRows) - config.minOverlapRows;
+    if (limit < 0) {
+      return coarse;
+    }
     // 方向先验：只先扫「往前」或「往回」的那一半，重复内容的别名会落在反方向
     const int from = config.preferredSign > 0 ? 0 : -limit;
     const int to = config.preferredSign < 0 ? 0 : limit;
     for (int shift = from; shift <= to; shift += std::max(1, step)) {
-      const double score = scoreAt(profileA, profileB, top, rows, shift, config.coarseRowStep);
+      const double score = scoreAt(profileA, profileB, prevTopRows, nextTopRows, prevRows, nextRows,
+                                   shift, config.coarseRowStep);
       if (score <= -2.0) {
         continue;
       }
@@ -302,8 +321,8 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
       const int from = std::max(-maxShift, candidate.offset - radius);
       const int to = std::min(maxShift, candidate.offset + radius);
       for (int shift = from; shift <= to; ++shift) {
-        const double score =
-            scoreAt(profilePrev, profileNext, topRows, contentRows, shift, 1);
+        const double score = scoreAt(profilePrev, profileNext, prevTop, nextTop, contentPrev,
+                                     contentNext, shift, 1);
         if (score > best.score + 1e-9) {
           best = Candidate{shift, score};
         }
@@ -319,15 +338,15 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
     std::vector<Candidate> scored;
     std::vector<double> agree;
     for (const Candidate& candidate : refined) {
-      const int overlap = contentRows - std::abs(candidate.offset);
+      const int overlap = overlapOf(candidate.offset, contentPrev, contentNext);
       if (overlap < config.minOverlapRows) {
         continue;
       }
-      const int start = std::max(0, -candidate.offset);
+      const int startNext = startOfNext(candidate.offset);
+      const int startPrev = startNext + candidate.offset;
       const NccStats stats =
-          NccSampleStats(grayPrev, 0, topRows + candidate.offset + start, grayNext, 0,
-                         topRows + start, grayPrev.width, overlap, config.fineRowStep,
-                         config.fineColumnStep);
+          NccSampleStats(grayPrev, 0, prevTop + startPrev, grayNext, 0, nextTop + startNext,
+                         grayPrev.width, overlap, config.fineRowStep, config.fineColumnStep);
       scored.push_back(Candidate{candidate.offset, stats.score});
       agree.push_back(stats.agreeRatio);
     }
@@ -346,13 +365,14 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
     result.agreeRatio = agree[bestIndex];
     // 用行剖面算平均差：纵向网格线/滚动条这类「横移」噪声会被列平均摊平，
     // 纯色页面（NCC 方差小）也能靠「逐行几乎相同」判定为匹配
-    const int overlap = contentRows - std::abs(result.offset);
-    const int start = std::max(0, -result.offset);
+    const int overlap = overlapOf(result.offset, contentPrev, contentNext);
+    const int startNext = startOfNext(result.offset);
+    const int startPrev = startNext + result.offset;
     double sum = 0.0;
     int count = 0;
     for (int y = 0; y < overlap; ++y) {
-      const int ay = topRows + result.offset + start + y;
-      const int by = topRows + start + y;
+      const int ay = prevTop + startPrev + y;
+      const int by = nextTop + startNext + y;
       if (ay < 0 || ay >= static_cast<int>(profilePrev.size()) || by < 0 ||
           by >= static_cast<int>(profileNext.size())) {
         break;
@@ -378,16 +398,19 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
     const GrayImage halfPrev = DownsampleGray(grayPrev);
     const GrayImage halfNext = DownsampleGray(grayNext);
     if (halfPrev.width > 0 && halfNext.width > 0) {
-      const int halfTop = topRows / 2;
-      const int halfBottom = bottomRows / 2;
-      const int halfContent = std::min(halfPrev.height, halfNext.height) - halfTop - halfBottom;
-      if (halfContent >= std::max(4, config.minOverlapRows / 2)) {
+      const int halfPrevTop = prevTop / 2;
+      const int halfNextTop = nextTop / 2;
+      const int halfHeight = std::min(halfPrev.height, halfNext.height);
+      const int halfPrevRows = halfHeight - halfPrevTop - prevBottom / 2;
+      const int halfNextRows = halfHeight - halfNextTop - nextBottom / 2;
+      if (std::min(halfPrevRows, halfNextRows) >= std::max(4, config.minOverlapRows / 2)) {
         const std::vector<float> halfProfilePrev =
             RowProfile(halfPrev, 0, halfPrev.width, config.coarseColumnStep);
         const std::vector<float> halfProfileNext =
             RowProfile(halfNext, 0, halfNext.width, config.coarseColumnStep);
-        const std::vector<Candidate> halfCoarse = coarseSearch(
-            halfProfilePrev, halfProfileNext, halfTop, halfContent, config.coarseStep);
+        const std::vector<Candidate> halfCoarse =
+            coarseSearch(halfProfilePrev, halfProfileNext, halfPrevTop, halfNextTop, halfPrevRows,
+                         halfNextRows, config.coarseStep);
         // 半分辨率位移换回原分辨率；量化误差由精配半径覆盖（2×粗筛步长）
         for (const Candidate& candidate : halfCoarse) {
           coarse.push_back(Candidate{candidate.offset * 2, candidate.score});
@@ -397,7 +420,8 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
     }
   }
   if (!usedPyramid) {
-    coarse = coarseSearch(profilePrev, profileNext, topRows, contentRows, config.coarseStep);
+    coarse = coarseSearch(profilePrev, profileNext, prevTop, nextTop, contentPrev, contentNext,
+                          config.coarseStep);
   }
   if (coarse.empty()) {
     return result;
@@ -410,10 +434,10 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
   // 步骤 2：金字塔没通过时换原分辨率重试一次（宁可多算一遍，也不要错拼）
   if (usedPyramid && !passes(verified)) {
     const std::vector<Candidate> fullCoarse =
-        coarseSearch(profilePrev, profileNext, topRows, contentRows, config.coarseStep);
+        coarseSearch(profilePrev, profileNext, prevTop, nextTop, contentPrev, contentNext,
+                     config.coarseStep);
     const ShiftSearch retry = verify(refine(fullCoarse, config.fineRadius));
-    if (passes(retry) ||
-        (retry.found && (!verified.found || retry.score > verified.score))) {
+    if (passes(retry) || (retry.found && (!verified.found || retry.score > verified.score))) {
       verified = retry;
     }
   }
@@ -522,7 +546,17 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
   outcome.topBand = bands.top;
   outcome.bottomBand = bands.bottom;
 
-  ShiftSearch search = MatchContent(grayPrev, grayNext, bands.top, bands.bottom, config);
+  // 内容窗起点：调用方可以按"这一帧顶栏是否真的出现"分别指定两帧的窗口（C-78）
+  const int prevTop = config.forcedPrevTopRows >= 0
+                          ? config.forcedPrevTopRows
+                          : (config.forcedTopRows >= 0 ? config.forcedTopRows : bands.top);
+  const int prevBottom = config.forcedPrevBottomRows >= 0
+                             ? config.forcedPrevBottomRows
+                             : (config.forcedBottomRows >= 0 ? config.forcedBottomRows : bands.bottom);
+  const int nextTop = config.forcedTopRows >= 0 ? config.forcedTopRows : bands.top;
+  const int nextBottom = config.forcedBottomRows >= 0 ? config.forcedBottomRows : bands.bottom;
+  ShiftSearch search = MatchContent(grayPrev, grayNext, prevTop, prevBottom, nextTop, nextBottom,
+                                    config);
   const auto apply = [&](const ShiftSearch& result) {
     outcome.matched = result.found &&
                       (result.score >= config.threshold ||
@@ -551,7 +585,8 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
                                    std::max(0, std::min(grayPrev.height, grayNext.height) - bands.bottom -
                                                    config.minOverlapRows));
     if (stickyTop > bands.top) {
-      const ShiftSearch retry = MatchContent(grayPrev, grayNext, stickyTop, bands.bottom, config);
+      const ShiftSearch retry = MatchContent(grayPrev, grayNext, stickyTop, bands.bottom, stickyTop,
+                                             bands.bottom, config);
       const bool retryPasses =
           retry.found && (retry.score >= config.threshold ||
                           (retry.agreeRatio >= config.minAgreeRatio &&
