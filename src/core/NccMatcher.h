@@ -60,6 +60,12 @@ struct MatchConfig {
   // 方向先验：+1 只先找向前（offset>0）的位移、-1 只先找向后；调用方按滚轮方向设置。
   // 重复内容（等距的行/卡片）会让「往回正好一个周期」也拿到接近满分，先验能把这种别名挡掉（C-77）
   int preferredSign = 0;
+  // 固定边带高度由调用方指定（≥0 时不再自行检测）：吸顶栏可能这一帧显示、下一帧隐藏，
+  // 两帧的内容窗起点不同，必须分别告诉匹配器，否则位移会被边带高度带偏（C-78）
+  int forcedTopRows = -1;
+  int forcedBottomRows = -1;
+  int forcedPrevTopRows = -1;   // <0 表示与 forcedTopRows 相同
+  int forcedPrevBottomRows = -1;
 };
 
 struct MatchOutcome {

@@ -136,7 +136,10 @@ TEST(stitch_engine_breaks_on_unmatched_frame_and_keeps_partial) {
   EXPECT_TRUE(engine.AddFrame(CropRows(tall, 20, 300)) == xcap::StitchStatus::Appended);
   const int heightBeforeBreak = engine.totalHeight();
 
-  // 完全不相干的帧：中断，保留已拼接部分，不再追加
+  // 单帧对不上先跳过（懒加载/动画帧），连续 3 帧都对不上才中断，保留已拼部分
+  EXPECT_TRUE(engine.AddFrame(CropRows(other, 300, 300)) == xcap::StitchStatus::NoChange);
+  EXPECT_TRUE(engine.AddFrame(CropRows(other, 300, 300)) == xcap::StitchStatus::NoChange);
+  EXPECT_TRUE(engine.AddFrame(CropRows(other, 300, 300)) == xcap::StitchStatus::NoChange);
   EXPECT_TRUE(engine.AddFrame(CropRows(other, 300, 300)) == xcap::StitchStatus::Broken);
   EXPECT_TRUE(engine.broken());
   EXPECT_EQ(heightBeforeBreak, engine.totalHeight());
@@ -187,6 +190,44 @@ TEST(stitch_engine_skips_frames_that_only_match_backwards) {
   EXPECT_TRUE(engine.AddFrame(CropRows(tall, 40, 300)) == xcap::StitchStatus::NoChange);
   EXPECT_TRUE(engine.AddFrame(CropRows(tall, 40, 300)) == xcap::StitchStatus::Broken);
 
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
+// 吸顶栏"滚动时隐藏、回滚时又出现"（知乎这类）：隐藏时帧顶部是正文，
+// 不能按首帧锁定的顶带高度把这几行真实内容丢掉，否则长图会错位（C-78）
+namespace {
+xcap::Bitmap MakeFramed(const xcap::Bitmap& tall, int contentY0, int frameHeight, int topRows,
+                        int bottomRows);
+}
+
+TEST(stitch_engine_handles_top_band_hiding_and_reappearing) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(64, 1200);
+  constexpr int kHeader = 40;
+  constexpr int kFrame = 300;
+
+  // 顶栏可见：40 行固定页头 + 内容
+  const auto framed = [&](int contentY0) { return MakeFramed(tall, contentY0, kFrame, kHeader, 0); };
+  // 顶栏隐藏：整帧都是内容（比 framed 多 40 行内容）
+  const auto bare = [&](int contentY0) { return CropRows(tall, contentY0, kFrame); };
+
+  xcap::StitchEngine engine(dir);
+  ASSERT_TRUE(engine.Start(framed(0)));                                    // 内容窗 tall[0..260)
+  ASSERT_TRUE(engine.AddFrame(framed(60)) == xcap::StitchStatus::Appended);  // tall[60..320)
+  EXPECT_EQ(kHeader + 320, engine.totalHeight());
+
+  // 顶栏隐藏：内容窗整体上移 40 行后仍是同一段内容（tall[60..320) -> tall[100..400)）
+  ASSERT_TRUE(engine.AddFrame(bare(100)) == xcap::StitchStatus::Appended);
+  EXPECT_EQ(kHeader + 400, engine.totalHeight());  // 顶带 40 + 内容 400
+
+  const std::vector<uint32_t> image = engine.Materialize();
+  ASSERT_EQ(static_cast<size_t>(64 * (kHeader + 400)), image.size());
+  EXPECT_EQ(0xFF101010u, image[0]);  // 顶带仍在最上面、只出现一次
+  for (int y = 0; y < 400; ++y) {
+    EXPECT_EQ(tall.pixels[static_cast<size_t>(y) * 64],
+              image[static_cast<size_t>(kHeader + y) * 64]);
+  }
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
 }

@@ -73,6 +73,9 @@ class StitchEngine {
   FrameBuffer* buffer() { return buffer_.get(); }
   const Bitmap& previous() const { return previous_; }
   const StitchConfig& config() const { return config_; }
+  // 这一帧顶部/底部是否还是那块固定区域（吸顶栏可能滚动时隐藏、回滚时又出现）
+  bool TopBandVisibleIn(const Bitmap& frame) const;
+  bool BottomBandVisibleIn(const Bitmap& frame) const;
 
   void Reset();
 
@@ -106,6 +109,11 @@ class StitchEngine {
   bool bandsLocked_ = false;
   // 连续多少帧因为"方向与滚轮不一致"被跳过（达到上限才判中断）
   int skippedFrames_ = 0;
+  // 最近一帧实际的内容窗高度（吸顶栏隐藏时会变高）：预览的视口矩形按它算高度
+  int lastContentRows_ = 0;
+  // 上一帧里顶部/底部那块固定区域是否真的出现（吸顶栏隐藏时不出现）
+  bool prevTopVisible_ = true;
+  bool prevBottomVisible_ = true;
 };
 
 }  // namespace xcap
