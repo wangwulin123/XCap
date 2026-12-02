@@ -340,6 +340,40 @@ TEST(stitch_worker_preview_matches_exported_image) {
   std::filesystem::remove_all(dir, ec);
 }
 
+// 视口矩形（预览里跟随滚动的那块）＝当前可滚动区域看到的长图那一段（C-74）
+TEST(stitch_worker_viewport_follows_scroll_position) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(64, 1200);
+
+  xcap::StitchWorker worker;
+  ASSERT_TRUE(worker.Start(dir, xcap::StitchConfig{}, CropRows(tall, 0, 300)));
+  EXPECT_EQ(0, worker.stats().viewportTop);
+  EXPECT_EQ(300, worker.stats().viewportHeight);
+
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 100, 300)));  // 向下 100：视口落到长图 [100,400)
+  worker.WaitIdle();
+  EXPECT_EQ(400, worker.stats().totalHeight);
+  EXPECT_EQ(100, worker.stats().viewportTop);
+  EXPECT_EQ(300, worker.stats().viewportHeight);
+
+  // 向上 60：内容都在已拼范围内（不追加），但视口必须跟着回到 [40,340)
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 40, 300)));
+  worker.WaitIdle();
+  EXPECT_EQ(400, worker.stats().totalHeight);
+  EXPECT_EQ(40, worker.stats().viewportTop);
+
+  // 再向下 120：越过已拼下边，长到 460，视口 [160,460)
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 160, 300)));
+  worker.WaitIdle();
+  EXPECT_EQ(460, worker.stats().totalHeight);
+  EXPECT_EQ(160, worker.stats().viewportTop);
+  EXPECT_EQ(300, worker.stats().viewportHeight);
+
+  worker.Reset();
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 TEST(stitch_worker_reset_while_frame_in_flight_does_not_leak) {
   const std::filesystem::path dir = MakeTempDir();
   const xcap::Bitmap tall = MakeTallImage(48, 800);

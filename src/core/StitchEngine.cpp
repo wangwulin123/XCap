@@ -137,13 +137,19 @@ bool StitchEngine::LockBands(int top, int bottom) {
   return true;
 }
 
-int StitchEngine::firstScreenTop() const {
+int StitchEngine::viewportTop() const {
   if (!bandsLocked_) {
     return 0;
   }
-  // contentTop_ ≤ 0：负数部分是向上滚动插到首帧内容之前的新行
-  const int prepended = std::max(0, -contentTop_);
-  return topBandHeight_ + prepended;
+  // 当前帧内容窗顶部在长图里的行号＝顶带 +（当前帧文档行号 − 缓冲起始行号）
+  return topBandHeight_ + (previousFrameTop_ - contentTop_);
+}
+
+int StitchEngine::viewportHeight() const {
+  if (!bandsLocked_) {
+    return totalHeight();
+  }
+  return std::max(0, frameHeight_ - topBandHeight_ - bottomBandHeight_);
 }
 
 int StitchEngine::totalHeight() const {
