@@ -79,6 +79,9 @@ class TrayMenuWindow {
   void Show(const MonitorInfo& anchorMonitor, const RectF& workAreaDip, bool autoStartChecked);
   void Hide();
   bool IsVisible() const { return visible_; }
+  // 最近一次因失焦收起的时间（GetTickCount64；0＝没发生过）：托盘图标点击要靠它区分
+  //「这次点击把菜单关掉了」和「用户先在别处点掉、过一会儿又想点开」
+  unsigned long long lastFocusLossHideMs() const { return lastFocusLossHideMs_; }
 
   const RectF& physicalRect() const { return physicalRect_; }
   HWND hwnd() const { return hwnd_; }
@@ -111,6 +114,7 @@ class TrayMenuWindow {
   RectF physicalRect_;
   float scale_ = 1.f;
   bool visible_ = false;
+  unsigned long long lastFocusLossHideMs_ = 0;
   bool autoStartChecked_ = false;
   int hoverIndex_ = -1;
   bool trackingLeave_ = false;

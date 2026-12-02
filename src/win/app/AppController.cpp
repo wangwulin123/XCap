@@ -1,4 +1,4 @@
-﻿#include "AppController.h"
+#include "AppController.h"
 
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -9,6 +9,7 @@
 #include "FileNameGenerator.h"
 #include "HotkeyRules.h"
 #include "StartupPolicy.h"
+#include "TrayToggle.h"
 #include "app/AppMessages.h"
 #include "capture/WindowHitTest.h"
 #include "infra/ConfigStoreWin.h"
@@ -207,7 +208,7 @@ LRESULT AppController::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         case NIN_SELECT:
         case NIN_KEYSELECT:
         case WM_CONTEXTMENU:
-          ShowTrayMenu();
+          ToggleTrayMenu();
           return 0;
         default:
           return 0;
@@ -1664,6 +1665,22 @@ void AppController::ShowTrayMenu() {
   const bool autoStart = autoStart_.IsEnabledFor(executablePath_);
   trayMenu_.Show(*anchor, workArea, autoStart);
   SPDLOG_INFO("弹出托盘菜单 屏={} 自启勾选={}", anchor->id, autoStart ? 1 : 0);
+}
+
+void AppController::ToggleTrayMenu() {
+  // 左键/右键/溢出区点击语义一致：菜单开着就收起；菜单刚被这次点击按掉（点击让菜单
+  // 失去前台焦点、菜单先自己收起，随后点击消息才到）也不再弹回来，否则「点两次都弹」
+  const bool visible = trayMenu_.IsVisible();
+  const bool hide = TrayClickHidesMenu(visible, ::GetTickCount64(),
+                                       trayMenu_.lastFocusLossHideMs(), kTrayToggleGuardMs);
+  if (hide) {
+    if (visible) {
+      trayMenu_.Hide();
+    }
+    SPDLOG_INFO("托盘图标再次点击：收起菜单");
+    return;
+  }
+  ShowTrayMenu();
 }
 
 void AppController::HandleTrayCommand(TrayCommand command) {

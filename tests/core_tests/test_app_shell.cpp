@@ -57,3 +57,23 @@ TEST(app_controller_quit_is_idempotent) {
   app.Quit();
   EXPECT_EQ(0, app.Run());
 }
+
+// 托盘图标点击（C-69）：走真实消息路径，第一次点击弹出菜单，再点一次必须收起
+TEST(app_controller_tray_icon_click_toggles_menu) {
+  xcap::AppController app;
+  // --test-mode：启动即进遮罩的行为关掉，测试只关心托盘消息路径
+  ASSERT_TRUE(app.Initialize(::GetModuleHandleW(nullptr), L"--test-mode"));
+  const HWND window = app.messageWindow();
+  ASSERT_TRUE(window != nullptr);
+  EXPECT_FALSE(app.trayMenuVisible());
+
+  // 左键/右键/溢出区在 NOTIFYICON_VERSION_4 下都会落到这几个回调值上，这里用 WM_CONTEXTMENU
+  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, MAKELPARAM(WM_CONTEXTMENU, 0));
+  EXPECT_TRUE(app.trayMenuVisible());
+
+  ::SendMessageW(window, xcap::kTrayIcon, xcap::kTrayIconId, MAKELPARAM(WM_CONTEXTMENU, 0));
+  EXPECT_FALSE(app.trayMenuVisible());
+
+  app.Quit();
+  EXPECT_EQ(0, app.Run());
+}
