@@ -41,7 +41,7 @@ TEST(autostart_parse_rejects_empty_and_malformed) {
 
 TEST(autostart_no_minimized_flag_is_not_a_match) {
   const std::string exe = "C:\\XCap\\XCap.exe";
-  // 用户手改去掉了 --minimized：再开机就会直接铺遮罩，界面不能显示"已开启"
+  // 用户手改去掉了 --minimized：不是本程序写入的形态，界面不能显示"已开启"
   EXPECT_FALSE(xcap::AutoStartCommandMatches("\"C:\\XCap\\XCap.exe\"", exe));
   EXPECT_FALSE(xcap::AutoStartCommandMatches("\"C:\\XCap\\XCap.exe\" --silent", exe));
   EXPECT_TRUE(xcap::AutoStartCommandMatches("\"C:\\XCap\\XCap.exe\" --minimized", exe));

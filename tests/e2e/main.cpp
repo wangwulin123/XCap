@@ -763,6 +763,8 @@ void ScenarioOverlayCopy() {
   const xcap_e2e::Bitmap clipboard = xcap_e2e::ReadClipboardDibV5();
   std::printf("    剪贴板尺寸 %dx%d\n", clipboard.width, clipboard.height);
   Check(clipboard.width == w && clipboard.height == h, "剪贴板图像尺寸与选区一致");
+  // 复制成功不打扰用户（C-79）：失败仍要提示，避免静默失败
+  Check(RectOfClass(app.pid(), L"XCap.Toast").Empty(), "复制成功不弹右下角提示");
 
   // Esc 取消：不写剪贴板，直接回待机
   Check(xcap_e2e::PipeClient::Send("activate") == "state=HoverSelect\n", "再次唤起进入遮罩态（已有高亮目标）");
@@ -1656,6 +1658,40 @@ void ScenarioLongShotBands() {
   ::DeleteFileW(configPath.c_str());
 }
 
+// 启动即待机（C-79）：双击 exe 不再自动进入截图抓取态，只常驻托盘；快捷键才唤起
+void ScenarioStartupIdle() {
+  // 固定用临时配置与一个不被占用的组合键：热键可用才能验"启动不弹遮罩"
+  const std::wstring configPath = TempPathWithSuffix(L"startup-idle-config.json");
+  const std::string configJson =
+      "{\"hotkey\":\"Ctrl+Shift+B\",\"autoStart\":false,\"format\":\"png\","
+      "\"namePrefix\":\"e2e\",\"suffix\":\"date\",\"lastSaveDir\":\"\"}";
+  Check(WriteUtf8File(configPath, configJson), "写入临时配置（热键 Ctrl+Shift+B）");
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", configPath.c_str());
+
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath, /*testMode=*/false), "应用启动成功（真实启动路径）");
+  SleepMs(1500);
+  Check(RectOfClass(app.pid(), L"XCap.Overlay").Empty(), "双击启动不自动进入截图抓取状态");
+  Check(RectOfClass(app.pid(), L"XCap.ConflictDialog").Empty(), "热键可用时不弹冲突提示");
+  Check(app.IsRunning(), "启动后常驻托盘");
+
+  // 快捷键仍然是唯一的唤起入口：按下去才铺遮罩
+  ::keybd_event(VK_CONTROL, 0, 0, 0);
+  ::keybd_event(VK_SHIFT, 0, 0, 0);
+  ::keybd_event('B', 0, 0, 0);
+  ::keybd_event('B', 0, KEYEVENTF_KEYUP, 0);
+  ::keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0);
+  ::keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+  SleepMs(800);
+  Check(!RectOfClass(app.pid(), L"XCap.Overlay").Empty(), "按快捷键后才进入截图遮罩");
+
+  app.Kill();
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", nullptr);
+  ::DeleteFileW(configPath.c_str());
+  SleepMs(300);
+  Check(!app.IsRunning(), "场景收尾：进程已结束");
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -1668,6 +1704,7 @@ const Scenario kScenarios[] = {
     {L"overlay-copy", ScenarioOverlayCopy},
     {L"overlay-invoke", ScenarioOverlayInvoke},
     {L"hotkey-conflict", ScenarioHotkeyConflict},
+    {L"startup-idle", ScenarioStartupIdle},
     {L"tray-menu", ScenarioTrayMenu},
     {L"settings", ScenarioSettings},
     {L"longshot", ScenarioLongShot},

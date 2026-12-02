@@ -79,7 +79,7 @@ TEST(autostart_service_reports_foreign_or_broken_value_as_disabled) {
   WriteRawValue(TestKeyPath(), L"\"C:\\Other\\Tool.exe\" --minimized");
   EXPECT_FALSE(service.IsEnabledFor(exe));
 
-  // 本程序但没带 --minimized：开机会直接铺遮罩，同样不算开启
+  // 本程序但没带 --minimized：不是本程序写入的形态，同样不算开启
   WriteRawValue(TestKeyPath(), L"\"C:\\XCap\\XCap.exe\"");
   EXPECT_FALSE(service.IsEnabledFor(exe));
 

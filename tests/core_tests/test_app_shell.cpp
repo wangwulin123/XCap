@@ -63,7 +63,7 @@ TEST(app_controller_quit_is_idempotent) {
 // 一次物理点击会送来多条回调 → 连发两条只算一次；隔开时间再点才收起
 TEST(app_controller_tray_icon_click_toggles_menu) {
   xcap::AppController app;
-  // --test-mode：启动即进遮罩的行为关掉，测试只关心托盘消息路径
+  // --test-mode：不自动唤起遮罩，测试只关心托盘消息路径
   ASSERT_TRUE(app.Initialize(::GetModuleHandleW(nullptr), L"--test-mode"));
   const HWND window = app.messageWindow();
   ASSERT_TRUE(window != nullptr);

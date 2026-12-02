@@ -14,7 +14,7 @@ enum class SaveFormat {
   Jpg = 1,
 };
 
-// 快捷键唤起状态：按热键（含启动即进遮罩）后直接进入哪种模式
+// 快捷键唤起状态：按热键后直接进入哪种模式
 enum class HotkeyMode {
   Capture = 0,   // 普通截图
   LongShot = 1,  // 长截图（选好区域直接开始拼接）
