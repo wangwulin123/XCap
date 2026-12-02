@@ -122,6 +122,8 @@ class AppController {
   void RefreshLongShotPreview();
   // 已拼长图（BGRA）；没有可保存内容时返回 false
   bool BuildLongShotBitmap(CapturedBitmap* out);
+  // 单帧诊断日志（位移/匹配质量/视口位置/时间间隔），定位"预览视口偶发往上跳"用
+  void LogLongShotFrame(const char* tag, const StitchFrameOutcome& outcome);
   Point LongShotCenter() const;
   std::wstring CurrentSizeText() const;
 
@@ -182,6 +184,9 @@ class AppController {
   bool saveDialogOpen_ = false;
   // 托盘图标点击去重：同一次物理点击会被外壳拆成多条回调，只处理第一条（C-71）
   unsigned long long lastTrayClickMs_ = 0;
+  // 长截图单帧诊断：上一次记日志的时间、最近一次抓帧取走的滚轮增量（方向诊断用）
+  long long lastLongShotLogMs_ = -1;
+  int lastWheelDeltaForLog_ = 0;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
   Config config_;
   std::wstring configPath_;

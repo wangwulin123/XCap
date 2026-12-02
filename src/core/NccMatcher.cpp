@@ -278,7 +278,10 @@ ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, i
                                 const std::vector<float>& profileB, int top, int rows, int step) {
     std::vector<Candidate> coarse;
     const int limit = rows - config.minOverlapRows;
-    for (int shift = -limit; shift <= limit; shift += std::max(1, step)) {
+    // 方向先验：只先扫「往前」或「往回」的那一半，重复内容的别名会落在反方向
+    const int from = config.preferredSign > 0 ? 0 : -limit;
+    const int to = config.preferredSign < 0 ? 0 : limit;
+    for (int shift = from; shift <= to; shift += std::max(1, step)) {
       const double score = scoreAt(profileA, profileB, top, rows, shift, config.coarseRowStep);
       if (score <= -2.0) {
         continue;
@@ -527,10 +530,16 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
                         result.meanAbsDiff <= config.maxMeanAbsDiff));
     outcome.offset = result.offset;
     outcome.score = result.score;
+    outcome.agreeRatio = result.agreeRatio;
     outcome.meanAbsDiff = result.meanAbsDiff;
   };
   apply(search);
   if (outcome.matched) {
+    return outcome;
+  }
+  // 带方向先验时不再退到反方向：反方向的"高分"多半是重复内容的周期别名，
+  // 接受它会让预览视口往回跳。这里返回未匹配，由调用方跳过这一帧等下一帧（C-77）
+  if (config.preferredSign != 0) {
     return outcome;
   }
 

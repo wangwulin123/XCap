@@ -29,6 +29,8 @@ struct StitchStats {
   int noChangeCount = 0;
   int noChangeLimit = 0;
   int lastOffset = 0;  // 最近一帧求出的有符号位移（>0 向下滚动 / <0 向上滚动）
+  double lastScore = 0.0;       // 最近一帧的 NCC（诊断匹配质量）
+  double lastAgreeRatio = 0.0;  // 最近一帧的逐点一致率
   // 当前视口在长图中的起始行与高度（不含固定上下边带）：预览用它画跟随滚动的视口矩形
   int viewportTop = 0;
   int viewportHeight = 0;
@@ -80,6 +82,8 @@ class StitchWorker {
   // 入队即返回；线程未运行时返回 false。
   // countNoChange=false：补抓帧（滚轮已停，只是再确认一次），无变化时不计入「到末尾」计数
   bool EnqueueFrame(Bitmap frame, bool countNoChange = true);
+  // 方向先验：+1＝只先找向前位移（滚轮向下）、-1＝只先找向后位移（滚轮向上）
+  void SetPreferredDirection(int sign);
   // 在 worker 线程回调；UI 线程要自己切回去再碰窗口
   void SetResultCallback(ResultCallback callback);
 

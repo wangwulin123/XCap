@@ -1146,6 +1146,9 @@ void AppController::OnLongShotWheel(int delta, Point, bool inside) {
     return;
   }
   NoteWheel(scrollGate_, delta, NowMs());
+  // 方向先验：滚轮向下（delta<0）时内容应整体上移（offset>0），反之亦然。
+  // 重复内容会把位移匹配到反方向、让预览视口往回跳，靠这个先验挡掉（C-77）
+  stitchWorker_.SetPreferredDirection(delta < 0 ? 1 : -1);
 }
 
 void AppController::OnLongShotTimer() {
@@ -1163,6 +1166,7 @@ void AppController::OnLongShotTimer() {
     return;
   }
   const int capturedDelta = TakeCapture(scrollGate_, now);
+  lastWheelDeltaForLog_ = capturedDelta;
   // 只有「这次抓帧确实对应一次新滚轮」的无变化才算到末尾；滚轮停手后的补抓不算，
   // 否则每次停手都会误报「已到内容末尾」
   CaptureLongFrame(capturedDelta != 0);
@@ -1272,11 +1276,10 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
         tooLongWarned_ = true;
         ShowBanner(L"图片较大，继续拼接可能变慢", BannerKind::Warn, tok::kBannerAutoHideMs);
       }
-      SPDLOG_INFO("长截图：追加一帧 位移={}px 累计={}px 帧数={} 固定边带={}/{}", outcome.stats.lastOffset,
-                  outcome.stats.totalHeight, outcome.stats.frameCount, outcome.stats.topBand,
-                  outcome.stats.bottomBand);
+      LogLongShotFrame("追加", outcome);
       break;
     case StitchStatus::NoChange:
+      LogLongShotFrame("无变化", outcome);
       if (outcome.stats.noChangeCount >= outcome.stats.noChangeLimit) {
         ShowBanner(kEndedText, BannerKind::Warn);
       }
@@ -1314,6 +1317,34 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
   if (!decisionHiddenForScroll_) {
     decisionBar_.SetLongShotFrames(frames);
     decisionBar_.Show(*anchor, selection, CurrentSizeText());
+  }
+}
+
+// 单帧诊断日志：位移/匹配质量/视口位置/时间间隔都记下来，
+// 用户反馈"预览视口偶发往上跳"时靠它定位是匹配错位、抓帧顺序错、还是视口记账错（C-77）
+void AppController::LogLongShotFrame(const char* tag, const StitchFrameOutcome& outcome) {
+  const long long now = NowMs();
+  const long long sinceWheel = scrollGate_.lastWheelMs < 0 ? -1 : now - scrollGate_.lastWheelMs;
+  const long long sinceCapture = lastLongShotLogMs_ < 0 ? -1 : now - lastLongShotLogMs_;
+  lastLongShotLogMs_ = now;
+  const double viewportRatio =
+      outcome.stats.totalHeight > 0
+          ? static_cast<double>(outcome.stats.viewportTop) / static_cast<double>(outcome.stats.totalHeight)
+          : 0.0;
+  SPDLOG_INFO(
+      "长截图帧[{}] 位移={}px 分数={:.3f} 一致={:.3f} 累计={}px 视口={}px({:.3f}) 高={}px "
+      "边带={}/{} 帧数={} 掉帧={} 滚轮增量={} 距滚轮={}ms 距上帧={}ms",
+      tag, outcome.stats.lastOffset, outcome.stats.lastScore, outcome.stats.lastAgreeRatio,
+      outcome.stats.totalHeight, outcome.stats.viewportTop, viewportRatio,
+      outcome.stats.viewportHeight, outcome.stats.topBand, outcome.stats.bottomBand,
+      outcome.stats.frameCount, stitchWorker_.droppedFrames(), lastWheelDeltaForLog_, sinceWheel,
+      sinceCapture);
+  // 方向异常：滚轮明明在下滚（delta<0）却算出负位移，或反之——这正是"视口往上跳"的形态
+  if (lastWheelDeltaForLog_ != 0 &&
+      ((lastWheelDeltaForLog_ < 0 && outcome.stats.lastOffset < 0) ||
+       (lastWheelDeltaForLog_ > 0 && outcome.stats.lastOffset > 0))) {
+    SPDLOG_WARN("长截图：位移方向与滚轮方向相反（滚轮={} 位移={}px），请检查是否匹配到重复内容",
+                lastWheelDeltaForLog_, outcome.stats.lastOffset);
   }
 }
 
