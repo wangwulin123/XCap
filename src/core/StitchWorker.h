@@ -117,6 +117,10 @@ class StitchWorker {
   int dropped_ = 0;
   // 上一帧时内容缓冲的文档原点：变小说明发生了「向上滚动」，缩略图必须整张重画
   int lastContentOrigin_ = 0;
+  // 缩略图可信范围：源像素行 [0, previewValidRows_) 与当前长图一致；
+  // 生成时的总高也要记下来——固定底带整段下移，从「上次总高 − 底带高」之后的行都过期了
+  int previewValidRows_ = 0;
+  int previewGeneratedTotal_ = 0;
   StitchPreview preview_;
   StitchStats publishedStats_;
   ResultCallback callback_;
