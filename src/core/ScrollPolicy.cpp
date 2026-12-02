@@ -11,8 +11,8 @@ bool ShouldCapture(const ScrollGate& gate, long long nowMs, const ScrollPolicy& 
   if (gate.pendingDelta == 0) {
     return false;
   }
-  // 去抖：滚动停止后等 debounceMs，避免抓到大半重绘的帧
-  if (gate.lastWheelMs >= 0 && nowMs - gate.lastWheelMs < policy.debounceMs) {
+  // 每次滚轮后等 settleMs，让目标窗口把新内容重绘出来（不是等用户停手）
+  if (gate.lastWheelMs >= 0 && nowMs - gate.lastWheelMs < policy.settleMs) {
     return false;
   }
   // 节流：两帧之间至少间隔 minFrameIntervalMs（默认 100ms → 10 帧/秒）
