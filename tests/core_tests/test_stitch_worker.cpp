@@ -232,6 +232,50 @@ TEST(stitch_worker_exports_composed_long_image_with_bands) {
   std::filesystem::remove_all(dir, ec);
 }
 
+// 向上滚动会把内容整体下移：缩略图必须整张重画，不能把新行接在旧的尾部（会看到错位的预览）
+TEST(stitch_worker_preview_follows_upward_scroll) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(64, 1200);
+
+  xcap::StitchWorker worker;
+  ASSERT_TRUE(worker.Start(dir, xcap::StitchConfig{}, CropRows(tall, 200, 300)));
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 240, 300)));  // 向下 40
+  worker.WaitIdle();
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 140, 300)));  // 向上 100：头部插 tall 140..200
+  worker.WaitIdle();
+  EXPECT_EQ(400, worker.stats().totalHeight);  // tall 140..540
+
+  xcap::StitchPreview preview;
+  ASSERT_TRUE(worker.FetchPreview(&preview));
+  ASSERT_TRUE(preview.width > 0 && preview.height > 0);
+  // 预览第 0 行必须来自 tall 第 140 行（重画），而不是重画前残留的 tall 第 200 行
+  const double step = 64.0 / static_cast<double>(preview.width);
+  const int x1 = std::max(1, static_cast<int>(std::floor(step)));
+  const int y1 = std::max(1, static_cast<int>(std::floor(step)));
+  const auto blockAverage = [&](int topRow) {
+    uint32_t sumB = 0;
+    uint32_t sumG = 0;
+    uint32_t sumR = 0;
+    uint32_t count = 0;
+    for (int y = 0; y < y1; ++y) {
+      for (int x = 0; x < x1; ++x) {
+        const uint32_t px = tall.pixels[static_cast<size_t>(topRow + y) * 64 + x];
+        sumB += px & 0xFFu;
+        sumG += (px >> 8) & 0xFFu;
+        sumR += (px >> 16) & 0xFFu;
+        ++count;
+      }
+    }
+    return (0xFFu << 24) | ((sumR / count) << 16) | ((sumG / count) << 8) | (sumB / count);
+  };
+  EXPECT_EQ(blockAverage(140), preview.pixels[0]);
+  EXPECT_NE(blockAverage(200), preview.pixels[0]);
+
+  worker.Reset();
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 TEST(stitch_worker_reset_while_frame_in_flight_does_not_leak) {
   const std::filesystem::path dir = MakeTempDir();
   const xcap::Bitmap tall = MakeTallImage(48, 800);

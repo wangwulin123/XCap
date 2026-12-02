@@ -46,6 +46,9 @@ class StitchEngine {
   int frameCount() const { return frameCount_; }
   int noChangeCount() const { return noChangeCount_; }
   int lastOffset() const { return lastOffset_; }  // 最近一帧求出的有符号位移（诊断/测试通道用）
+  // 缓冲第 0 行对应文档的哪一行（相对首帧内容窗顶部）：向上滚动插入行时它会变小，
+  // 缩略图据此判断「整张预览是否要重画」（内容整体下移，不能再按增量往下接）
+  int contentOrigin() const { return contentTop_; }
   bool broken() const { return broken_; }
   bool bandsLocked() const { return bandsLocked_; }
 

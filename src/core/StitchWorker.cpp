@@ -20,6 +20,7 @@ bool StitchWorker::Start(std::filesystem::path tempDir, StitchConfig config,
     tempDir_ = std::move(tempDir);
     config_ = config;
     dropped_ = 0;
+    lastContentOrigin_ = 0;
     {
       std::lock_guard<std::mutex> publishLock(publishMutex_);
       preview_ = StitchPreview{};
@@ -213,7 +214,11 @@ StitchFrameOutcome StitchWorker::ProcessFrame(const Bitmap& frame) {
     std::lock_guard<std::mutex> publishLock(publishMutex_);
     publishedStats_ = outcome.stats;
   }
-  UpdatePreviewLocked();
+  // 向上滚动会把新行插到内容头部，已有行整体下移：缩略图不能再按"尾部追加"增量生成
+  const int origin = engine_->contentOrigin();
+  const bool contentMovedDown = origin != lastContentOrigin_;
+  lastContentOrigin_ = origin;
+  UpdatePreviewLocked(contentMovedDown);
   return outcome;
 }
 
@@ -232,12 +237,16 @@ bool StitchWorker::FetchPreview(StitchPreview* out) const {
   return true;
 }
 
-void StitchWorker::UpdatePreviewLocked() {
+void StitchWorker::UpdatePreviewLocked(bool restart) {
   // 调用方已持有 mutex_（要读 engine_），这里再拿发布锁把新行写进 UI 可见的快照。
   // 锁顺序全局固定为 mutex_ → publishMutex_，UI 侧只拿 publishMutex_，不会反向嵌套
   std::lock_guard<std::mutex> publishLock(publishMutex_);
   if (engine_ == nullptr) {
     return;
+  }
+  if (restart) {
+    // 内容原点变了（向上滚动）：整张预览重画，旧的像素行已经没有意义
+    preview_ = StitchPreview{};
   }
   const int srcW = engine_->width();
   const int totalH = engine_->totalHeight();
