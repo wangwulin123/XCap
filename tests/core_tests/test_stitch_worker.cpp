@@ -73,6 +73,35 @@ xcap::Bitmap CropRows(const xcap::Bitmap& source, int y0, int height) {
   return out;
 }
 
+// 拼一帧：顶部固定带 + 滚动内容窗 + 底部固定带（上下带两帧逐像素相同）
+xcap::Bitmap MakeFramed(const xcap::Bitmap& tall, int contentY0, int frameHeight, int topRows,
+                        int bottomRows) {
+  const int width = tall.width;
+  const int contentRows = frameHeight - topRows - bottomRows;
+  xcap::Bitmap out;
+  out.width = width;
+  out.height = frameHeight;
+  out.pixels.assign(static_cast<size_t>(width) * frameHeight, 0u);
+  const auto fillRow = [&](int y, uint32_t value) {
+    for (int x = 0; x < width; ++x) {
+      out.pixels[static_cast<size_t>(y) * width + x] = value;
+    }
+  };
+  for (int y = 0; y < topRows; ++y) {
+    fillRow(y, 0xFF101010u);
+  }
+  for (int y = 0; y < contentRows; ++y) {
+    for (int x = 0; x < width; ++x) {
+      out.pixels[static_cast<size_t>(topRows + y) * width + x] =
+          tall.pixels[static_cast<size_t>(contentY0 + y) * width + x];
+    }
+  }
+  for (int y = 0; y < bottomRows; ++y) {
+    fillRow(frameHeight - bottomRows + y, 0xFF606060u);
+  }
+  return out;
+}
+
 }  // namespace
 
 TEST(stitch_worker_appends_queued_frame_and_materializes) {
@@ -138,6 +167,109 @@ TEST(stitch_worker_pause_rejects_frames_and_resume_continues) {
   worker.WaitIdle();
   EXPECT_EQ(310, worker.stats().totalHeight);
   EXPECT_EQ(2, worker.stats().frameCount);
+
+  worker.Reset();
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
+// 固定上下边带（C-70）：导出/流式读取/缩略图都必须是「顶带 + 拼接内容 + 底带」的最终长图
+TEST(stitch_worker_exports_composed_long_image_with_bands) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(64, 1200);
+  constexpr int kTop = 40;
+  constexpr int kBottom = 60;
+  constexpr int kFrameHeight = 300;
+  constexpr int kContentRows = kFrameHeight - kTop - kBottom;
+
+  xcap::StitchWorker worker;
+  ASSERT_TRUE(
+      worker.Start(dir, xcap::StitchConfig{}, MakeFramed(tall, 0, kFrameHeight, kTop, kBottom)));
+  EXPECT_EQ(kFrameHeight, worker.stats().totalHeight);
+
+  ASSERT_TRUE(worker.EnqueueFrame(MakeFramed(tall, 40, kFrameHeight, kTop, kBottom)));
+  worker.WaitIdle();
+  EXPECT_EQ(kFrameHeight + 40, worker.stats().totalHeight);  // 40 顶带 + 240 内容 + 60 底带
+  EXPECT_EQ(64, worker.stats().width);
+  EXPECT_EQ(kContentRows + 40, worker.stats().contentHeight);
+  EXPECT_EQ(kTop, worker.stats().topBand);
+  EXPECT_EQ(kBottom, worker.stats().bottomBand);
+  EXPECT_EQ(40, worker.stats().lastOffset);
+
+  std::vector<uint32_t> pixels;
+  int width = 0;
+  int height = 0;
+  ASSERT_TRUE(worker.Materialize(&pixels, &width, &height));
+  EXPECT_EQ(64, width);
+  EXPECT_EQ(kFrameHeight + 40, height);
+  ASSERT_EQ(static_cast<size_t>(64 * (kFrameHeight + 40)), pixels.size());
+  EXPECT_EQ(0xFF101010u, pixels[0]);
+  for (int y = 0; y < kContentRows + 40; ++y) {
+    EXPECT_EQ(tall.pixels[static_cast<size_t>(y) * 64],
+              pixels[static_cast<size_t>(kTop + y) * 64]);
+  }
+  for (int y = 0; y < kBottom; ++y) {
+    EXPECT_EQ(0xFF606060u,
+              pixels[static_cast<size_t>(kTop + kContentRows + 40 + y) * 64]);
+  }
+
+  // 保存长图走的流式读取：跨「内容 → 底带」接缝也要按最终行序给
+  std::vector<uint32_t> rows;
+  ASSERT_TRUE(worker.ReadRows(kTop + kContentRows + 40 - 5, 10, &rows));
+  ASSERT_EQ(static_cast<size_t>(64 * 10), rows.size());
+  EXPECT_EQ(tall.pixels[static_cast<size_t>(kContentRows + 40 - 5) * 64], rows[0]);
+  EXPECT_EQ(0xFF606060u, rows[static_cast<size_t>(5 * 64)]);
+
+  // 缩略图覆盖整张长图（含上下带），行数按总高折算
+  xcap::StitchPreview preview;
+  ASSERT_TRUE(worker.FetchPreview(&preview));
+  EXPECT_TRUE(preview.width > 0 && preview.height > 0);
+  EXPECT_EQ(static_cast<size_t>(preview.width) * static_cast<size_t>(preview.height),
+            preview.pixels.size());
+
+  worker.Reset();
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
+// 向上滚动会把内容整体下移：缩略图必须整张重画，不能把新行接在旧的尾部（会看到错位的预览）
+TEST(stitch_worker_preview_follows_upward_scroll) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(64, 1200);
+
+  xcap::StitchWorker worker;
+  ASSERT_TRUE(worker.Start(dir, xcap::StitchConfig{}, CropRows(tall, 200, 300)));
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 240, 300)));  // 向下 40
+  worker.WaitIdle();
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 140, 300)));  // 向上 100：头部插 tall 140..200
+  worker.WaitIdle();
+  EXPECT_EQ(400, worker.stats().totalHeight);  // tall 140..540
+
+  xcap::StitchPreview preview;
+  ASSERT_TRUE(worker.FetchPreview(&preview));
+  ASSERT_TRUE(preview.width > 0 && preview.height > 0);
+  // 预览第 0 行必须来自 tall 第 140 行（重画），而不是重画前残留的 tall 第 200 行
+  const double step = 64.0 / static_cast<double>(preview.width);
+  const int x1 = std::max(1, static_cast<int>(std::floor(step)));
+  const int y1 = std::max(1, static_cast<int>(std::floor(step)));
+  const auto blockAverage = [&](int topRow) {
+    uint32_t sumB = 0;
+    uint32_t sumG = 0;
+    uint32_t sumR = 0;
+    uint32_t count = 0;
+    for (int y = 0; y < y1; ++y) {
+      for (int x = 0; x < x1; ++x) {
+        const uint32_t px = tall.pixels[static_cast<size_t>(topRow + y) * 64 + x];
+        sumB += px & 0xFFu;
+        sumG += (px >> 8) & 0xFFu;
+        sumR += (px >> 16) & 0xFFu;
+        ++count;
+      }
+    }
+    return (0xFFu << 24) | ((sumR / count) << 16) | ((sumG / count) << 8) | (sumB / count);
+  };
+  EXPECT_EQ(blockAverage(140), preview.pixels[0]);
+  EXPECT_NE(blockAverage(200), preview.pixels[0]);
 
   worker.Reset();
   std::error_code ec;

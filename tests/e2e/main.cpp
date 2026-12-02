@@ -1535,6 +1535,127 @@ void ScenarioSettings() {
   ::RemoveDirectoryW(shotsDir.c_str());
 }
 
+// 长截图固定边带与双向拼接（C-70）：选区底部有不可滚动页脚时中间滚动区仍按步长拼接；
+// 向上滚动与上下交替都要补进新内容，往回滚到已拼过的区域不能重复追加
+void ScenarioLongShotBands() {
+  const std::wstring configPath = TempPathWithSuffix(L"longshot-bands-config.json");
+  Check(WriteUtf8File(configPath,
+                      "{\"hotkey\":\"Ctrl+Shift+B\",\"autoStart\":false,\"format\":\"png\","
+                      "\"namePrefix\":\"e2e\",\"suffix\":\"seq\"}"),
+        "写入临时配置");
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", configPath.c_str());
+
+  // 目标窗口：可滚动内容 + 底部 80px 固定页脚（不随滚动移动）
+  xcap::TargetWindow target;
+  xcap::TargetWindow::Options options;
+  options.width = 560;
+  options.height = 420;
+  options.contentHeight = 6000;
+  options.footerHeight = 80;
+  Check(target.Create(::GetModuleHandleW(nullptr), options, L"XCap LongShot Bands Target"),
+        "长截图目标窗口创建成功（含固定页脚）");
+  ::SetWindowPos(target.hwnd(), HWND_TOPMOST, 300, 200, 560, 420, SWP_SHOWWINDOW);
+  PumpFor(350);
+
+  RECT clientRect{};
+  ::GetClientRect(target.hwnd(), &clientRect);
+  POINT origin{0, 0};
+  ::ClientToScreen(target.hwnd(), &origin);
+  const xcap::Rect area{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                        static_cast<int>(clientRect.right - clientRect.left),
+                        static_cast<int>(clientRect.bottom - clientRect.top)};
+  Check(!area.Empty(), "取到目标窗口客户区");
+  const int footer = options.footerHeight;
+  const int step = target.scrollStep();
+  std::printf("    采集区 %dx%d，页脚 %dpx，滚动步长 %dpx\n", area.w, area.h, footer, step);
+
+  xcap_e2e::AppProcess app;
+  Check(app.Launch(g_exePath), "应用启动成功");
+  Check(xcap_e2e::PipeClient::WaitUntilReady(5000), "控制通道就绪");
+
+  // 先滚到内容中间：只有一开始上方还有内容，才能验证「向上滚动补新内容」
+  target.SetScrollOffset(1200);
+  PumpFor(250);
+
+  Check(xcap_e2e::PipeClient::Send("activate").find("state=") != std::string::npos, "唤起进入抓取态");
+  xcap_e2e::PipeClient::Send("drag=" + std::to_string(area.x) + "," + std::to_string(area.y) + "," +
+                             std::to_string(area.w) + "," + std::to_string(area.h));
+  std::string reply = xcap_e2e::PipeClient::Send("longshot");
+  std::printf("    longshot: %s", reply.c_str());
+  Check(reply.find("active=1") != std::string::npos, "进入长截图");
+  int height = ParseIntValue(reply, "height");
+  Check(height == area.h, "首帧高度＝采集区高");
+
+  // 诊断：不滚动再抓一帧。快照首帧与实时抓帧必须像素一致（位移 0），
+  // 否则后续每一次位移都会带上这个常数偏差
+  {
+    const std::string probe = xcap_e2e::PipeClient::Send("longshot-capture");
+    std::printf("    同屏不滚动抓帧: %s", probe.c_str());
+    Check(ParseIntValue(probe, "offset", -999) == 0, "快照首帧与实时抓帧一致（位移 0）");
+  }
+
+  int offset = target.scrollOffset();
+  // 滚轮 delta 为负＝向下滚（内容上移、偏移变大），为正＝向上滚。
+  // 抓帧位移允许 ±step 抖动：200% DPI 下真实抓屏与目标重绘之间有 1~2 个物理像素的取整差，
+  // 这里只断言「有没有长出新内容」与「长了多少量级」，位移精度由 core 用例逐像素保证。
+  const auto wheelAndCapture = [&](int wheelDelta, int minGrowth, int maxGrowth,
+                                   const char* label) {
+    xcap_e2e::PipeClient::Send("longshot-scroll=" + std::to_string(wheelDelta));
+    PumpFor(250);
+    const int expectedOffset = offset - (wheelDelta / 120) * step;
+    Check(target.scrollOffset() == expectedOffset, label);
+    offset = expectedOffset;
+    const std::string captured = xcap_e2e::PipeClient::Send("longshot-capture");
+    std::printf("    %s: %s", label, captured.c_str());
+    const int newHeight = ParseIntValue(captured, "height", -1);
+    const int growth = newHeight - height;
+    std::printf("    高度 %d → %d（增量 %d）\n", height, newHeight, growth);
+    Check(growth >= minGrowth && growth <= maxGrowth, label);
+    height = newHeight;
+  };
+
+  // 向上 2 格：越过已拼范围，新内容插到长图顶部（不支持的实现增量恒为 0）
+  wheelAndCapture(120, step / 2, step * 2, "滚轮向上被转发且补进新内容（第 1 次）");
+  wheelAndCapture(120, step / 2, step * 2, "滚轮向上被转发且补进新内容（第 2 次）");
+
+  // 向下 2 格：回到已经拼过的区域，不能重复追加
+  wheelAndCapture(-120, 0, 0, "滚回已拼区域不重复追加（第 1 次）");
+  wheelAndCapture(-120, 0, 0, "滚回已拼区域不重复追加（第 2 次）");
+  // 再向下 1 格：越过已拼下边，正常补新内容
+  wheelAndCapture(-120, step / 2, step * 2, "向下越过已拼区域继续补新内容");
+
+  const std::string state = xcap_e2e::PipeClient::Send("longshot-state");
+  std::printf("    %s", state.c_str());
+  Check(state.find("bands=0," + std::to_string(footer)) != std::string::npos,
+        "识别出底部固定页脚（不参与拼接）");
+  Check(ParseIntValue(state, "content", -1) == height - footer,
+        "滚动内容高＝长图高 − 固定页脚");
+
+  // 复制长图：尺寸含固定页脚，页脚只出现在最下方一次
+  xcap_e2e::PipeClient::Send("key=enter");
+  SleepMs(700);
+  const xcap_e2e::Bitmap clipboard = xcap_e2e::ReadClipboardDibV5();
+  std::printf("    剪贴板 %dx%d（期望 %dx%d）\n", clipboard.width, clipboard.height, area.w, height);
+  Check(clipboard.width == area.w && clipboard.height == height, "长图尺寸＝采集区宽 × 累计高（含页脚）");
+  const COLORREF footerColor = xcap::TargetWindow::FooterColor();
+  const uint32_t footerRgb = (static_cast<uint32_t>(GetRValue(footerColor)) << 16) |
+                             (static_cast<uint32_t>(GetGValue(footerColor)) << 8) |
+                             static_cast<uint32_t>(GetBValue(footerColor));
+  const auto isFooterRow = [&](int y) {
+    return (clipboard.At(std::max(0, clipboard.width - 8), y) & 0x00FFFFFFu) == footerRgb;
+  };
+  Check(clipboard.height > footer && isFooterRow(clipboard.height - 20),
+        "长图最下方是固定页脚");
+  Check(!isFooterRow(clipboard.height - footer - 20), "页脚上方仍是滚动的正文");
+
+  xcap_e2e::PipeClient::Send("quit");
+  const int exitCode = app.WaitForExit(4000);
+  Check(exitCode == 0, "收尾：进程正常退出");
+
+  ::SetEnvironmentVariableW(L"XCAP_CONFIG_PATH", nullptr);
+  ::DeleteFileW(configPath.c_str());
+}
+
 const Scenario kScenarios[] = {
     {L"target-window", ScenarioTargetWindow},
     {L"app-smoke", ScenarioAppSmoke},
@@ -1550,6 +1671,7 @@ const Scenario kScenarios[] = {
     {L"tray-menu", ScenarioTrayMenu},
     {L"settings", ScenarioSettings},
     {L"longshot", ScenarioLongShot},
+    {L"longshot-bands", ScenarioLongShotBands},
     {L"capture-fail", ScenarioCaptureFail},
     {L"perf", ScenarioPerf},
 };

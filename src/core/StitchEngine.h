@@ -1,5 +1,8 @@
-// 长截图拼接引擎（实施计划 T2.3d）：首帧全量 + 后续帧只追加新增行；
+// 长截图拼接引擎（实施计划 T2.3d / T2.9c）：首帧全量 + 后续帧只补新增行；
 // 整帧重合计一次无变化，3 次提示到末尾；匹配失败中断但保留已拼部分。
+// 选区里不可滚动的上下固定区域单独存一份（topBand/bottomBand），长图输出＝
+// 首帧顶带 + 拼接出来的滚动内容 + 首帧底带，上下区域始终原样；
+// 位移有符号：向下滚动追加到底部，向上滚动插入到顶部（C-70）。
 // 纯 C++，禁止包含任何 Windows 头。
 #pragma once
 
@@ -19,7 +22,7 @@ struct StitchConfig {
 };
 
 enum class StitchStatus {
-  Appended = 0,  // 追加了新内容
+  Appended = 0,  // 追加/插入新内容
   NoChange,      // 整帧重合（可能到末尾）
   Broken,        // 匹配失败：中断，已拼部分保留
 };
@@ -34,11 +37,27 @@ class StitchEngine {
   // 追加下一帧：返回追加/无变化/中断
   StitchStatus AddFrame(const Bitmap& nextFrame);
 
-  int totalHeight() const { return buffer_ ? buffer_->totalHeight() : 0; }
+  // 最终长图高度＝顶带 + 已拼内容 + 底带（没识别出边带时等于已拼内容高）
+  int totalHeight() const;
+  int width() const { return width_; }
+  int topBandHeight() const { return topBandHeight_; }
+  int bottomBandHeight() const { return bottomBandHeight_; }
+  int contentHeight() const { return buffer_ != nullptr ? buffer_->totalHeight() : 0; }
   int frameCount() const { return frameCount_; }
   int noChangeCount() const { return noChangeCount_; }
+  int lastOffset() const { return lastOffset_; }  // 最近一帧求出的有符号位移（诊断/测试通道用）
+  // 缓冲第 0 行对应文档的哪一行（相对首帧内容窗顶部）：向上滚动插入行时它会变小，
+  // 缩略图据此判断「整张预览是否要重画」（内容整体下移，不能再按增量往下接）
+  int contentOrigin() const { return contentTop_; }
   bool broken() const { return broken_; }
+  bool bandsLocked() const { return bandsLocked_; }
 
+  // 按最终长图的行序读回（顶带 → 内容 → 底带）：缩略图与流式保存走它
+  bool ReadRows(int y0, int rows, std::vector<uint32_t>* out) const;
+  // 最终长图整图（测试与内存内小图用）
+  std::vector<uint32_t> Materialize() const;
+
+  // 滚动内容缓冲（不含上下固定带）；旧调用方与测试读它
   FrameBuffer* buffer() { return buffer_.get(); }
   const Bitmap& previous() const { return previous_; }
   const StitchConfig& config() const { return config_; }
@@ -46,13 +65,31 @@ class StitchEngine {
   void Reset();
 
  private:
+  // 把裁剪出来的一段行拷成位图
+  static Bitmap CropRows(const Bitmap& source, int y0, int rows);
+  // 首次测出固定边带：把首帧拆成「顶带 / 内容 / 底带」，内容进缓冲
+  bool LockBands(int top, int bottom);
+
   std::filesystem::path tempDir_;
   StitchConfig config_;
   std::unique_ptr<FrameBuffer> buffer_;
   Bitmap previous_;
+  // 边带锁定前的首帧（锁定后释放）：未滚动时输出就是它
+  Bitmap firstFrame_;
+  Bitmap topBand_;
+  Bitmap bottomBand_;
+  int width_ = 0;
+  int frameHeight_ = 0;
+  int topBandHeight_ = 0;
+  int bottomBandHeight_ = 0;
+  // 文档行号：缓冲第 0 行、上一帧内容窗第 0 行分别是文档的哪一行（相对首帧内容窗顶部）
+  int contentTop_ = 0;
+  int previousFrameTop_ = 0;
   int frameCount_ = 0;
   int noChangeCount_ = 0;
+  int lastOffset_ = 0;
   bool broken_ = false;
+  bool bandsLocked_ = false;
 };
 
 }  // namespace xcap

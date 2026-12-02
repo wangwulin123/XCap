@@ -29,39 +29,88 @@ bool FrameBuffer::AppendFrame(const uint32_t* pixels, int height) {
   if (tempDir_.empty() && totalHeight_ + height > kMaxMemoryRows) {
     return false;
   }
-  const size_t offset = memory_.size();
-  memory_.resize(offset + static_cast<size_t>(width_) * height);
-  std::copy(pixels, pixels + static_cast<size_t>(width_) * height, memory_.begin() + offset);
-  totalHeight_ += height;
-  // 超过内存上限后，把内存里的整块 2048 行滚到磁盘，RAM 里只留尾巴
-  while (totalHeight_ > kMaxMemoryRows && static_cast<int>(memory_.size() / width_) > kChunkRows) {
-    if (!SpillOnce()) {
-      break;
+  int consumed = 0;
+  while (consumed < height) {
+    // 尾块不能继续接：不存在、已落盘（内存里没有像素）、或已满
+    if (chunks_.empty() || !chunks_.back().file.empty() || chunks_.back().rows >= kChunkRows) {
+      chunks_.push_back(Chunk{});
     }
+    Chunk& tail = chunks_.back();
+    const int take = std::min(height - consumed, kChunkRows - tail.rows);
+    const size_t offset = tail.pixels.size();
+    tail.pixels.resize(offset + static_cast<size_t>(width_) * static_cast<size_t>(take));
+    std::copy(pixels + static_cast<size_t>(consumed) * static_cast<size_t>(width_),
+              pixels + static_cast<size_t>(consumed + take) * static_cast<size_t>(width_),
+              tail.pixels.begin() + static_cast<std::ptrdiff_t>(offset));
+    tail.rows += take;
+    consumed += take;
+    memoryRows_ += take;
+    totalHeight_ += take;
   }
+  TrimMemory();
   return true;
 }
 
-bool FrameBuffer::SpillOnce() {
-  const size_t rows = static_cast<size_t>(kChunkRows);
-  if (tempDir_.empty() || memory_.size() < rows * static_cast<size_t>(width_)) {
+bool FrameBuffer::PrependFrame(const uint32_t* pixels, int height) {
+  if (width_ <= 0 || pixels == nullptr || height <= 0) {
     return false;
   }
-  const std::filesystem::path path = ChunkPath(chunkCount_);
-  std::ofstream file(path, std::ios::binary | std::ios::trunc);
-  if (!file) {
+  if (tempDir_.empty() && totalHeight_ + height > kMaxMemoryRows) {
     return false;
   }
-  file.write(reinterpret_cast<const char*>(memory_.data()),
-             static_cast<std::streamsize>(rows * static_cast<size_t>(width_) * sizeof(uint32_t)));
-  if (!file) {
-    return false;
+  // remaining ＝ 待插入块中还没就位的前缀行数：块内靠后的行落在更靠前的块里
+  int remaining = height;
+  while (remaining > 0) {
+    if (chunks_.empty() || !chunks_.front().file.empty() || chunks_.front().rows >= kChunkRows) {
+      chunks_.push_front(Chunk{});
+    }
+    Chunk& head = chunks_.front();
+    const int take = std::min(remaining, kChunkRows - head.rows);
+    // 头块接在已有行之前：取待插入块的最后 take 行，保证「先插的在前」
+    const int from = remaining - take;
+    head.pixels.insert(head.pixels.begin(),
+                       pixels + static_cast<size_t>(from) * static_cast<size_t>(width_),
+                       pixels + static_cast<size_t>(from + take) * static_cast<size_t>(width_));
+    head.rows += take;
+    remaining -= take;
+    memoryRows_ += take;
+    totalHeight_ += take;
   }
-  file.close();
-  memory_.erase(memory_.begin(),
-                memory_.begin() + static_cast<std::ptrdiff_t>(rows * static_cast<size_t>(width_)));
-  ++chunkCount_;
+  TrimMemory();
   return true;
+}
+
+void FrameBuffer::TrimMemory() {
+  // 与旧实现同口径：总高还没超过上限时全部留内存；超了就把最旧的内存块滚到磁盘
+  while (totalHeight_ > kMaxMemoryRows && memoryRows_ > kChunkRows && !tempDir_.empty()) {
+    Chunk* oldest = nullptr;
+    for (Chunk& chunk : chunks_) {
+      if (chunk.file.empty() && chunk.rows > 0) {
+        oldest = &chunk;
+        break;
+      }
+    }
+    if (oldest == nullptr) {
+      return;
+    }
+    const std::filesystem::path path = ChunkPath(nextChunkIndex_);
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file) {
+      return;
+    }
+    file.write(reinterpret_cast<const char*>(oldest->pixels.data()),
+               static_cast<std::streamsize>(oldest->pixels.size() * sizeof(uint32_t)));
+    if (!file) {
+      return;
+    }
+    file.close();
+    ++nextChunkIndex_;
+    memoryRows_ -= oldest->rows;
+    oldest->pixels.clear();
+    oldest->pixels.shrink_to_fit();
+    oldest->file = path;
+    ++spilledChunks_;
+  }
 }
 
 bool FrameBuffer::ReadRows(int y0, int rows, std::vector<uint32_t>* out) const {
@@ -72,38 +121,44 @@ bool FrameBuffer::ReadRows(int y0, int rows, std::vector<uint32_t>* out) const {
   if (rows == 0) {
     return true;
   }
-  const int spilledRows = chunkCount_ * kChunkRows;
   int srcRow = y0;
   int remaining = rows;
-  size_t dstOffset = 0;
-  while (remaining > 0) {
-    if (srcRow < spilledRows) {
-      const int chunk = srcRow / kChunkRows;
-      const int inChunkRow = srcRow % kChunkRows;
-      const int take = std::min(remaining, kChunkRows - inChunkRow);
-      std::ifstream file(ChunkPath(chunk), std::ios::binary);
+  int dstRow = 0;
+  int chunkStart = 0;
+  for (const Chunk& chunk : chunks_) {
+    if (remaining <= 0) {
+      break;
+    }
+    const int chunkEnd = chunkStart + chunk.rows;
+    if (srcRow >= chunkEnd) {
+      chunkStart = chunkEnd;
+      continue;
+    }
+    const int inChunk = srcRow - chunkStart;
+    const int take = std::min(remaining, chunk.rows - inChunk);
+    const size_t count = static_cast<size_t>(take) * static_cast<size_t>(width_);
+    uint32_t* dst = out->data() + static_cast<std::size_t>(dstRow) * static_cast<size_t>(width_);
+    if (chunk.file.empty()) {
+      const auto begin = chunk.pixels.begin() + static_cast<std::ptrdiff_t>(inChunk) * width_;
+      std::copy(begin, begin + static_cast<std::ptrdiff_t>(count), dst);
+    } else {
+      std::ifstream file(chunk.file, std::ios::binary);
       if (!file) {
         return false;
       }
-      file.seekg(static_cast<std::streamoff>(inChunkRow) * width_ * sizeof(uint32_t));
-      const size_t count = static_cast<size_t>(take) * static_cast<size_t>(width_);
-      file.read(reinterpret_cast<char*>(out->data() + dstOffset),
+      file.seekg(static_cast<std::streamoff>(inChunk) * width_ * sizeof(uint32_t));
+      file.read(reinterpret_cast<char*>(dst),
                 static_cast<std::streamsize>(count * sizeof(uint32_t)));
       if (!file) {
         return false;
       }
-      dstOffset += count;
-      srcRow += take;
-      remaining -= take;
-    } else {
-      const int inMemRow = srcRow - spilledRows;
-      const size_t count = static_cast<size_t>(remaining) * static_cast<size_t>(width_);
-      const auto begin = memory_.begin() + static_cast<std::ptrdiff_t>(inMemRow) * width_;
-      std::copy(begin, begin + static_cast<std::ptrdiff_t>(count), out->data() + dstOffset);
-      remaining = 0;
     }
+    dstRow += take;
+    srcRow += take;
+    remaining -= take;
+    chunkStart = chunkEnd;
   }
-  return true;
+  return remaining == 0;
 }
 
 std::filesystem::path FrameBuffer::ChunkPath(int index) const {
@@ -113,12 +168,16 @@ std::filesystem::path FrameBuffer::ChunkPath(int index) const {
 std::vector<uint32_t> FrameBuffer::Materialize() const {
   std::vector<uint32_t> all;
   all.reserve(static_cast<size_t>(width_) * static_cast<size_t>(totalHeight_));
-  for (int index = 0; index < chunkCount_; ++index) {
-    std::ifstream file(ChunkPath(index), std::ios::binary);
+  for (const Chunk& chunk : chunks_) {
+    if (chunk.file.empty()) {
+      all.insert(all.end(), chunk.pixels.begin(), chunk.pixels.end());
+      continue;
+    }
+    std::ifstream file(chunk.file, std::ios::binary);
     if (!file) {
       return {};
     }
-    const size_t count = static_cast<size_t>(kChunkRows) * static_cast<size_t>(width_);
+    const size_t count = static_cast<size_t>(chunk.rows) * static_cast<size_t>(width_);
     const size_t offset = all.size();
     all.resize(offset + count);
     file.read(reinterpret_cast<char*>(all.data() + offset),
@@ -127,19 +186,21 @@ std::vector<uint32_t> FrameBuffer::Materialize() const {
       return {};
     }
   }
-  all.insert(all.end(), memory_.begin(), memory_.end());
   return all;
 }
 
 void FrameBuffer::Clear() {
-  memory_.clear();
-  memory_.shrink_to_fit();
-  for (int index = 0; index < chunkCount_; ++index) {
-    std::error_code ec;
-    std::filesystem::remove(ChunkPath(index), ec);
+  for (const Chunk& chunk : chunks_) {
+    if (!chunk.file.empty()) {
+      std::error_code ec;
+      std::filesystem::remove(chunk.file, ec);
+    }
   }
-  chunkCount_ = 0;
+  chunks_.clear();
   totalHeight_ = 0;
+  memoryRows_ = 0;
+  spilledChunks_ = 0;
+  nextChunkIndex_ = 0;
 }
 
 void SweepStaleFrameDirs(const std::filesystem::path& root) {

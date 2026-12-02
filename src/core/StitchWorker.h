@@ -21,10 +21,14 @@ namespace xcap {
 // 引擎状态快照：UI 线程读它，避免直接碰工作线程正在改的 StitchEngine
 struct StitchStats {
   int width = 0;
-  int totalHeight = 0;
+  int totalHeight = 0;   // 最终长图高度＝顶带 + 拼接内容 + 底带
+  int contentHeight = 0; // 其中滚动内容的高度（不含固定边带）
+  int topBand = 0;       // 识别出的固定顶带行数（不滚动的区域）
+  int bottomBand = 0;    // 识别出的固定底带行数
   int frameCount = 0;
   int noChangeCount = 0;
   int noChangeLimit = 0;
+  int lastOffset = 0;  // 最近一帧求出的有符号位移（>0 向下滚动 / <0 向上滚动）
   bool broken = false;
 };
 
@@ -91,8 +95,9 @@ class StitchWorker {
   void Run();
   StitchFrameOutcome ProcessFrame(const Bitmap& frame);
   StitchStats StatsLocked() const;
-  // 把新增的行按等比降到缩略图（每帧只处理新行长；整图比例对所有行一致）
-  void UpdatePreviewLocked();
+  // 把新增的行按等比降到缩略图（每帧只处理新行长；整图比例对所有行一致）。
+  // restart=true 时整张重画：向上滚动把头插进来会让已有内容整体下移，增量接不上去
+  void UpdatePreviewLocked(bool restart = false);
 
   mutable std::mutex mutex_;
   // 发布快照专用锁：UI 线程每帧都要读统计/预览，不能让它去等拼接线程手里那把引擎锁
@@ -108,6 +113,8 @@ class StitchWorker {
   bool running_ = false;
   bool busy_ = false;
   int dropped_ = 0;
+  // 上一帧时内容缓冲的文档原点：变小说明发生了「向上滚动」，缩略图必须整张重画
+  int lastContentOrigin_ = 0;
   StitchPreview preview_;
   StitchStats publishedStats_;
   ResultCallback callback_;

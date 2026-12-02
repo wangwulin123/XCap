@@ -676,6 +676,10 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     reply += "paused=" + std::string(ScrollState().paused ? "1" : "0") + "\n";
     reply += "frames=" + std::to_string(stats.frameCount) + "\n";
     reply += "height=" + std::to_string(stats.totalHeight) + "\n";
+    // 固定上下边带与滚动内容高度：E2E 用它断言「页脚不参与拼接、长图里只保留一份」
+    reply += "content=" + std::to_string(stats.contentHeight) + "\n";
+    reply += "bands=" + std::to_string(stats.topBand) + "," + std::to_string(stats.bottomBand) + "\n";
+    reply += "offset=" + std::to_string(stats.lastOffset) + "\n";
     reply += "banner=" + xcap::ToUtf8(banner_.text()) + "\n";
     reply += "banner_kind=" + std::string(banner_.kind() == BannerKind::Warn ? "warn" : "hint") + "\n";
     reply += "preview=" + std::string(previewBar_.IsVisible() ? "1" : "0") + "\n";
@@ -698,7 +702,8 @@ std::string AppController::HandleTestCommand(const std::string& command) {
     RestoreLongShotFloats();
     const StitchStats stats = stitchWorker_.stats();
     return "height=" + std::to_string(stats.totalHeight) +
-           " frames=" + std::to_string(stats.frameCount) + "\n";
+           " frames=" + std::to_string(stats.frameCount) +
+           " offset=" + std::to_string(stats.lastOffset) + "\n";
   }
   if (command == "longshot-exit") {
     ExitLongShot(true);
@@ -1262,8 +1267,8 @@ void AppController::OnFrameStitched(const StitchFrameOutcome& outcome) {
         tooLongWarned_ = true;
         ShowBanner(L"图片较大，继续拼接可能变慢", BannerKind::Warn, tok::kBannerAutoHideMs);
       }
-      SPDLOG_INFO("长截图：追加一帧 累计={}px 帧数={}", outcome.stats.totalHeight,
-                  outcome.stats.frameCount);
+      SPDLOG_INFO("长截图：追加一帧 位移={}px 累计={}px 帧数={}", outcome.stats.lastOffset,
+                  outcome.stats.totalHeight, outcome.stats.frameCount);
       break;
     case StitchStatus::NoChange:
       if (outcome.stats.noChangeCount >= outcome.stats.noChangeLimit) {

@@ -6,10 +6,28 @@
 namespace xcap {
 namespace {
 
+// 判定「逐点相等」的灰度容差：网页纯色块受抗锯齿/亚像素影响会有 1~2 级抖动
+constexpr double kAgreeTolerance = 8.0;
+
+// 候选位移：正数＝内容上移（向下滚动），负数＝内容下移（向上滚动）
 struct Candidate {
-  int offset = -1;
+  int offset = 0;
   double score = -2.0;
 };
+
+// 同分时的取舍：先取位移绝对值更小的（少丢真实内容），再取正向（与历史行为一致）。
+// 周期内容（等距色块/重复行）会在多个位移上同分，必须固定规则，避免结果随排序抖动。
+bool BetterCandidate(const Candidate& a, const Candidate& b) {
+  if (std::abs(a.score - b.score) < 1e-9) {
+    const int absA = std::abs(a.offset);
+    const int absB = std::abs(b.offset);
+    if (absA != absB) {
+      return absA < absB;
+    }
+    return a.offset > b.offset;
+  }
+  return a.score > b.score;
+}
 
 // 二维采样统计：score、逐样本方差，以及「逐点几乎相等」的比例。
 // 后者的用途：大面积纯色块 + 滚动条/网格线时 NCC 会被少量高对比离群点拉垮，
@@ -21,9 +39,6 @@ struct NccStats {
   double agreeRatio = 0.0;
   int count = 0;
 };
-
-// 判定「逐点相等」的灰度容差：网页纯色块受抗锯齿/亚像素影响会有 1~2 级抖动
-constexpr double kAgreeTolerance = 8.0;
 
 // 行剖面：把每行中央采样列取均值，滚动位移估计只需一维序列（O(rows) 而不是 O(rows×cols)）
 std::vector<float> RowProfile(const GrayImage& gray, int x0, int width, int columnStep) {
@@ -137,6 +152,271 @@ NccStats NccSampleStats(const GrayImage& a, int ax0, int ay0, const GrayImage& b
   return stats;
 }
 
+// 固定边带：选区里不随滚动移动的上下区域（页头/页脚/工具栏）。
+struct StaticBands {
+  int top = 0;
+  int bottom = 0;
+};
+
+// 逐行比较两帧同一位置的行：整行几乎逐像素相同＝这一行没动。
+// 只认贴着上下边缘的连续段：内容中间偶尔出现的相同行不能当边带。
+StaticBands DetectStaticBands(const GrayImage& prev, const GrayImage& next,
+                              const MatchConfig& config) {
+  StaticBands bands;
+  const int height = std::min(prev.height, next.height);
+  const int width = std::min(prev.width, next.width);
+  if (height <= 0 || width <= 0) {
+    return bands;
+  }
+  const int columnStep = std::max(1, config.coarseColumnStep);
+  const int minBand = std::max(1, config.minStaticBandPx);
+  const int cap = height * std::clamp(config.maxStaticBandPercent, 0, 45) / 100;
+  if (cap < minBand) {
+    return bands;
+  }
+  const auto sameRow = [&](int y) {
+    double sum = 0.0;
+    int count = 0;
+    for (int x = 0; x < width; x += columnStep) {
+      sum += std::abs(static_cast<int>(prev.At(x, y)) - static_cast<int>(next.At(x, y)));
+      ++count;
+    }
+    if (count == 0) {
+      return false;
+    }
+    return sum / static_cast<double>(count) <= config.staticBandTolerance;
+  };
+  while (bands.top < cap && sameRow(bands.top)) {
+    ++bands.top;
+  }
+  while (bands.bottom < cap && sameRow(height - 1 - bands.bottom)) {
+    ++bands.bottom;
+  }
+  // 中间必须留够匹配区：两侧合计不超过「帧高 − 最小重叠行数」
+  const int budget = std::max(0, height - config.minOverlapRows);
+  while (bands.top + bands.bottom > budget) {
+    if (bands.top >= bands.bottom) {
+      --bands.top;
+    } else {
+      --bands.bottom;
+    }
+  }
+  // 太短的一段（抗锯齿/滚动条抖动）不足以判定为固定区
+  if (bands.top < minBand) {
+    bands.top = 0;
+  }
+  if (bands.bottom < minBand) {
+    bands.bottom = 0;
+  }
+  return bands;
+}
+
+// 1/2 降采样（金字塔第一层）：对已灰度化的整帧取 2×2 均值
+GrayImage DownsampleGray(const GrayImage& gray) {
+  GrayImage half;
+  half.scale = 2;
+  half.width = gray.width / 2;
+  half.height = gray.height / 2;
+  if (half.width <= 0 || half.height <= 0) {
+    return half;
+  }
+  half.pixels.assign(static_cast<size_t>(half.width) * static_cast<size_t>(half.height), 0);
+  for (int y = 0; y < half.height; ++y) {
+    for (int x = 0; x < half.width; ++x) {
+      uint32_t sum = 0;
+      for (int dy = 0; dy < 2; ++dy) {
+        for (int dx = 0; dx < 2; ++dx) {
+          sum += gray.At(x * 2 + dx, y * 2 + dy);
+        }
+      }
+      half.pixels[static_cast<size_t>(y) * static_cast<size_t>(half.width) +
+                  static_cast<size_t>(x)] = static_cast<uint8_t>(sum / 4);
+    }
+  }
+  return half;
+}
+
+// 在「上下边带之外的内容窗」里搜索有符号位移
+struct ShiftSearch {
+  bool found = false;  // 找到候选并通过接受判定
+  int offset = 0;
+  double score = -2.0;
+  double meanAbsDiff = 255.0;
+  double agreeRatio = 0.0;
+};
+
+ShiftSearch MatchContent(const GrayImage& grayPrev, const GrayImage& grayNext, int topRows,
+                         int bottomRows, const MatchConfig& config) {
+  ShiftSearch result;
+  const int height = std::min(grayPrev.height, grayNext.height);
+  const int contentRows = height - topRows - bottomRows;
+  if (contentRows < config.minOverlapRows || grayPrev.width <= 0 || grayNext.width <= 0) {
+    return result;
+  }
+  const int maxShift = contentRows - config.minOverlapRows;
+  // maxShift 可以为 0（内容窗刚好只剩最小重叠行数）：此时只有「无位移」一个候选
+  if (maxShift < 0) {
+    return result;
+  }
+  const std::vector<float> profilePrev =
+      RowProfile(grayPrev, 0, grayPrev.width, config.coarseColumnStep);
+  const std::vector<float> profileNext =
+      RowProfile(grayNext, 0, grayNext.width, config.coarseColumnStep);
+
+  // 位移 s 的剖面相关度：next[i] == prev[top + s + i]
+  const auto scoreAt = [&](const std::vector<float>& profileA, const std::vector<float>& profileB,
+                           int top, int rows, int shift, int rowStep) {
+    const int overlap = rows - std::abs(shift);
+    if (overlap < config.minOverlapRows) {
+      return -2.0;
+    }
+    const int start = std::max(0, -shift);
+    return ProfileNcc(profileA, top + shift + start, profileB, top + start, overlap, rowStep);
+  };
+
+  const auto coarseSearch = [&](const std::vector<float>& profileA,
+                                const std::vector<float>& profileB, int top, int rows, int step) {
+    std::vector<Candidate> coarse;
+    const int limit = rows - config.minOverlapRows;
+    for (int shift = -limit; shift <= limit; shift += std::max(1, step)) {
+      const double score = scoreAt(profileA, profileB, top, rows, shift, config.coarseRowStep);
+      if (score <= -2.0) {
+        continue;
+      }
+      coarse.push_back(Candidate{shift, score});
+    }
+    std::sort(coarse.begin(), coarse.end(), BetterCandidate);
+    if (coarse.size() > 3) {
+      coarse.resize(3);
+    }
+    return coarse;
+  };
+
+  const auto refine = [&](const std::vector<Candidate>& coarse, int radius) {
+    std::vector<Candidate> refined;
+    for (const Candidate& candidate : coarse) {
+      Candidate best = candidate;
+      const int from = std::max(-maxShift, candidate.offset - radius);
+      const int to = std::min(maxShift, candidate.offset + radius);
+      for (int shift = from; shift <= to; ++shift) {
+        const double score =
+            scoreAt(profilePrev, profileNext, topRows, contentRows, shift, 1);
+        if (score > best.score + 1e-9) {
+          best = Candidate{shift, score};
+        }
+      }
+      refined.push_back(best);
+    }
+    std::sort(refined.begin(), refined.end(), BetterCandidate);
+    return refined;
+  };
+
+  // 二维 NCC 核验：候选里取最好的一个，同时记下它的逐点一致率
+  const auto verify = [&](const std::vector<Candidate>& refined) {
+    std::vector<Candidate> scored;
+    std::vector<double> agree;
+    for (const Candidate& candidate : refined) {
+      const int overlap = contentRows - std::abs(candidate.offset);
+      if (overlap < config.minOverlapRows) {
+        continue;
+      }
+      const int start = std::max(0, -candidate.offset);
+      const NccStats stats =
+          NccSampleStats(grayPrev, 0, topRows + candidate.offset + start, grayNext, 0,
+                         topRows + start, grayPrev.width, overlap, config.fineRowStep,
+                         config.fineColumnStep);
+      scored.push_back(Candidate{candidate.offset, stats.score});
+      agree.push_back(stats.agreeRatio);
+    }
+    if (scored.empty()) {
+      return result;
+    }
+    size_t bestIndex = 0;
+    for (size_t i = 1; i < scored.size(); ++i) {
+      if (BetterCandidate(scored[i], scored[bestIndex])) {
+        bestIndex = i;
+      }
+    }
+    result.found = true;
+    result.offset = scored[bestIndex].offset;
+    result.score = scored[bestIndex].score;
+    result.agreeRatio = agree[bestIndex];
+    // 用行剖面算平均差：纵向网格线/滚动条这类「横移」噪声会被列平均摊平，
+    // 纯色页面（NCC 方差小）也能靠「逐行几乎相同」判定为匹配
+    const int overlap = contentRows - std::abs(result.offset);
+    const int start = std::max(0, -result.offset);
+    double sum = 0.0;
+    int count = 0;
+    for (int y = 0; y < overlap; ++y) {
+      const int ay = topRows + result.offset + start + y;
+      const int by = topRows + start + y;
+      if (ay < 0 || ay >= static_cast<int>(profilePrev.size()) || by < 0 ||
+          by >= static_cast<int>(profileNext.size())) {
+        break;
+      }
+      sum += std::abs(profilePrev[static_cast<size_t>(ay)] - profileNext[static_cast<size_t>(by)]);
+      ++count;
+    }
+    result.meanAbsDiff = count > 0 ? sum / count : 255.0;
+    return result;
+  };
+
+  const auto passes = [&](const ShiftSearch& search) {
+    return search.found &&
+           (search.score >= config.threshold ||
+            (search.agreeRatio >= config.minAgreeRatio &&
+             search.meanAbsDiff <= config.maxMeanAbsDiff));
+  };
+
+  // 步骤 1：1/2 金字塔粗筛（抗噪 + 候选搜索量降到 1/4）
+  bool usedPyramid = false;
+  std::vector<Candidate> coarse;
+  if (config.usePyramid && grayPrev.width >= 16 && height >= 128) {
+    const GrayImage halfPrev = DownsampleGray(grayPrev);
+    const GrayImage halfNext = DownsampleGray(grayNext);
+    if (halfPrev.width > 0 && halfNext.width > 0) {
+      const int halfTop = topRows / 2;
+      const int halfBottom = bottomRows / 2;
+      const int halfContent = std::min(halfPrev.height, halfNext.height) - halfTop - halfBottom;
+      if (halfContent >= std::max(4, config.minOverlapRows / 2)) {
+        const std::vector<float> halfProfilePrev =
+            RowProfile(halfPrev, 0, halfPrev.width, config.coarseColumnStep);
+        const std::vector<float> halfProfileNext =
+            RowProfile(halfNext, 0, halfNext.width, config.coarseColumnStep);
+        const std::vector<Candidate> halfCoarse = coarseSearch(
+            halfProfilePrev, halfProfileNext, halfTop, halfContent, config.coarseStep);
+        // 半分辨率位移换回原分辨率；量化误差由精配半径覆盖（2×粗筛步长）
+        for (const Candidate& candidate : halfCoarse) {
+          coarse.push_back(Candidate{candidate.offset * 2, candidate.score});
+        }
+        usedPyramid = !coarse.empty();
+      }
+    }
+  }
+  if (!usedPyramid) {
+    coarse = coarseSearch(profilePrev, profileNext, topRows, contentRows, config.coarseStep);
+  }
+  if (coarse.empty()) {
+    return result;
+  }
+
+  const int radius = usedPyramid ? std::max(config.fineRadius, config.coarseStep * 2)
+                                 : config.fineRadius;
+  ShiftSearch verified = verify(refine(coarse, radius));
+
+  // 步骤 2：金字塔没通过时换原分辨率重试一次（宁可多算一遍，也不要错拼）
+  if (usedPyramid && !passes(verified)) {
+    const std::vector<Candidate> fullCoarse =
+        coarseSearch(profilePrev, profileNext, topRows, contentRows, config.coarseStep);
+    const ShiftSearch retry = verify(refine(fullCoarse, config.fineRadius));
+    if (passes(retry) ||
+        (retry.found && (!verified.found || retry.score > verified.score))) {
+      verified = retry;
+    }
+  }
+  return verified;
+}
+
 }  // namespace
 
 uint8_t LumaOf(uint32_t bgra) {
@@ -211,7 +491,8 @@ static GrayImage ToGrayBand(const Bitmap& bitmap, int x0, int width, int scale) 
   return gray;
 }
 
-double NccScore(const GrayImage& a, int ax0, int ay0, const GrayImage& b, int bx0, int by0,                int w, int rows, int rowStep, int colStep) {
+double NccScore(const GrayImage& a, int ax0, int ay0, const GrayImage& b, int bx0, int by0,
+                int w, int rows, int rowStep, int colStep) {
   return NccSampleStats(a, ax0, ay0, b, bx0, by0, w, rows, rowStep, colStep).score;
 }
 
@@ -222,12 +503,6 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
     return outcome;
   }
   const int width = prev.width;
-  const int sticky = std::clamp(config.stickyHeaderPx, 0, next.height / 2);
-  const int maxByRatio = prev.height * std::clamp(config.maxSearchPermille, 100, 1000) / 1000;
-  const int maxOffset = std::min(prev.height - config.minOverlapRows, maxByRatio);
-  if (maxOffset < 0) {
-    return outcome;
-  }
   // 只用中央 60% 列：避开滚动条与右侧悬浮广告（技术方案 §7.2）。
   // 灰度也只转这一段，整幅转换在 1080p 下纯属浪费
   const int bandWidth = std::max(8, width * 6 / 10);
@@ -237,179 +512,47 @@ MatchOutcome MatchVerticalShift(const Bitmap& prev, const Bitmap& next,
   if (grayPrev.width <= 0 || grayNext.width <= 0) {
     return outcome;
   }
-  const int grayWidth = grayPrev.width;
-  const std::vector<float> profilePrev = RowProfile(grayPrev, 0, grayWidth, config.coarseColumnStep);
-  const std::vector<float> profileNext = RowProfile(grayNext, 0, grayWidth, config.coarseColumnStep);
 
-  auto overlapAt = [&](int offset) -> int {
-    return std::min(next.height, prev.height - offset) - sticky;
-  };
+  // 固定上下边带：不参与位移投票，也不会被当成新内容拼进长图
+  const StaticBands bands =
+      config.detectStaticBands ? DetectStaticBands(grayPrev, grayNext, config) : StaticBands{};
+  outcome.topBand = bands.top;
+  outcome.bottomBand = bands.bottom;
 
-  // 一维剖面粗筛：按 step 步长扫一遍候选位移，只保留前 3 名。
-  // 金字塔层与全分辨率层共用这段逻辑，只是输入剖面与 sticky 不同
-  const auto coarseSearch = [&](const std::vector<float>& pp, const std::vector<float>& pn,
-                                int stickyRows, int limit, int step) {
-    std::vector<Candidate> coarse;
-    for (int offset = 0; offset <= limit; offset += std::max(1, step)) {
-      const int overlap =
-          std::min(static_cast<int>(pn.size()), static_cast<int>(pp.size()) - offset) - stickyRows;
-      if (overlap < config.minOverlapRows) {
-        continue;
-      }
-      const double score =
-          ProfileNcc(pp, offset + stickyRows, pn, stickyRows, overlap, config.coarseRowStep);
-      if (score <= -2.0) {
-        continue;
-      }
-      coarse.push_back(Candidate{offset, score});
-    }
-    std::sort(coarse.begin(), coarse.end(), [](const Candidate& a, const Candidate& b) {
-      // 同分时取更小位移：重复内容（粘性头/等距色块）会在多个位移上同分，
-      // 位移越大丢掉的真实内容越多，必须固定选最小的那个，避免结果随排序抖动
-      if (std::abs(a.score - b.score) < 1e-9) {
-        return a.offset < b.offset;
-      }
-      return a.score > b.score;
-    });
-    if (coarse.size() > 3) {
-      coarse.resize(3);
-    }
-    return coarse;
+  ShiftSearch search = MatchContent(grayPrev, grayNext, bands.top, bands.bottom, config);
+  const auto apply = [&](const ShiftSearch& result) {
+    outcome.matched = result.found &&
+                      (result.score >= config.threshold ||
+                       (result.agreeRatio >= config.minAgreeRatio &&
+                        result.meanAbsDiff <= config.maxMeanAbsDiff));
+    outcome.offset = result.offset;
+    outcome.score = result.score;
+    outcome.meanAbsDiff = result.meanAbsDiff;
   };
-
-  // 精配：候选附近 1px 步长（原分辨率剖面）
-  const auto refine = [&](const std::vector<Candidate>& coarse, int radius) {
-    std::vector<Candidate> refined;
-    for (const Candidate& candidate : coarse) {
-      Candidate best = candidate;
-      const int from = std::max(0, candidate.offset - radius);
-      const int to = std::min(maxOffset, candidate.offset + radius);
-      for (int offset = from; offset <= to; ++offset) {
-        const int overlap = overlapAt(offset);
-        if (overlap < config.minOverlapRows) {
-          continue;
-        }
-        const double score =
-            ProfileNcc(profilePrev, offset + sticky, profileNext, sticky, overlap, 1);
-        if (score > best.score) {
-          best = Candidate{offset, score};
-        }
-      }
-      refined.push_back(best);
-    }
-    std::sort(refined.begin(), refined.end(), [](const Candidate& a, const Candidate& b) {
-      if (std::abs(a.score - b.score) < 1e-9) {
-        return a.offset < b.offset;
-      }
-      return a.score > b.score;
-    });
-    return refined;
-  };
-
-  struct Verified {
-    Candidate candidate;
-    double agreeRatio = 0.0;
-  };
-  // 二维 NCC 核验：取候选里得分最高的，同时记下它的逐点一致率
-  const auto verify = [&](const std::vector<Candidate>& refined) {
-    Verified verified;
-    for (const Candidate& candidate : refined) {
-      const int overlap = overlapAt(candidate.offset);
-      const NccStats stats = NccSampleStats(grayPrev, 0, candidate.offset + sticky, grayNext, 0,
-                                            sticky, grayWidth, overlap, config.fineRowStep,
-                                            config.fineColumnStep);
-      const bool better = stats.score > verified.candidate.score + 1e-9 ||
-                          (std::abs(stats.score - verified.candidate.score) <= 1e-9 &&
-                           (verified.candidate.offset < 0 || candidate.offset < verified.candidate.offset));
-      if (better) {
-        verified = Verified{Candidate{candidate.offset, stats.score}, stats.agreeRatio};
-      }
-      if (stats.score >= config.threshold) {
-        break;
-      }
-    }
-    return verified;
-  };
-  const auto passes = [&](const Verified& verified) {
-    return verified.candidate.score >= config.threshold ||
-           verified.agreeRatio >= config.minAgreeRatio;
-  };
-
-  // 步骤 1：1/2 金字塔粗筛（抗噪 + 候选搜索量降到 1/4）
-  bool usedPyramid = false;
-  std::vector<Candidate> coarse;
-  if (config.usePyramid && prev.width >= 32 && prev.height >= 128) {
-    const GrayImage halfPrev = ToGrayBand(prev, bandX, bandWidth, 2);
-    const GrayImage halfNext = ToGrayBand(next, bandX, bandWidth, 2);
-    if (halfPrev.width <= 0 || halfNext.width <= 0) {
-      return outcome;
-    }
-    const int halfSticky = sticky / 2;
-    const std::vector<float> halfProfilePrev =
-        RowProfile(halfPrev, 0, halfPrev.width, config.coarseColumnStep);
-    const std::vector<float> halfProfileNext =
-        RowProfile(halfNext, 0, halfNext.width, config.coarseColumnStep);
-    const std::vector<Candidate> halfCoarse = coarseSearch(
-        halfProfilePrev, halfProfileNext, halfSticky, maxOffset / 2, config.coarseStep);
-    // 半分辨率位移换回原分辨率；量化误差由精配半径覆盖（2×粗筛步长）
-    for (const Candidate& candidate : halfCoarse) {
-      coarse.push_back(Candidate{candidate.offset * 2, candidate.score});
-    }
-    usedPyramid = !coarse.empty();
-  }
-  if (!usedPyramid) {
-    coarse = coarseSearch(profilePrev, profileNext, sticky, maxOffset, config.coarseStep);
-  }
-  if (coarse.empty()) {
+  apply(search);
+  if (outcome.matched) {
     return outcome;
   }
 
-  const int radius = usedPyramid ? std::max(config.fineRadius, config.coarseStep * 2)
-                                 : config.fineRadius;
-  Verified verified = verify(refine(coarse, radius));
-
-  // 步骤 3：金字塔没拼上时换原分辨率重试一次（宁可多算一遍，也不要错拼）
-  if (usedPyramid && !passes(verified)) {
-    const std::vector<Candidate> fullCoarse =
-        coarseSearch(profilePrev, profileNext, sticky, maxOffset, config.coarseStep);
-    const Verified retry = verify(refine(fullCoarse, config.fineRadius));
-    if (passes(retry) || retry.candidate.score > verified.candidate.score) {
-      verified = retry;
-    }
-  }
-  if (verified.candidate.offset < 0) {
-    return outcome;
-  }
-  const int overlap = overlapAt(verified.candidate.offset);
-  outcome.offset = verified.candidate.offset;
-  outcome.score = verified.candidate.score;
-  // 用行剖面算平均差：纵向网格线/滚动条这类「横移」噪声会被列平均摊平，
-  // 纯色页面（NCC 方差小）也能靠「逐行几乎相同」判定为匹配
-  double profileDiff = 255.0;
-  {
-    double sum = 0.0;
-    int count = 0;
-    for (int y = 0; y < overlap; ++y) {
-      const int ay = verified.candidate.offset + sticky + y;
-      const int by = sticky + y;
-      if (ay < 0 || ay >= static_cast<int>(profilePrev.size()) || by < 0 ||
-          by >= static_cast<int>(profileNext.size())) {
-        break;
+  // 兜底：检测不到固定顶带、但页面确有粘性页头（页头像素在动，检测不出来）时，
+  // 按 stickyHeaderPx 再排除一次重试。只接受向下滚动（offset ≥ 0）的结果：
+  // 向上滚动的新内容正好来自被排除的顶部区域，硬拼会把页头像素当成正文拼进长图。
+  if (config.detectStaticBands && bands.top < config.stickyHeaderPx) {
+    const int stickyTop = std::min(config.stickyHeaderPx,
+                                   std::max(0, std::min(grayPrev.height, grayNext.height) - bands.bottom -
+                                                   config.minOverlapRows));
+    if (stickyTop > bands.top) {
+      const ShiftSearch retry = MatchContent(grayPrev, grayNext, stickyTop, bands.bottom, config);
+      const bool retryPasses =
+          retry.found && (retry.score >= config.threshold ||
+                          (retry.agreeRatio >= config.minAgreeRatio &&
+                           retry.meanAbsDiff <= config.maxMeanAbsDiff));
+      if (retryPasses && retry.offset >= 0) {
+        apply(retry);
+        return outcome;
       }
-      sum += std::abs(profilePrev[static_cast<size_t>(ay)] - profileNext[static_cast<size_t>(by)]);
-      ++count;
-    }
-    if (count > 0) {
-      profileDiff = sum / count;
     }
   }
-  outcome.meanAbsDiff = profileDiff;
-  // 兜底口径：NCC 被少量高对比离群点（网格线、滚动条、浮层）拉垮时，
-  // 只要绝大多数采样点逐点相同且行均值也几乎一致，就仍判为同一段内容；
-  // 反过来「行均值相同但画面完全不同」的一致率会接近 0，不会被误放行
-  outcome.matched = verified.candidate.score >= config.threshold ||
-                    (verified.agreeRatio >= config.minAgreeRatio &&
-                     outcome.meanAbsDiff <= config.maxMeanAbsDiff);
   return outcome;
 }
 
