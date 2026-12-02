@@ -146,6 +146,25 @@ TEST(stitch_engine_breaks_on_unmatched_frame_and_keeps_partial) {
   std::filesystem::remove_all(dir, ec);
 }
 
+// 补抓帧（滚轮已停、只是再确认一次）无变化时不能计入「到末尾」计数，否则每次停手都误报末尾
+TEST(stitch_engine_retry_frames_do_not_count_as_no_change) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(48, 700);
+  const xcap::Bitmap frame = CropRows(tall, 0, 300);
+
+  xcap::StitchEngine engine(dir);
+  ASSERT_TRUE(engine.Start(frame));
+  EXPECT_TRUE(engine.AddFrame(frame, false) == xcap::StitchStatus::NoChange);
+  EXPECT_EQ(0, engine.noChangeCount());
+  EXPECT_TRUE(engine.AddFrame(frame, false) == xcap::StitchStatus::NoChange);
+  EXPECT_EQ(0, engine.noChangeCount());
+  // 真正由滚轮驱动的一帧才算
+  EXPECT_TRUE(engine.AddFrame(frame, true) == xcap::StitchStatus::NoChange);
+  EXPECT_EQ(1, engine.noChangeCount());
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 TEST(stitch_engine_rejects_invalid_frames) {
   xcap::StitchEngine engine;
   xcap::Bitmap empty;

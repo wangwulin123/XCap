@@ -1162,11 +1162,13 @@ void AppController::OnLongShotTimer() {
   if (!ShouldCapture(scrollGate_, now)) {
     return;
   }
-  TakeCapture(scrollGate_, now);
-  CaptureLongFrame();
+  const int capturedDelta = TakeCapture(scrollGate_, now);
+  // 只有「这次抓帧确实对应一次新滚轮」的无变化才算到末尾；滚轮停手后的补抓不算，
+  // 否则每次停手都会误报「已到内容末尾」
+  CaptureLongFrame(capturedDelta != 0);
 }
 
-void AppController::CaptureLongFrame() {
+void AppController::CaptureLongFrame(bool countNoChange) {
   if (!ScrollState().active || ScrollState().paused || overlayHost_.selection().Empty() ||
       !stitchWorker_.hasSession()) {
     return;
@@ -1223,7 +1225,7 @@ void AppController::CaptureLongFrame() {
   frame.width = shot.value().bitmap.width;
   frame.height = shot.value().bitmap.height;
   frame.pixels = shot.value().bitmap.pixels;
-  if (!stitchWorker_.EnqueueFrame(std::move(frame))) {
+  if (!stitchWorker_.EnqueueFrame(std::move(frame), countNoChange)) {
     SPDLOG_WARN("长截图：拼接线程未运行，丢弃一帧");
     return;
   }

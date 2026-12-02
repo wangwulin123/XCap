@@ -34,8 +34,10 @@ class StitchEngine {
 
   // 首帧整帧追加；失败（空帧/内存超限）返回 false
   bool Start(const Bitmap& firstFrame);
-  // 追加下一帧：返回追加/无变化/中断
-  StitchStatus AddFrame(const Bitmap& nextFrame);
+  // 追加下一帧：返回追加/无变化/中断。
+  // countNoChange=false 用于"补抓"的一帧（滚轮已停、只是再确认一次）：它照常参与拼接，
+  // 但整帧无变化时不计入「已到内容末尾」的连续计数，否则每次停手都会误报末尾
+  StitchStatus AddFrame(const Bitmap& nextFrame, bool countNoChange = true);
 
   // 最终长图高度＝顶带 + 已拼内容 + 底带（没识别出边带时等于已拼内容高）
   int totalHeight() const;
