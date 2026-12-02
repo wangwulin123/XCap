@@ -179,6 +179,8 @@ class AppController {
   bool restoreRetryLogged_ = false;
   // 系统另存为对话框打开期间暂停抓帧与浮层恢复：否则置顶浮层会盖到对话框上（C-34）
   bool saveDialogOpen_ = false;
+  // 托盘图标点击去重：同一次物理点击会被外壳拆成多条回调，只处理第一条（C-71）
+  unsigned long long lastTrayClickMs_ = 0;
   bool longShotUiReady_ = false;  // 长截图浮层按需创建（T4.1b 内存预算）
   Config config_;
   std::wstring configPath_;

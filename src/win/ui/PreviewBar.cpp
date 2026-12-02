@@ -2,6 +2,7 @@
 #include "ui/PreviewBar.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace xcap {
@@ -11,6 +12,38 @@ constexpr const wchar_t* kPreviewClass = L"XCap.PreviewBar";
 
 uint32_t DpiOf(const MonitorInfo& monitor) {
   return static_cast<uint32_t>((monitor.scale > 0.f ? monitor.scale : 1.f) * 96.f + 0.5f);
+}
+
+// GDI 的 StretchDIBits / FillRect 不会把源像素的 alpha 写到 32 位 BI_RGB 目标上（实测落成 0），
+// 而分层窗是按逐像素 alpha 合成的：不补回 0xFF，整块预览就成了"透明玻璃"，后面的窗口会透出来
+// （验收反馈"预览图是透明的"）。圆角处按窗口半径内缩，保持角外 alpha 不变（那部分故意留透明吞点击）。
+void ForceOpaqueKeepingCorners(uint32_t* bits, int stride, int winW, int winH, int x0, int y0,
+                               int w, int h, int radius) {
+  if (bits == nullptr || w <= 0 || h <= 0) {
+    return;
+  }
+  const int r = std::max(0, std::min(radius, std::min(winW, winH) / 2));
+  const double rr = static_cast<double>(r) * static_cast<double>(r);
+  for (int row = 0; row < h; ++row) {
+    const int y = y0 + row;
+    int inset = 0;
+    if (r > 0 && y < r) {
+      const double dy = static_cast<double>(r - y);
+      inset = r - static_cast<int>(std::lround(std::sqrt(std::max(0.0, rr - dy * dy))));
+    } else if (r > 0 && y >= winH - r) {
+      const double dy = static_cast<double>(y - (winH - 1 - r));
+      inset = r - static_cast<int>(std::lround(std::sqrt(std::max(0.0, rr - dy * dy))));
+    }
+    const int left = std::max(x0, inset);
+    const int right = std::min(x0 + w, winW - inset);
+    if (left >= right) {
+      continue;
+    }
+    uint32_t* line = bits + static_cast<size_t>(y) * static_cast<size_t>(stride);
+    for (int col = left; col < right; ++col) {
+      line[col] |= 0xFF000000u;
+    }
+  }
 }
 
 }  // namespace
@@ -50,12 +83,14 @@ bool PreviewBar::Create(HINSTANCE instance, D2DRenderer* renderer) {
 }
 
 void PreviewBar::Show(const MonitorInfo& anchorMonitor, const Rect& capturePhysical, int frameCount,
-                      const PreviewImage& image, float decisionWidthDip, float decisionHeightDip) {
+                      const PreviewImage& image, float decisionWidthDip, float decisionHeightDip,
+                      float firstScreenTopRatio) {
   if (hwnd_ == nullptr) {
     return;
   }
   monitor_ = anchorMonitor;
   frameCount_ = std::max(0, frameCount);
+  firstScreenTopRatio_ = std::clamp(firstScreenTopRatio, 0.f, 1.f);
   const RectF work = PhysicalToDip(monitor_.physicalWork, monitor_);
   const RectF area = PhysicalToDip(capturePhysical, monitor_);
 
@@ -184,6 +219,9 @@ void PreviewBar::Paint(const PreviewImage& image) {
     ::FillRect(memoryDc_, &full, brush);
     ::DeleteObject(brush);
   }
+  // 补回不透明：GDI 画上去的像素 alpha 是 0，分层窗会把它们当全透明（预览"透明玻璃"的根因）
+  ForceOpaqueKeepingCorners(surfaceBits_, w, w, h, insetPx, insetPx, contentW, contentH,
+                            static_cast<int>(std::lround(radiusPx)));
   if (region != nullptr) {
     ::SelectClipRgn(memoryDc_, nullptr);
     ::DeleteObject(region);
@@ -204,9 +242,14 @@ void PreviewBar::Paint(const PreviewImage& image) {
   const float line = tok::Scale(tok::kOutlineWidth, dpi);
   const tok::Color accent = tok::kSelBoxBorder.WithAlpha(tok::kSelBoxBorderAlpha);
   if (showSelMask_) {
-    const float selH = std::max(tok::Scale(tok::kSelBoxMinH, dpi), tok::Scale(selBoxDip_, dpi));
+    // 初始位置矩形：向上滚动后它在长图里的位置会下移，不能永远贴在预览顶部
+    const int maskTopPx =
+        insetPx + static_cast<int>(std::lround(firstScreenTopRatio_ * static_cast<float>(contentH)));
+    float selH = std::max(tok::Scale(tok::kSelBoxMinH, dpi), tok::Scale(selBoxDip_, dpi));
+    const float available = static_cast<float>(insetPx + contentH - maskTopPx);
+    selH = std::max(1.f, std::min(selH, available));
     const float boxX = static_cast<float>(insetPx);
-    const float boxY = static_cast<float>(insetPx);
+    const float boxY = static_cast<float>(maskTopPx);
     const float boxW = static_cast<float>(contentW);
     renderer_->FillRect(boxX, boxY, boxW, selH, tok::kSelBoxFill.WithAlpha(tok::kSelBoxFillAlpha));
     renderer_->FillRect(boxX, boxY, boxW, line, accent);

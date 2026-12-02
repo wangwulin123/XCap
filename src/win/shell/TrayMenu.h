@@ -82,6 +82,8 @@ class TrayMenuWindow {
   // 最近一次因失焦收起的时间（GetTickCount64；0＝没发生过）：托盘图标点击要靠它区分
   //「这次点击把菜单关掉了」和「用户先在别处点掉、过一会儿又想点开」
   unsigned long long lastFocusLossHideMs() const { return lastFocusLossHideMs_; }
+  // 最近一次弹出的时间：刚弹出的一小段时间里，外壳抢焦点导致的失焦不收起菜单
+  unsigned long long shownAtMs() const { return shownAtMs_; }
 
   const RectF& physicalRect() const { return physicalRect_; }
   HWND hwnd() const { return hwnd_; }
@@ -115,6 +117,7 @@ class TrayMenuWindow {
   float scale_ = 1.f;
   bool visible_ = false;
   unsigned long long lastFocusLossHideMs_ = 0;
+  unsigned long long shownAtMs_ = 0;
   bool autoStartChecked_ = false;
   int hoverIndex_ = -1;
   bool trackingLeave_ = false;
