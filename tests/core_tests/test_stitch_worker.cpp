@@ -1,4 +1,4 @@
-// 拼接工作线程（T2.3 性能修复）：整帧入队 → 后台拼接 → 结果回投 → 导出
+// 鎷兼帴宸ヤ綔绾跨▼锛圱2.3 鎬ц兘淇锛夛細鏁村抚鍏ラ槦 鈫?鍚庡彴鎷兼帴 鈫?缁撴灉鍥炴姇 鈫?瀵煎嚭
 #include "StitchWorker.h"
 
 #include <algorithm>
@@ -73,7 +73,7 @@ xcap::Bitmap CropRows(const xcap::Bitmap& source, int y0, int height) {
   return out;
 }
 
-// 拼一帧：顶部固定带 + 滚动内容窗 + 底部固定带（上下带两帧逐像素相同）
+// 鎷间竴甯э細椤堕儴鍥哄畾甯?+ 婊氬姩鍐呭绐?+ 搴曢儴鍥哄畾甯︼紙涓婁笅甯︿袱甯ч€愬儚绱犵浉鍚岋級
 xcap::Bitmap MakeFramed(const xcap::Bitmap& tall, int contentY0, int frameHeight, int topRows,
                         int bottomRows) {
   const int width = tall.width;
@@ -140,7 +140,7 @@ TEST(stitch_worker_appends_queued_frame_and_materializes) {
   EXPECT_EQ(64, width);
   EXPECT_EQ(340, height);
   ASSERT_EQ(static_cast<size_t>(64 * 340), pixels.size());
-  // 追加的行必须就是下一帧底部 40 行
+  // 杩藉姞鐨勮蹇呴』灏辨槸涓嬩竴甯у簳閮?40 琛?
   for (int y = 300; y < 340; ++y) {
     EXPECT_EQ(tall.pixels[static_cast<size_t>(y) * 64], pixels[static_cast<size_t>(y) * 64]);
   }
@@ -159,7 +159,7 @@ TEST(stitch_worker_pause_rejects_frames_and_resume_continues) {
 
   worker.Pause();
   EXPECT_FALSE(worker.running());
-  EXPECT_TRUE(worker.hasSession());  // 数据保留，可续拼
+  EXPECT_TRUE(worker.hasSession());  // 鏁版嵁淇濈暀锛屽彲缁嫾
   EXPECT_FALSE(worker.EnqueueFrame(CropRows(tall, 30, 280)));
 
   ASSERT_TRUE(worker.Resume());
@@ -173,7 +173,7 @@ TEST(stitch_worker_pause_rejects_frames_and_resume_continues) {
   std::filesystem::remove_all(dir, ec);
 }
 
-// 固定上下边带（C-70）：导出/流式读取/缩略图都必须是「顶带 + 拼接内容 + 底带」的最终长图
+// 鍥哄畾涓婁笅杈瑰甫锛圕-70锛夛細瀵煎嚭/娴佸紡璇诲彇/缂╃暐鍥鹃兘蹇呴』鏄€岄《甯?+ 鎷兼帴鍐呭 + 搴曞甫銆嶇殑鏈€缁堥暱鍥?
 TEST(stitch_worker_exports_composed_long_image_with_bands) {
   const std::filesystem::path dir = MakeTempDir();
   const xcap::Bitmap tall = MakeTallImage(64, 1200);
@@ -189,7 +189,7 @@ TEST(stitch_worker_exports_composed_long_image_with_bands) {
 
   ASSERT_TRUE(worker.EnqueueFrame(MakeFramed(tall, 40, kFrameHeight, kTop, kBottom)));
   worker.WaitIdle();
-  EXPECT_EQ(kFrameHeight + 40, worker.stats().totalHeight);  // 40 顶带 + 240 内容 + 60 底带
+  EXPECT_EQ(kFrameHeight + 40, worker.stats().totalHeight);  // 40 椤跺甫 + 240 鍐呭 + 60 搴曞甫
   EXPECT_EQ(64, worker.stats().width);
   EXPECT_EQ(kContentRows + 40, worker.stats().contentHeight);
   EXPECT_EQ(kTop, worker.stats().topBand);
@@ -213,14 +213,14 @@ TEST(stitch_worker_exports_composed_long_image_with_bands) {
               pixels[static_cast<size_t>(kTop + kContentRows + 40 + y) * 64]);
   }
 
-  // 保存长图走的流式读取：跨「内容 → 底带」接缝也要按最终行序给
+  // 淇濆瓨闀垮浘璧扮殑娴佸紡璇诲彇锛氳法銆屽唴瀹?鈫?搴曞甫銆嶆帴缂濅篃瑕佹寜鏈€缁堣搴忕粰
   std::vector<uint32_t> rows;
   ASSERT_TRUE(worker.ReadRows(kTop + kContentRows + 40 - 5, 10, &rows));
   ASSERT_EQ(static_cast<size_t>(64 * 10), rows.size());
   EXPECT_EQ(tall.pixels[static_cast<size_t>(kContentRows + 40 - 5) * 64], rows[0]);
   EXPECT_EQ(0xFF606060u, rows[static_cast<size_t>(5 * 64)]);
 
-  // 缩略图覆盖整张长图（含上下带），行数按总高折算
+  // 缂╃暐鍥捐鐩栨暣寮犻暱鍥撅紙鍚笂涓嬪甫锛夛紝琛屾暟鎸夋€婚珮鎶樼畻
   xcap::StitchPreview preview;
   ASSERT_TRUE(worker.FetchPreview(&preview));
   EXPECT_TRUE(preview.width > 0 && preview.height > 0);
@@ -232,23 +232,23 @@ TEST(stitch_worker_exports_composed_long_image_with_bands) {
   std::filesystem::remove_all(dir, ec);
 }
 
-// 向上滚动会把内容整体下移：缩略图必须整张重画，不能把新行接在旧的尾部（会看到错位的预览）
+// 鍚戜笂婊氬姩浼氭妸鍐呭鏁翠綋涓嬬Щ锛氱缉鐣ュ浘蹇呴』鏁村紶閲嶇敾锛屼笉鑳芥妸鏂拌鎺ュ湪鏃х殑灏鹃儴锛堜細鐪嬪埌閿欎綅鐨勯瑙堬級
 TEST(stitch_worker_preview_follows_upward_scroll) {
   const std::filesystem::path dir = MakeTempDir();
   const xcap::Bitmap tall = MakeTallImage(64, 1200);
 
   xcap::StitchWorker worker;
   ASSERT_TRUE(worker.Start(dir, xcap::StitchConfig{}, CropRows(tall, 200, 300)));
-  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 240, 300)));  // 向下 40
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 240, 300)));  // 鍚戜笅 40
   worker.WaitIdle();
-  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 140, 300)));  // 向上 100：头部插 tall 140..200
+  ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 140, 300)));  // 鍚戜笂 100锛氬ご閮ㄦ彃 tall 140..200
   worker.WaitIdle();
   EXPECT_EQ(400, worker.stats().totalHeight);  // tall 140..540
 
   xcap::StitchPreview preview;
   ASSERT_TRUE(worker.FetchPreview(&preview));
   ASSERT_TRUE(preview.width > 0 && preview.height > 0);
-  // 预览第 0 行必须来自 tall 第 140 行（重画），而不是重画前残留的 tall 第 200 行
+  // 棰勮绗?0 琛屽繀椤绘潵鑷?tall 绗?140 琛岋紙閲嶇敾锛夛紝鑰屼笉鏄噸鐢诲墠娈嬬暀鐨?tall 绗?200 琛?
   const double step = 64.0 / static_cast<double>(preview.width);
   const int x1 = std::max(1, static_cast<int>(std::floor(step)));
   const int y1 = std::max(1, static_cast<int>(std::floor(step)));
@@ -276,6 +276,70 @@ TEST(stitch_worker_preview_follows_upward_scroll) {
   std::filesystem::remove_all(dir, ec);
 }
 
+// 棰勮蹇呴』鏄€屽鍑洪暱鍥俱€嶇殑绛夋瘮缂╁皬鐗堬細鎷垮鍑哄浘鑷繁鎸夊悓涓€瑙勫垯闄嶉噰鏍凤紝閫愬潡鍜岄瑙堝儚绱犳瘮瀵广€?
+// 搴曢儴鏈夊浐瀹氶〉鑴氭椂濡傛灉棰勮閿欐嫾锛堟瘡甯ф妸椤佃剼鎷间竴娆★級锛岃繖閲屼細绔嬪埢鏆撮湶銆?
+TEST(stitch_worker_preview_matches_exported_image) {
+  const std::filesystem::path dir = MakeTempDir();
+  const xcap::Bitmap tall = MakeTallImage(64, 1600);
+  constexpr int kTop = 0;
+  constexpr int kBottom = 60;
+  constexpr int kFrameHeight = 300;
+
+  xcap::StitchWorker worker;
+  ASSERT_TRUE(
+      worker.Start(dir, xcap::StitchConfig{}, MakeFramed(tall, 0, kFrameHeight, kTop, kBottom)));
+  for (int offset = 30; offset <= 150; offset += 30) {
+    ASSERT_TRUE(worker.EnqueueFrame(MakeFramed(tall, offset, kFrameHeight, kTop, kBottom)));
+    worker.WaitIdle();
+  }
+
+  std::vector<uint32_t> image;
+  int width = 0;
+  int height = 0;
+  ASSERT_TRUE(worker.Materialize(&image, &width, &height));
+  xcap::StitchPreview preview;
+  ASSERT_TRUE(worker.FetchPreview(&preview));
+  ASSERT_TRUE(preview.width > 0 && preview.height > 0);
+
+  const double step = static_cast<double>(width) / static_cast<double>(preview.width);
+  int mismatched = 0;
+  for (int py = 0; py < preview.height; ++py) {
+    const int y0 = std::min(height - 1, static_cast<int>(std::floor(py * step)));
+    const int y1 = std::min(height, std::max(y0 + 1, static_cast<int>(std::floor((py + 1) * step))));
+    for (int px = 0; px < preview.width; px += 5) {
+      const int x0 = std::min(width - 1, static_cast<int>(std::floor(px * step)));
+      const int x1 = std::min(width, std::max(x0 + 1, static_cast<int>(std::floor((px + 1) * step))));
+      uint32_t sumB = 0;
+      uint32_t sumG = 0;
+      uint32_t sumR = 0;
+      uint32_t count = 0;
+      for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+          const uint32_t px32 = image[static_cast<size_t>(y) * static_cast<size_t>(width) + x];
+          sumB += px32 & 0xFFu;
+          sumG += (px32 >> 8) & 0xFFu;
+          sumR += (px32 >> 16) & 0xFFu;
+          ++count;
+        }
+      }
+      if (count == 0) {
+        continue;
+      }
+      const uint32_t expected =
+          ((sumR / count) << 16) | ((sumG / count) << 8) | (sumB / count);
+      const uint32_t actual = preview.pixels[static_cast<size_t>(py) * preview.width + px] & 0xFFFFFFu;
+      if (expected != actual) {
+        ++mismatched;
+      }
+    }
+  }
+  EXPECT_EQ(0, mismatched);
+
+  worker.Reset();
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 TEST(stitch_worker_reset_while_frame_in_flight_does_not_leak) {
   const std::filesystem::path dir = MakeTempDir();
   const xcap::Bitmap tall = MakeTallImage(48, 800);
@@ -283,10 +347,11 @@ TEST(stitch_worker_reset_while_frame_in_flight_does_not_leak) {
   ASSERT_TRUE(worker.Start(dir, xcap::StitchConfig{}, CropRows(tall, 0, 280)));
   ASSERT_TRUE(worker.EnqueueFrame(CropRows(tall, 30, 280)));
 
-  // 不等结果直接重置：线程要在析构前停下，临时分片不能留在磁盘上
+  // 涓嶇瓑缁撴灉鐩存帴閲嶇疆锛氱嚎绋嬭鍦ㄦ瀽鏋勫墠鍋滀笅锛屼复鏃跺垎鐗囦笉鑳界暀鍦ㄧ鐩樹笂
   worker.Reset();
   EXPECT_FALSE(worker.hasSession());
   EXPECT_FALSE(worker.running());
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
 }
+

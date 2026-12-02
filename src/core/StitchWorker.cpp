@@ -247,6 +247,8 @@ void StitchWorker::UpdatePreviewLocked(bool restart) {
   if (restart) {
     // 内容原点变了（向上滚动）：整张预览重画，旧的像素行已经没有意义
     preview_ = StitchPreview{};
+    previewValidRows_ = 0;
+    previewGeneratedTotal_ = 0;
   }
   const int srcW = engine_->width();
   const int totalH = engine_->totalHeight();
@@ -257,6 +259,16 @@ void StitchWorker::UpdatePreviewLocked(bool restart) {
     preview_.width = std::max(1, srcW / 3);
   }
   const double step = static_cast<double>(srcW) / static_cast<double>(preview_.width);
+  // 固定底带在每次追加内容时整体下移：覆盖过它的预览行已经过期，
+  // 不重算的话预览会在旧位置反复露出底带（验收反馈"预览里一格格重复底部工具栏"）
+  const int bottomBand = engine_->bottomBandHeight();
+  const int staleStart =
+      std::min(previewValidRows_, std::max(0, previewGeneratedTotal_ - bottomBand));
+  const int keepRows =
+      std::max(0, static_cast<int>(std::floor(static_cast<double>(staleStart) / step)));
+  if (preview_.height > keepRows) {
+    preview_.height = keepRows;  // 像素数据保留在 buffer 里，后面按新内容覆盖
+  }
   const int targetRows = std::max(1, static_cast<int>(std::ceil(totalH / step)));
   if (targetRows <= preview_.height) {
     return;
@@ -296,6 +308,9 @@ void StitchWorker::UpdatePreviewLocked(bool restart) {
     }
   }
   preview_.height = targetRows;
+  // 记下这次生成的可信范围：底带起点之后的行会在下次追加时整体下移
+  previewGeneratedTotal_ = totalH;
+  previewValidRows_ = std::max(0, totalH - bottomBand);
 }
 
 StitchStats StitchWorker::StatsLocked() const {
